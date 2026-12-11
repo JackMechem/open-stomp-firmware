@@ -7,7 +7,7 @@ the footswitches of a full Dual Stomp, with no sound.
     cd firmware
     nix shell nixpkgs#emscripten -c sh sim/build.sh build-sim        # build-sim/pedal.js, pedal.wasm
     nix develop -c sh -c 'make OUT=build build/v7-ui.bin && python3 -I ../tools/demo_flash.py build-sim/demo-flash.bin'
-    sh sim/publish.sh build-sim ~/Projects/open-stomp-site               # into the website, with demo.json
+    sh sim/publish.sh build-sim ../../open-stomp-site               # into the website, with demo.json
 
 - **The hardware is at register level.** With `OS_SIM`, include/rt.h's `REG32` is `sim_reg()`: the page's buttons pull
   their GPIO inputs low, the knob steps its encoder pins, and the firmware's own debounce, holds and double presses read
