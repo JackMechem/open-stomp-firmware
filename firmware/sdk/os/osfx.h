@@ -6,3 +6,6 @@
 #include "delay.h"
 #include "mod.h"
 #include "oversample.h"
+#include "dynamics.h"
+#include "pitch.h"
+#include "reverb.h"

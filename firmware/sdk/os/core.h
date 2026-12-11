@@ -111,7 +111,6 @@ private:
 struct Host {
     float fs = 48000.0f;                       /* sample rate */
     int max_block = 32;                        /* the most samples a block can have */
-    float bpm = 120.0f;                        /* tempo (tap / MIDI clock) */
     /* memory: zeroed floats from the effect's arena (SDRAM on the pedal); nullptr and failed() when it is used up */
     float *alloc(uint32_t n)
     {
@@ -131,22 +130,24 @@ struct Host {
 };
 
 /* ---- what a host calls: one virtual call per block --------------------------------------------------------- */
-/* How the block's output is made from the effect's, ramped across the block from a0 to a1 (os::Slot sets it):
+/* What the host tells the effect about a block besides the knobs (os::Slot fills it). The block's output is made
+ * from the effect's, ramped across the block from a0 to a1:
  *   Tail::None     y = dry + (effect - dry) * a      (a: the On / Off crossfade; 1: the effect alone)
  *   Tail::RingOut  y = dry + effect(dry * a)         (a: what is fed in; the wet part is always added)
  * peak: also measure the effect's own output (|wet| or |effect|) into peak_out. */
-struct Mix {
+struct Frame {
     float a0 = 1.0f, a1 = 1.0f;
     bool peak = false;
     float peak_out = 0.0f;
+    float bpm = 120.0f;                        /* the tempo now (tap / MIDI clock) */
 };
 
 class Instance {
 public:
     /* n <= MAX_BLOCK samples from x to y (may be the same buffer): what the block outputs; kn: the knobs in natural
      * units, in order; k_ctl: this block's glide (0..1, the share of the way to the target) */
-    virtual void render(const float *x, float *y, int n, const float *kn, float k_ctl, Mix &m) = 0;
-    void render(const float *x, float *y, int n, const float *kn, float k_ctl) { Mix m; render(x, y, n, kn, k_ctl, m); }
+    virtual void render(const float *x, float *y, int n, const float *kn, float k_ctl, Frame &m) = 0;
+    void render(const float *x, float *y, int n, const float *kn, float k_ctl) { Frame m; render(x, y, n, kn, k_ctl, m); }
     virtual int knob_count() const = 0;
     virtual const Knob *knob(int i) const = 0;
     virtual const Info &info() const = 0;
@@ -180,6 +181,8 @@ public:
     float fs() const { return fs_; }
     int n() const { return n_; }                                    /* this block's length */
     float glide_k() const { return k_; }                            /* this block's glide (for os::Smooth) */
+    float bpm() const { return bpm_; }                              /* the tempo (tap / MIDI clock) */
+    float frac() const { return f_; }                               /* (in sample()) this sample's share, 1/n .. 1 */
     float frac(int i) const { return (float)(i + 1) * inv_; }      /* sample i's share of the block, 1/n .. 1 */
     float ramp(const Knob &k) const { return k.prev_ + k.step_ * f_; }               /* (in sample()) */
     float ramp(const Knob &k, int i) const { return k.prev_ + k.step_ * frac(i); }    /* (in run()) */
@@ -208,7 +211,7 @@ protected:
     }
     void begin(int n) { n_ = n; inv_ = 1.0f / (float)n; }
     static float peak(float p, float v, bool on) { float a = v < 0.0f ? -v : v; return on && a > p ? a : p; }
-    float fs_ = 48000.0f, inv_ = 1.0f / 32.0f, k_ = 0.0f, f_ = 0.0f;
+    float fs_ = 48000.0f, inv_ = 1.0f / 32.0f, k_ = 0.0f, f_ = 0.0f, bpm_ = 120.0f;
     int n_ = 32;
     Knob *knobs_[MAX_KNOBS] = {};
     int nk_ = 0;
@@ -225,13 +228,14 @@ class Effect : public detail::Base {
 public:
     const Info &info() const override { return T::info; }
     using Instance::render;
-    void render(const float *x, float *y, int n, const float *kn, float k_ctl, Mix &m) override
+    __attribute__((flatten)) void render(const float *x, float *y, int n, const float *kn, float k_ctl, Frame &m) override
     {
         static_assert(detail::has_sample<T>::value || detail::has_run<T>::value, "an effect needs sample() or run()");
         T &self = static_cast<T &>(*this);
         if (n < 1) return;
         if (n > MAX_BLOCK) n = MAX_BLOCK;
         begin(n);
+        bpm_ = m.bpm;
         bool due = knobs(kn, k_ctl);
         if constexpr (detail::has_changed<T>::value) if (due) self.knobs_changed();
         (void)due;

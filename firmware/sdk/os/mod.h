@@ -25,11 +25,11 @@ struct Lfo {
         default: return sin(two_pi * p);
         }
     }
+    void advance(float hz, int n, float fs) { ph += hz * (float)n / fs; if (ph >= 1.0f) ph -= (float)(int)ph; }   /* (only the phase) */
     void block(float hz, int n, float fs)
     {
         float s0 = shape(wave, ph);
-        ph += hz * (float)n / fs;
-        if (ph >= 1.0f) ph -= (float)(int)ph;
+        advance(hz, n, fs);
         a = s0;
         d = (shape(wave, ph) - s0) / (float)n;
         i = 0;
@@ -51,6 +51,8 @@ struct Envelope {
 struct Smooth {
     float cur = 0.0f, prev = 0.0f, target = 0.0f;
     bool started = false;
+    Smooth() = default;
+    explicit Smooth(float start) : cur(start), prev(start), target(start), started(true) {}   /* glides from start */
     void to(float t) { target = t; if (!started) { cur = prev = t; started = true; } }
     void glide(float k) { prev = cur; cur += (target - cur) * k; }  /* once per block: glide(glide_k()) */
     float at(float f) const { return prev + (cur - prev) * f; }    /* f = frac(i) */

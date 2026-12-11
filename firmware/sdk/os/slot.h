@@ -29,8 +29,9 @@ public:
     Instance *effect() const { return e_; }
 
     /* in place: x[0..n) (n <= MAX_BLOCK); on: the block's switch; kn: its knobs; k_ctl: this block's glide */
-    void process(float *x, int n, bool on, const float *kn, float k_ctl)
+    void process(float *x, int n, bool on, const float *kn, float k_ctl, float bpm = 120.0f)
     {
+        bpm_ = bpm;
         if (!e_ || n < 1) return;
         if (n > MAX_BLOCK) n = MAX_BLOCK;
         if (d_->info->tail == Tail::RingOut) ring(x, n, on, kn, k_ctl);
@@ -55,7 +56,8 @@ private:
             warm_ = (int)((float)d_->info->warm_ms * 0.001f * fs_ / (float)n + 0.999f);
         }
         if (warm_ > 0) { warm_--; target = 0.0f; }
-        Mix m;
+        Frame m;
+        m.bpm = bpm_;
         m.a0 = amt_;
         m.a1 = amt_ < target ? (amt_ + step > target ? target : amt_ + step) : (amt_ - step < target ? target : amt_ - step);
         e_->render(x, x, n, kn, k_ctl, m);                         /* (a = 0 throughout: the dry signal, exactly) */
@@ -63,7 +65,8 @@ private:
     }
     void ring(float *x, int n, bool on, const float *kn, float k_ctl)
     {
-        Mix m;
+        Frame m;
+        m.bpm = bpm_;
         m.a0 = send_;
         m.a1 = send_ + ((on ? 1.0f : 0.0f) - send_) * k_ctl;
         if (m.a1 < 1e-6f) m.a1 = 0.0f;
@@ -81,7 +84,7 @@ private:
     void *obj_ = nullptr;
     float *mem_ = nullptr;
     uint32_t n_ = 0, quiet_ = 0;
-    float fs_ = 48000.0f, amt_ = 0.0f, send_ = 0.0f;
+    float fs_ = 48000.0f, amt_ = 0.0f, send_ = 0.0f, bpm_ = 120.0f;
     int max_block_ = 32, warm_ = 0;
     bool stale_ = false;
 };

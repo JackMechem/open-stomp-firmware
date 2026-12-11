@@ -72,6 +72,14 @@ inline float asym_clip(float x, float t_pos, float t_neg, float ceil_neg)
     return x >= 0.0f ? knee(x, t_pos) : -ceil_neg * knee(-x / ceil_neg, t_neg);
 }
 
+/* tempo: a note value's length in ms at bpm (Effect::bpm(): the tap or MIDI clock tempo) */
+enum class Note : uint8_t { Whole, Half, DottedQuarter, Quarter, QuarterTriplet, DottedEighth, Eighth, EighthTriplet, Sixteenth };
+inline float note_ms(float bpm, Note n)
+{
+    static const float beats[9] = {4.0f, 2.0f, 1.5f, 1.0f, 0.666666667f, 0.75f, 0.5f, 0.333333333f, 0.25f};
+    return 60000.0f / (bpm > 1.0f ? bpm : 1.0f) * beats[(int)n];
+}
+
 /* white noise, -1..1 (a 32-bit LCG: cheap, fine for audio) */
 struct Noise {
     uint32_t s = 22222u;

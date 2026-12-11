@@ -50,7 +50,7 @@ t = np.arange(32 * 200) / 48000.0
 sig = (0.5 * np.sin(2 * np.pi * 110 * t) + 0.2 * np.sin(2 * np.pi * 330 * t) + 0.01 * rng.standard_normal(t.size)).astype(np.float32)
 fails = 0
 print(f"{'effect':14s} {'knobs':7s} {'firmware':>9s} {'SDK':>9s}   (instructions per 32-sample block, median)")
-for name in ('chorus', 'delay', 'drive'):
+for name in ('drive', 'comp', 'chorus', 'phaser', 'detune', 'delay', 'reverse', 'hall_'):
     for moving in (False, True):
         res = {}
         for side in ('old', 'sdk'):
@@ -69,6 +69,6 @@ for name in ('chorus', 'delay', 'drive'):
         ratio = res['sdk'] / res['old']
         ok = ratio <= 1.05
         fails += not ok
-        print(f"{'ok  ' if ok else 'FAIL'} {name:9s} {'moving' if moving else 'still':7s} {res['old']:9d} {res['sdk']:9d}   "
+        print(f"{'ok  ' if ok else 'FAIL'} {name.strip('_'):9s} {'moving' if moving else 'still':7s} {res['old']:9d} {res['sdk']:9d}   "
               f"{100 * (ratio - 1):+.1f} %")
 sys.exit(1 if fails else 0)

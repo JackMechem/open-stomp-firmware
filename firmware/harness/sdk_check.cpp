@@ -1,6 +1,7 @@
 /* The effect SDK (firmware/sdk), desktop. Exit status 1 on any failure.
- *   - the three effects rewritten on the SDK sound like the firmware's own: Chorus vs fxt::Mod type 0, Analog Delay
- *     vs fxt::Delay type 1, Red Drive vs odfx::OdFx type 6, on plucks and noise with the knobs moved at random
+ *   - the effects rewritten on the SDK sound like the firmware's own, on plucks and noise with the knobs moved at
+ *     random: Red Drive and Red Comp (odfx::OdFx types 6, 1), Chorus, Phaser and Detune (fxt::Mod types 0, 3, 8),
+ *     Analog and Reverse Delay (fxt::Delay types 1, 4), Hall (fxt::Rev type 1)
  *   - os::Slot (the host's side) runs them as the firmware runs its own: Chorus and Analog Delay switched on and off
  *     against fxt::Mod / fxt::Delay's whole process (fades, the chorus's restart and warm-up, the delay ringing out)
  *   - the core: knobs listed in order with their ranges, clamped, gliding (or not), knobs_changed only when one
@@ -17,6 +18,11 @@
 #include "../sdk/effects/chorus.h"
 #include "../sdk/effects/analog_delay.h"
 #include "../sdk/effects/red_drive.h"
+#include "../sdk/effects/red_comp.h"
+#include "../sdk/effects/phaser.h"
+#include "../sdk/effects/detune.h"
+#include "../sdk/effects/reverse_delay.h"
+#include "../sdk/effects/hall.h"
 #include "../sdk/os/slot.h"
 
 static const float FS = 48000.0f;
@@ -145,6 +151,99 @@ static void drive_null()
         b.insert(b.end(), z, z + N);
     }
     null_report("Red Drive", a, b, -130);         /* (bit-exact but for the order of a few roundings) */
+}
+
+/* the firmware's Mod type t (its run(), as Mod::process calls it when on) against an SDK effect */
+static void mod_null(const char *name, int type, const os::Descriptor &d, int nk, const float *lo, const float *hi, double limit)
+{
+    Moves mv{nk, lo, hi, {}};
+    std::vector<float> mem(fxt::Mod::LEN);
+    static fxt::Mod m;
+    m.init(mem.data(), FS);
+    os::Host h = host();
+    os::Instance *e = d.make(slot, h);
+    std::vector<float> a, b;
+    for (int blk = 0; blk < SECONDS * 48000 / N; blk++) {
+        mv.step(blk);
+        float x[N], y[N], kn[5] = {0, 0, 0, 0, 0};
+        for (int i = 0; i < nk; i++) kn[i] = mv.k[i];
+        for (int i = 0; i < N; i++) x[i] = sig(blk * N + i);
+        if (blk == 0) m.reset(type, kn);
+        for (int i = 0; i < fxt::MOD_K; i++) m.kk[i] += (kn[i] - m.kk[i]) * KC;
+        m.run(x, N);
+        e->render(x, y, N, mv.k, KC);
+        a.insert(a.end(), y, y + N);
+        b.insert(b.end(), m.y, m.y + N);
+    }
+    null_report(name, a, b, limit);
+}
+
+static void reverse_null()
+{
+    static const float lo[3] = {20, 0, 0}, hi[3] = {1500, 0.95f, 1};
+    Moves mv{3, lo, hi, {}};
+    static fxt::Delay dl;
+    std::vector<float> mem(fxt::Delay::LEN);
+    dl.init(mem.data(), FS);
+    dl.amt = 1.0f; dl.send = 1.0f;
+    os::Host h = host();
+    os::Instance *e = ReverseDelay::make(slot, h);
+    std::vector<float> a, b;
+    for (int blk = 0; blk < SECONDS * 48000 / N; blk++) {
+        mv.step(blk);
+        float x[N], y[N], z[N], kn[4] = {mv.k[1], mv.k[2], 0, 0};
+        if (blk == 0) { dl.fb = mv.k[1]; dl.mix = mv.k[2]; }
+        for (int i = 0; i < N; i++) z[i] = x[i] = sig(blk * N + i);
+        dl.process(z, N, true, fxt::DLY_REVERSE, mv.k[0], kn, KC);
+        e->render(x, y, N, mv.k, KC);
+        a.insert(a.end(), y, y + N);
+        b.insert(b.end(), z, z + N);
+    }
+    null_report("Reverse Delay", a, b, -120);
+}
+
+static void comp_null()
+{
+    static const float lo[2] = {0, 0}, hi[2] = {1, 1};
+    Moves mv{2, lo, hi, {}};
+    static odfx::OdFx od;
+    od.init(FS);
+    os::Host h = host();
+    os::Instance *e = RedComp::make(slot, h);
+    std::vector<float> a, b;
+    for (int blk = 0; blk < SECONDS * 48000 / N; blk++) {
+        mv.step(blk);
+        float x[N], y[N], z[N], kn[4] = {mv.k[0], mv.k[1], 0, 0};
+        for (int i = 0; i < N; i++) x[i] = sig(blk * N + i);
+        od.process(odfx::T_RED_COMP, kn, x, z, N, KC, nullptr, nullptr, nullptr);
+        e->render(x, y, N, mv.k, KC);
+        a.insert(a.end(), y, y + N);
+        b.insert(b.end(), z, z + N);
+    }
+    null_report("Red Comp", a, b, -130);
+}
+
+static void hall_null()
+{
+    static const float lo[4] = {0, 0, 0, 0}, hi[4] = {1, 99, 1, 1};
+    Moves mv{4, lo, hi, {}};
+    static std::vector<float> mem(fxt::ARENA + 64);
+    static fxt::Rev rv;
+    rv.init(mem.data(), FS);
+    os::Host h = host();
+    os::Instance *e = Hall::make(slot, h);
+    std::vector<float> a, b;
+    for (int blk = 0; blk < SECONDS * 48000 / N; blk++) {
+        mv.step(blk);
+        float x[N], y[N], z[N];
+        if (blk == 0) { rv.amt = 1.0f; rv.send = 1.0f; rv.mix = mv.k[3]; }
+        for (int i = 0; i < N; i++) z[i] = x[i] = sig(blk * N + i);
+        rv.process(z, N, true, fxt::REV_HALL, mv.k, KC);
+        e->render(x, y, N, mv.k, KC);
+        a.insert(a.end(), y, y + N);
+        b.insert(b.end(), z, z + N);
+    }
+    null_report("Hall", a, b, -120);
 }
 
 /* ---- os::Slot: on / off as the firmware's own blocks ---- */
@@ -357,13 +456,89 @@ static void block_checks()
           "Ring: power of two, linear and cubic reads", r.cubic(10.25f));
 }
 
+static void block_checks2()
+{
+    /* the compressor's curve: a steady tone 20 dB over the threshold at 4:1, no knee: 15 dB down, + make-up */
+    os::Compressor c;
+    c.set(-40.0f, 4.0f, 0.0f, 1.0f, 1000.0f, 3.0f, FS);          /* (a 0.1 sine peaks at -20 dBFS) */
+    float gdb = 0;
+    for (int i = 0; i < 48000; i++) { float x = 0.1f * (float)std::sin(2 * M_PI * 220 * i / FS); gdb = os::gain_to_db(c.gain(x)); }
+    check(std::fabs(gdb - (-15.0f + 3.0f)) < 0.7f, "Compressor: 20 dB over at 4:1 -> -15 dB (+3 make-up)", gdb);
+    os::Gate gt;
+    gt.set(-50.0f, 50.0f, FS);
+    float g_on = 0, g_off = 1;
+    for (int i = 0; i < 24000; i++) g_on = gt.gain(0.1f * (float)std::sin(2 * M_PI * 220 * i / FS));
+    for (int i = 0; i < 24000; i++) g_off = gt.gain(0.0001f * (float)std::sin(2 * M_PI * 220 * i / FS));
+    check(g_on > 0.99f && g_off < 0.001f, "Gate: open on -20 dB, shut on -80 dB", g_off);
+
+    /* the shifter: 220 Hz a semitone up -> 233.1 Hz, within fs (ratio - 1) / w = 2.8 Hz (its documented waver) */
+    os::Host h = host();
+    os::Ring r;
+    r.init(h, 2048);
+    os::Shifter sh;
+    sh.set(std::pow(2.0f, 1.0f / 12.0f));
+    std::vector<float> out;
+    for (int i = 0; i < 3 * 48000; i++) {
+        r.push((float)std::sin(2 * M_PI * 220 * i / FS));
+        float y = sh.tick(r);
+        if (i >= 48000) out.push_back(y);
+    }
+    double best = 0, best_p = 0;                                /* the strongest frequency, 0.25 Hz steps */
+    for (double f = 200; f <= 270; f += 0.25) {
+        double re = 0, im = 0;
+        for (size_t i = 0; i < out.size(); i++) { re += out[i] * std::cos(2 * M_PI * f * i / FS); im += out[i] * std::sin(2 * M_PI * f * i / FS); }
+        if (re * re + im * im > best_p) { best_p = re * re + im * im; best = f; }
+    }
+    check(std::fabs(best - 233.08) < 3.0, "Shifter: 220 Hz a semitone up is strongest within 3 Hz of 233.1 Hz", best);
+
+    check(os::note_ms(120, os::Note::Quarter) == 500.0f && std::fabs(os::note_ms(120, os::Note::DottedEighth) - 375.0f) < 0.01f
+              && std::fabs(os::note_ms(100, os::Note::EighthTriplet) - 200.0f) < 0.01f, "note_ms: 1/4, dotted 1/8, 1/8 triplet", os::note_ms(120, os::Note::DottedEighth));
+
+    float v[8], w[8];
+    bool orth = true;
+    for (int i = 0; i < 8; i++) {                               /* H H = 8 I */
+        for (int j = 0; j < 8; j++) v[j] = i == j;
+        os::hadamard<8>(v);
+        for (int j = 0; j < 8; j++) w[j] = v[j];
+        os::hadamard<8>(w);
+        for (int j = 0; j < 8; j++) orth = orth && w[j] == (i == j ? 8.0f : 0.0f);
+    }
+    check(orth, "hadamard<8>: orthogonal (H H = 8 I)", 0);
+
+    /* an FDN set for 1 s: an impulse's energy 60 dB down after about a second (no damping) */
+    os::Fdn<8> f;
+    static const int L[8] = {1601, 1867, 2053, 2251, 2399, 2617, 2789, 3011};
+    f.init(h, L);
+    f.decay(1.0f, FS);
+    double e_early = 0, e_late = 0;
+    for (int i = 0; i < 2 * 48000; i++) {
+        f.tick(i == 0 ? 1.0f : 0.0f);
+        double s2 = 0;
+        for (float z : f.z) s2 += z * z;
+        if (i >= 4000 && i < 8800) e_early += s2;
+        if (i >= 4000 + 48000 && i < 8800 + 48000) e_late += s2;
+    }
+    double drop = 10 * std::log10(e_late / e_early);
+    check(drop < -55 && drop > -65, "Fdn: decay(1 s) falls 60 dB in a second", drop);
+}
+
 int main()
 {
     core_checks();
     block_checks();
+    block_checks2();
     chorus_null();
     delay_null();
     drive_null();
+    comp_null();
+    {
+        static const float plo[4] = {0.05f, 0, 0, 0}, phi[4] = {5, 1, 0.9f, 1};
+        mod_null("Phaser", fxt::MOD_PHASER, os_effect_Phaser, 4, plo, phi, -120);
+        static const float dlo[2] = {0, 0}, dhi[2] = {30, 1};
+        mod_null("Detune", fxt::MOD_DETUNE, os_effect_Detune, 2, dlo, dhi, -120);
+    }
+    reverse_null();
+    hall_null();
     slot_null();
     readme_check();
     printf("%s\n", fails ? "FAILED" : "all ok");
