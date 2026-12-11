@@ -1154,7 +1154,38 @@ if "command" in sym and "accept_upload" in sym:
     setf("rot_speed", 0); setf("mod_type", 0); call("ui_input", 0, 0, 1); call("ui_input", 0, 0, 1); call("ui_input", -9, 0, 0)
     check("app: Mod > Type to Rotary; its Speed row is a Slow / Fast list", mt_ == 6 and spd == 1 and r_ == "Mod:2:edit", f"{mt_} {spd} {r_}")
 
-    # 8f. The control layer (v40): the footswitches and USB change things through ctl_*; ctl_feed (every main-loop
+    # 8e2. Long replies (v71b): sent in pieces of one line. "help" was 3074 bytes in the 3072 buffer, and
+    # "settings" with every setting unsaved (after a restore) 4.8 KB: both over the stack.
+    raw = bytearray()
+    def grab_raw(uc):
+        a_, b = uc.reg_read(UC_ARM_REG_R0), b""
+        while b"\0" not in b:
+            b += bytes(uc.mem_read(a_ + len(b), 64))
+        raw.extend(b.split(b"\0")[0])
+    hk = [stub("usb_write", grab_raw)]
+    nsk = next(x["st_size"] for x in elf.get_section_by_name(".symtab").iter_symbols() if x.name == "set_saved") // 4
+    saved = bytes(mu.mem_read(sym["set_saved"], 4 * nsk))
+    mu.mem_write(sym["set_saved"], struct.pack("<f", -12345.0) * nsk)   # every setting: "(not saved yet)"
+    replies = {}
+    for c in ("settings", "help", "cc targets"):
+        raw.clear()
+        cmd(c)
+        replies[c] = bytes(raw).decode()
+    mu.mem_write(sym["set_saved"], saved)
+    for h in hk:
+        mu.hook_del(h)
+    st_ = replies["settings"]
+    check("app: 'settings', every setting unsaved: one whole line, every setting (no overflow)",
+          st_.endswith("\r\n") and st_.count("\r\n") == 1 and st_.count("=") == nsk and
+          st_.count(" (not saved yet)") == nsk and len(st_) > 3072, f"{len(st_)} bytes, {st_.count('=')} of {nsk}")
+    hl = replies["help"]
+    check("app: 'help': one whole line, every key and the usage",
+          hl.endswith("\r\n") and hl.count("\r\n") == 1 and hl.startswith("params: ") and "| upload <len>" in hl,
+          f"{len(hl)} bytes")
+    check("app: 'cc targets': one whole line", replies["cc targets"].startswith("cc targets ") and
+          replies["cc targets"].count("\r\n") == 1, replies["cc targets"][:40])
+
+    # 8f. The control layer (v40):the footswitches and USB change things through ctl_*; ctl_feed (every main-loop
     # pass) turns every change, from anywhere, into "ev key=value" lines on USB when "events on", but not the ones
     # USB made itself; a preset load is one "ev preset=N" line, not one per key. usb_write is stubbed (captured).
     out = []

@@ -2035,7 +2035,10 @@ __attribute__((noipa)) static void preset_settled(void)  /* a loaded preset's mo
 
 __attribute__((noinline)) static void command(const char *c)
 {
-    char buf[3072], *o = buf;                             /* "settings" is the longest reply (~2000) */
+    char buf[3072], *o = buf;                             /* (long replies go out in pieces: ROOM) */
+    /* v71b: a long line is sent in pieces, one line still: "help" (3074 bytes) ran past buf, and "settings" (2.4 KB,
+     * and 16 more for each "(not saved yet)") did after a restore: over the stack. USB and Bluetooth join the pieces. */
+#define ROOM() do { if (o > buf + sizeof buf - 160) { out_write(buf); o = buf; } } while (0)
     const char *r;
     float v;
     for (unsigned i = 0; i < NKEYS; i++)
@@ -2087,6 +2090,7 @@ __attribute__((noinline)) static void command(const char *c)
     }
     if (word(c, "settings")) {
         for (unsigned i = 0; i < NSKEYS; i++) {
+            ROOM();
             o = put(o, i ? " " : "settings "); o = put(o, skeys[i].key); *o++ = '=';
             float v = *skeys[i].v;                         /* (v57b: colours, up to 16777215: whole, not past int32 in
                                                               thousandths) */
@@ -2216,13 +2220,14 @@ __attribute__((noinline)) static void command(const char *c)
             for (int m = 0; m < 2; m++)
                 for (int i = 0, n = m ? nccp : nccg; i < n; i++) {
                     const struct ccent *e = m ? &ccp[i] : &ccg[i];
+                    ROOM();
                     o = put(o, m ? " p," : " g,"); o = fmt_u(o, e->cc); *o++ = ',';
                     o = put(o, e->t < 0 ? "none" : cc_tname(e->t)); *o++ = ',';
                     o = fmt_u(o, e->lo); *o++ = ','; o = fmt_u(o, e->hi);
                 }
         } else if (keyeq(tk[0], "targets")) {              /* every name a CC may drive */
             o = put(o, "cc targets");
-            for (int t = 0; t < CC_NT; t++) if (cc_tok(t)) { *o++ = ' '; o = put(o, cc_tname(t)); }
+            for (int t = 0; t < CC_NT; t++) if (cc_tok(t)) { ROOM(); *o++ = ' '; o = put(o, cc_tname(t)); }
         } else if (keyeq(tk[0], "set") && map_ok && nt >= 4 && parse_float(tk[2], &f1) && f1 >= 0 && f1 <= EXP_CC + 1
                    && (nt < 6 || (parse_float(tk[4], &f2) && parse_float(tk[5], &f3)))) {
             int t = keyeq(tk[3], "none") ? -1 : cc_target_named(tk[3]);
@@ -2517,7 +2522,8 @@ __attribute__((noinline)) static void command(const char *c)
     }
     if (word(c, "help")) {
         o = put(o, "params:");
-        for (unsigned i = 0; i < NKEYS; i++) { *o++ = ' '; o = put(o, keys[i].key); }
+        for (unsigned i = 0; i < NKEYS; i++) { ROOM(); *o++ = ' '; o = put(o, keys[i].key); }
+        out_write(buf); o = buf;                           /* (the usage text below: the whole of buf) */
         o = put(o, " <v> | chain [gate,drive,...] | ui cw|ccw|press|back|hold|sys|savebtn|geqbtn|fsl|fsr|fsboth|fshold [n] | upload <len> <crc32> | slots [ir] | save <1-100> | delete <1-100> [ir] | presets | preset N | preset_save N [name] | preset_name N name | preset_delete N | settings | charge_usb 0|1 | themes | theme <n> | theme_color <role> <RRGGBB> | theme_copy | theme_colors | perf | perf bench [n] | fb_mem 0-3 | dly_mem 0-3 | lcd_dma 0|1 | lcd_diff 0|1 | tuner on|off|toggle | block <name|1-8> on|off|toggle | tap | events on|off | scene 1-4|next|prev | loop a|b|undo|clear | ble at <cmd>|log|raw|rate [bps]|blast <n> | version | fbsum | fb <band> <count> | flashread <offset> <length> | flashcrc <offset> <length> | datawrite <offset> <len> <crc32>");
         goto done;
     }
@@ -2525,6 +2531,7 @@ __attribute__((noinline)) static void command(const char *c)
 done:
     put(o, "\r\n");
     out_write(buf);
+#undef ROOM
 }
 
 static uint32_t rd32le(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
