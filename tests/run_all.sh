@@ -16,6 +16,23 @@ LOGS=${LOGS:-$(mktemp -d)}
 [ -f "$ELF" ] && [ -f "$BIN" ] || { echo "no $ELF / $BIN: build it first (make OUT=$OUT $OUT/v7-ui.bin)"; exit 2; }
 cd "$ROOT"
 
+# The NAM model emu_flash saves into slots: open-stomp-lib's test model (A2, a SlimmableContainer) at a pinned commit,
+# downloaded once into the cache and checked. OS_TEST_NAM (a path) overrides it.
+if [ -z "${OS_TEST_NAM:-}" ]; then
+    NAM_REV=03e0775cc8381eba45eb4eed9c76dbeb69455b46
+    NAM_SHA=2d2d744516dc0197737a2c5001010429692d4cb20d72b08264781de626fcf4ca
+    OS_TEST_NAM=${XDG_CACHE_HOME:-$HOME/.cache}/open-stomp/A2-$NAM_REV.nam
+    if ! echo "$NAM_SHA  $OS_TEST_NAM" | sha256sum -c --status 2>/dev/null; then
+        echo "downloading the test NAM model (open-stomp-lib $NAM_REV)..."
+        mkdir -p "$(dirname "$OS_TEST_NAM")"
+        curl -fsSL --retry 5 --retry-all-errors -o "$OS_TEST_NAM.part" \
+                "https://raw.githubusercontent.com/JackMechem/open-stomp-lib/$NAM_REV/tests/data/nam/A2.nam" &&
+            echo "$NAM_SHA  $OS_TEST_NAM.part" | sha256sum -c --status && mv "$OS_TEST_NAM.part" "$OS_TEST_NAM" ||
+            { echo "could not download the test NAM model: set OS_TEST_NAM to an A2 .nam file"; exit 2; }
+    fi
+fi
+export OS_TEST_NAM
+
 echo "building the desktop checks..."
 make -s -C firmware/harness >"$LOGS/harness-build.log" 2>&1 || { cat "$LOGS/harness-build.log"; exit 2; }
 

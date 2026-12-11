@@ -29,6 +29,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 FX = 0x402A8000
 elf_path = sys.argv[1]
 image_path = sys.argv[2] if len(sys.argv) > 2 else "logs/current-flash.bin"
+# the NAM model saved into slots (an A2 SlimmableContainer): open-stomp-lib's test model, which tests/run_all.sh
+# downloads (at a pinned commit, checked) and passes as OS_TEST_NAM
+TEST_NAM = os.environ.get("OS_TEST_NAM") or sys.exit("emu_flash needs an A2 .nam model: set OS_TEST_NAM "
+                                                     "(tests/run_all.sh downloads open-stomp-lib's test model)")
 if len(sys.argv) > 2 or Path(image_path).exists():
     FLASH0 = bytearray(Path(image_path).read_bytes())
 else:
@@ -385,7 +389,7 @@ check("... nor any IP command at all", st["cmds"] == before, f"({st['cmds'] - be
 check("refusal counter", call("flash_refused") - refused0 == len(bad))
 
 # 4. slots
-o = __import__("json").loads(Path(os.path.expanduser("~/Projects/open-stomp/open-stomp-lib/tests/data/nam/A2.nam")).read_text())
+o = __import__("json").loads(Path(TEST_NAM).read_text())
 blob, name, loud, _ = nam2os.build_blob(o, "Emu Test A2")
 img = nam2os.slot_image(nam2os.SLOT_KIND_NAM, blob, name, loud)
 mu.mem_write(BUF, img)
@@ -449,7 +453,7 @@ check("nothing outside the writable ranges changed", all(inside(i) for i in diff
 if "command" in sym and "accept_upload" in sym:
     call("flash_init")
     wr(sym["flash_ok"], 1)
-    o2 = __import__("json").loads(Path(os.path.expanduser("~/Projects/open-stomp/open-stomp-lib/tests/data/nam/A2.nam")).read_text())
+    o2 = __import__("json").loads(Path(TEST_NAM).read_text())
     blob2, name2, loud2, _ = nam2os.build_blob(o2, "App Path Test")
     img2 = nam2os.slot_image(nam2os.SLOT_KIND_NAM, blob2, name2, loud2)
     mu.mem_write(sym["rx_buf"], img2)
