@@ -326,6 +326,7 @@ KEEP int sim_lit(int port, int bit)                        /* per mille of the t
     return (int)(lit_n[(port - 1) * 32 + bit] * 1000u / lit_ticks);
 }
 KEEP void sim_lit_reset(void) { memset(lit_n, 0, sizeof lit_n); lit_ticks = 0; }
+KEEP int sim_lit_ticks(void) { return (int)lit_ticks; }   /* (the page reads the lights after a few PWM cycles) */
 KEEP void sim_send(const char *line)                       /* a USB text command */
 {
     int n = (int)strlen(line);

@@ -28,6 +28,6 @@ done
 emcc $objs -O2 -o "$OUT/pedal.js" \
     -sASYNCIFY -sASYNCIFY_IGNORE_INDIRECT -sINVOKE_RUN=0 -sMODULARIZE -sEXPORT_ES6 -sEXPORT_NAME=createPedal \
     -sENVIRONMENT=web -sINITIAL_MEMORY=96MB -sSTACK_SIZE=1MB -sFILESYSTEM=0 \
-    -sEXPORTED_FUNCTIONS=_main,_malloc,_sim_flash,_sim_start,_sim_fb,_sim_pin,_sim_turn,_sim_adc,_sim_lit,_sim_lit_reset,_sim_send,_sim_out,_sim_out_clear,_sim_pause \
+    -sEXPORTED_FUNCTIONS=_main,_malloc,_sim_flash,_sim_start,_sim_fb,_sim_pin,_sim_turn,_sim_adc,_sim_lit,_sim_lit_reset,_sim_lit_ticks,_sim_send,_sim_out,_sim_out_clear,_sim_pause \
     -sEXPORTED_RUNTIME_METHODS=callMain,ccall,HEAPU8,HEAPU16,UTF8ToString
 ls -l "$OUT/pedal.js" "$OUT/pedal.wasm"
