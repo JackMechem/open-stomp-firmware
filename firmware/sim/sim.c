@@ -245,8 +245,7 @@ int usb_midi_read(uint8_t pkt[4]) { (void)pkt; return 0; }
 int usb_midi_write(const uint8_t pkt[4]) { (void)pkt; return 0; }
 
 /* ---- the edit knob's encoder: each step is A low (B recorded), B changed, A high again, a tick or two each -------- */
-#define ENC_A_BIT 9
-#define ENC_B_BIT 10
+static int enc_port = 0, enc_a_bit = 9, enc_b_bit = 10;   /* GPIO1_9 / GPIO1_10 on the Dual Stomps (the Tiny: sim_enc) */
 static int enc_pending, enc_phase, enc_hold;
 static void enc_step(void)
 {
@@ -255,9 +254,9 @@ static void enc_step(void)
     if (!enc_pending) return;
     if (enc_hold) { enc_hold--; return; }
     const uint8_t *s = enc_pending > 0 ? cw[enc_phase] : ccw[enc_phase];
-    uint32_t m = 1u << ENC_A_BIT | 1u << ENC_B_BIT;
-    pin_is_in[0] |= m;                                     /* (GPIO1_9, GPIO1_10 on the Dual Stomps) */
-    pin_in[0] = (pin_in[0] & ~m) | (uint32_t)s[0] << ENC_A_BIT | (uint32_t)s[1] << ENC_B_BIT;
+    uint32_t m = 1u << enc_a_bit | 1u << enc_b_bit;
+    pin_is_in[enc_port] |= m;
+    pin_in[enc_port] = (pin_in[enc_port] & ~m) | (uint32_t)s[0] << enc_a_bit | (uint32_t)s[1] << enc_b_bit;
     enc_hold = 1;
     if (++enc_phase == 4) { enc_phase = 0; enc_pending += enc_pending > 0 ? -1 : 1; }
 }
@@ -276,9 +275,10 @@ static void lights_count(void)
 
 /* ---- the main loop's yield point: the input ticks it missed, and the browser's turn ------------------------------ */
 static double tick_t, yield_t;
-static volatile int paused;
+static volatile int paused, quit;
 void usb_task(void)
 {
+    if (quit) exit(0);                                     /* another pedal chosen: this one ends (its memory can go) */
     while (paused) {                                       /* the page is away: the firmware waits, nearly free */
         emscripten_sleep(250);
         tick_t = yield_t = emscripten_get_now();
@@ -322,6 +322,8 @@ KEEP void sim_pin(int port, int bit, int low)              /* port 1..3: a butto
     else pin_in[port - 1] |= 1u << bit;
 }
 KEEP void sim_turn(int steps) { enc_pending += steps; }
+KEEP void sim_enc(int port, int a, int b) { enc_port = port - 1; enc_a_bit = a; enc_b_bit = b; }   /* the encoder's pins */
+KEEP void sim_quit(void) { quit = 1; paused = 0; }
 KEEP void sim_adc(int ch, int v) { if (ch >= 0 && ch < 16) adc[ch] = v < 0 ? 0 : v > 4095 ? 4095 : v; }
 KEEP int sim_lit(int port, int bit)                        /* per mille of the ticks since sim_lit_reset */
 {
