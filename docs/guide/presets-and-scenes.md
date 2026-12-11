@@ -1,0 +1,73 @@
+# Presets and scenes
+
+A preset is a whole sound: its chain, every block's settings, and four scenes. There are 100 of them.
+
+## Presets
+
+There are 100 preset slots. At power-on the pedal loads the last preset you used (**Footswitches > At power-on**).
+
+**Loading.** On Home, turn to the preset name and press. The **Presets** list opens on the current preset (a dot
+marks it, with a **\*** after the name if it has unsaved changes). Turn to a preset and press: it loads and you are back on Home.
+With **Knob and lists > Preset list loads: As you turn**, each preset loads as you scroll to it. You can also step
+through presets with the footswitches in Presets mode, and with MIDI.
+
+![The Presets list](images/presets.png)
+
+Unsaved changes are lost when you load another preset. The **\*** after the name warns you.
+
+**Saving and renaming.**
+
+1. Press SAVE (or **Save / rename** on the Preset page). The **Save to** list opens on the current slot.
+2. Turn to a slot and press SAVE again (or press the knob). The Name page opens with the current name.
+3. Edit the name (below), then press SAVE to store it. HOME goes back to the list.
+
+The pedal says **Saved to NN: name**. To rename, save onto the same slot with a new name. Saving into a slot that
+holds another preset replaces it.
+
+![The save list](images/save-list.png) ![The Name page](images/name-page.png)
+
+![The Preset page (the gear)](images/preset-page.png)
+
+**Deleting.** On the Preset page (the gear on Home), press **Delete preset**, then press it again within 3 seconds.
+The preset in use is deleted and its slot becomes **Empty**; the sound stays as it is, with no preset loaded, until
+you load or save one. Its preset MIDI CC mappings go with it.
+
+The Name page has 23 letters. Turn the knob to change the letter, press it for the next letter, use the footswitches
+to move the cursor, and SYS to delete a letter. Letters available: A-Z, a-z, 0-9, space and `- _ . ' & + / # ( ) !`.
+An empty name saves as **Preset NN**.
+
+**New preset from an empty slot.** In the **Presets** list, press an **Empty** slot. The pedal asks **New preset NN**:
+pick **Free chain (empty)** or **Fixed chain (the eight blocks)**. It makes the preset from the defaults, saves it as
+**Preset NN** and loads it. HOME instead goes back to the list. A new Fixed preset starts with Gate, OD/FX, Amp and Cab
+on.
+
+The master volume, the global EQ and all Settings are not part of presets.
+
+## Scenes
+
+Each preset has four scenes: four versions of its sound that switch instantly. Nothing is loaded when you change
+scene, so there is no gap, delay and reverb tails ring on, and the amp model and IR stay as they are.
+
+What a scene can change: blocks on and off, every knob, and effect types. What it cannot change (the same in all four):
+the amp model, the IR, and the chain (its blocks and their order).
+
+**Switching scenes:**
+
+- On Home, turn to the scene boxes, press, turn to pick (it switches as you turn), press or HOME when done.
+- Footswitches in Scenes mode (previous / next, wrapping), or a Stomp footswitch set to **Scene 1** ... **Scene 4**.
+- Button actions **Previous scene** / **Next scene**, or MIDI CC 69.
+
+![Scene 3 on Home](images/home-scene-3.png)
+
+**Making a scene:**
+
+1. Switch to scene 2. It starts as a copy of scene 1.
+2. Change what you want: blocks on or off, gain, delay mix, types.
+3. Press SAVE and save the preset. The message ends with **scene 2**.
+
+SAVE always stores all four scenes. An edit in scene 1 to something no other scene changes applies to all four, so a
+preset without scenes stays one sound. Edits in scenes 2 to 4, or to a value some scene changes, belong to that
+scene. Unsaved scene edits stay with their scene until you load another preset.
+
+If the scenes differ from scene 1 in too many values, SAVE refuses with **Not saved: the scenes change too many
+values** and the saved preset is left as it was.

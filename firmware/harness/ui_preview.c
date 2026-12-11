@@ -432,6 +432,7 @@ int main(int argc, char **argv)
     ui_input(5, 0, 0);                                                     shot(dir, "b3-buttons-looper");
     ui_input(2, 0, 0); ui_input(0, 1, 0); ui_refresh();                    shot(dir, "b4-buttons-listening");
     ui_input(7, 0, 0); ui_refresh();                                       shot(dir, "b5-buttons-blocks");
+    for (int i = 0; i < 200; i++) ui_refresh();                           /* the listening row's message times out */
     /* v58: free chains: few blocks show more (two lines), many show the name on the block's colour; the Add tile */
     ui_input(0, 0, 1); ui_input(0, 0, 1); ui_input(0, 0, 1);
     gate_on = drive_on = amp_on = cab_on = delay_on = rev_on = 1;

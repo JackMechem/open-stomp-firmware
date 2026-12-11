@@ -29,6 +29,10 @@ jobs:
       - name: Tests
         run: nix develop -c ../tests/run_all.sh build
 
+      # the user guide's pictures of the screen (docs/guide/images) must match the UI code
+      - name: Guide pictures
+        run: nix develop -c python3 -I ../tools/guide_screens.py --check
+
       - name: Update file
         run: |
           version=$(sed -n 's/^VERSION = //p' version.mk)

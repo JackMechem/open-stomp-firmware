@@ -53,7 +53,8 @@ Up to 100 NAM models and 100 IRs live on the pedal. They are loaded with **[Open
 the desktop app for Linux, macOS and Windows, which also installs the firmware, edits every preset and setting, mirrors
 the pedal's screen, and backs up the pedal's data.
 
-How to play it: the [user guide](docs/USER-GUIDE.md).
+How to play it: the **[user guide](docs/guide/README.md)**, with pictures of every screen (also at
+[open-stomp.dev/firmware](https://open-stomp.dev/firmware/)).
 
 ## Supported pedals
 
@@ -71,43 +72,22 @@ open an issue with what you found.
 
 ### With Open Stomp Manager (recommended)
 
-1. Download the firmware (`open-stomp-<version>.bin`) from [Releases](https://github.com/JackMechem/open-stomp-firmware/releases)
-   and install [Open Stomp Manager](https://github.com/JackMechem/open-stomp-manager/releases) **0.11 or newer**
-   (earlier versions don't know Open Stomp; until it is out, use [the command line](#from-the-command-line-linux-advanced)).
-   Each release file is built from its tagged commit by GitHub Actions; its SHA-256 is in the release.
-2. **Back up your presets** in SORAN's app.
-3. Connect the pedal (running SORAN's firmware) over USB and open **Install** in the Manager. It walks you through:
-   - **a full backup of the pedal's flash** (16 MB, read-only, a few minutes). It is your way back to stock, and the
-     safety check is made against it. Keep it private: it holds your unit's identifiers.
-   - **the safety check** (below): the install only goes ahead if it passes;
-   - **update mode:** power off, hold both footswitches, power on;
-   - **the install** itself (a few seconds), then a power-cycle.
+Install [Open Stomp Manager](https://github.com/JackMechem/open-stomp-manager/releases) **0.11 or newer**, connect the
+pedal (on SORAN's firmware V1.1.1) over USB and open **Install** (Settings > Firmware). The Manager downloads the
+newest release, backs up the pedal's flash (your way back to stock), runs the safety check against that backup, and
+installs the file through the pedal's update mode (power off, hold both footswitches, power on). Later updates go the
+same way and keep your presets, settings, NAM models and IRs.
 
-Later updates go the same way: an update keeps your presets, settings, NAM models and IRs.
+Step by step, with USB access on Linux and what to do if something goes wrong: **[Install](docs/guide/install.md)**
+in the user guide. Each release file (`open-stomp-<version>.bin` on
+[Releases](https://github.com/JackMechem/open-stomp-firmware/releases)) is built from its tagged commit by GitHub
+Actions; its SHA-256 is in the release.
 
 ### Going back to stock
 
-In the Manager's **Install** page: **Restore** puts back everything the stock firmware uses from your own backup, or
-install SORAN's official update file. SORAN's own Device Firmware Updater works too.
-
-The stock firmware overwrites part of Open Stomp's storage (NAM / IR slots 11-100 and presets 21-100), so the Manager
-first asks you to make a **data backup** (`Documents/Open Stomp/Data`), and offers to put it back when you return to
-Open Stomp.
-
-### USB access on Linux
-
-The Manager's .deb and .rpm packages set this up; for the AppImage it offers a **Set up USB access** button. By hand,
-as `/etc/udev/rules.d/70-open-stomp.rules`:
-
-```
-# update mode (installing firmware)
-SUBSYSTEM=="hidraw", ATTRS{idVendor}=="9527", ATTRS{idProduct}=="c157", TAG+="uaccess"
-# Open Stomp's USB serial port; ModemManager must not probe it
-SUBSYSTEM=="tty", ATTRS{idVendor}=="3962", ATTRS{idProduct}=="2000", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
-```
-
-then `sudo udevadm control --reload && sudo udevadm trigger`, and plug the pedal in again. On NixOS, put the rules in a
-package (`services.udev.packages`), not `services.udev.extraRules`: those come after `uaccess` is applied.
+In the Manager's **Install** page, **Restore the original firmware** puts back everything the stock firmware used,
+from your own backup; SORAN's official update file works too. The stock firmware overwrites part of Open Stomp's
+storage, so the Manager first offers a data backup to put back later. Details: [Going back to stock](docs/guide/install.md#going-back-to-stock).
 
 ### From the command line (Linux, advanced)
 
@@ -130,12 +110,8 @@ The same steps with the tools in this repository. You need Python 3, Rust and [N
 
 ### If something goes wrong
 
-- **The app crashes or won't start:** update mode still works. Install a known-good Open Stomp build, or go back to stock.
-- **The Manager doesn't find the pedal on Windows after an install:** Windows may still use what it remembered about
-  the pedal from SORAN's firmware. In Device Manager, uninstall the pedal's device, then unplug it and plug it in again.
-- **Update mode doesn't start either** (not expected; it would mean the boot region was damaged): the flash chip has
-  to be written directly with your backup, using a SOIC-8 clip and a programmer (`flashrom`). Don't attempt it unless
-  you know what you are doing.
+See [If something goes wrong](docs/guide/install.md#if-something-goes-wrong) in the guide. In short: update mode
+keeps working whatever the app does, so a known-good build or the stock firmware can always be installed again.
 
 ## How it installs
 
@@ -185,7 +161,7 @@ preview renders UI states to images: `firmware/harness/ui_preview`.
 | `tests/` | Emulator and safety tests (`run_all.sh`) |
 | `tools/` | `stompflash.py` (flasher + safety check), `mkupdate.py` (update files), `oslink.py` (USB console), `nam2os.py` / `ir2os.py` (models / IRs), `fwread/` (flash backup) |
 | `analysis/` | Hardware and design notes, one per topic |
-| `docs/` | User guide, other pedals, versioning, the development log (`PROJECT.md`) |
+| `docs/` | The user guide (`guide/`, its screen pictures drawn by `tools/guide_screens.py`), other pedals, versioning, the development log (`PROJECT.md`) |
 
 The notes and the log refer to files that are **not in this repository**: SORAN's update files (`stock/`), flash
 backups of the maintainers' pedals (`backup/`), and measurements, logs and captures from them (`logs/`, `builds/`).

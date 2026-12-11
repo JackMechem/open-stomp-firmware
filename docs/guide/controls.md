@@ -1,0 +1,105 @@
+# The controls
+
+The Dual Stomp Lite and the Dual Stomp have the same controls; the Dual Stomp adds an expression pedal. The Tiny Stomp
+has only the footswitches and the two knobs: see [Tiny Stomp: knob only](#tiny-stomp-knob-only). Names in **bold** are
+what the screen shows.
+
+| Control | What it does |
+|---|---|
+| Master knob | Output volume. It is not part of presets. |
+| Edit knob (turn) | Moves the selection, or changes the value being edited. |
+| Edit knob (press) | Opens or selects what is highlighted; on a value being edited, finishes the edit. |
+| Edit knob (hold) | On Home: picks up a block to move it. On a list setting: edits it in place. |
+| Left / right footswitches | Depend on the footswitch mode (Presets, Scenes, Stomp, Looper). See [Footswitch modes](footswitches.md). |
+| Both footswitches | Tapped: the next footswitch mode. Held: the tuner. |
+| **HOME**, **SYS**, **SAVE**, **G-EQ** | Back, Settings, Save, Global EQ (by default). |
+| Eight module buttons | **Gate**, **OD/FX**, **Amp**, **Cab**, **EQ**, **Mod**, **Delay**, **Reverb**: open that block's page. Each button is lit while its block is on. |
+| Expression pedal (full Dual Stomp only) | Volume, or the Wah block, or any control you map to it. Its button switches between slot A and slot B. See [Expression pedal](#expression-pedal-full-dual-stomp). |
+
+## Tiny Stomp: knob only
+
+The Tiny Stomp has the two footswitches, the master knob and the edit knob, and none of the other buttons. What those
+buttons do is on the screen instead:
+
+- **Holding the edit knob is Back**, everywhere: in lists, on pages, in Settings, in the tuner. Lists and pages also
+  have a **<** Back button as their first knob stop.
+- **The menu.** On Home, the menu icon (three bars, top left) is the first knob stop. Press it for **Settings**,
+  **Global EQ**, **Tuner**, **Looper** and **Drums**. Holding the knob on Home opens the menu too; on a block it
+  still picks the block up to move it.
+- **Saving.** The gear right of the preset name opens the Preset page; its **Save / rename** opens the save list. On
+  the Name page, hold the knob for **Store the preset**, **Delete letter** and **Back to the list**.
+- **Blocks on and off.** Open the block's page and press its top card, or use a footswitch in Stomp mode.
+- **Updating the firmware.** Update mode is the same as on the other pedals: hold both footswitches while powering on.
+
+![The Tiny Stomp's Home: the menu icon selected](images/tiny-home.png) ![The menu](images/tiny-menu.png)
+
+The Tiny has no footswitch lights and no buttons to remap, so those two Settings groups are not shown. Instead,
+**Settings > Menu** has:
+
+- **Open the menu** [Icon and hold]: Icon and hold, Icon on Home (a hold on Home does nothing), Hold on Home (no icon).
+- **Footswitches in menus** [As on Home]: As on Home, Left: back, right: Home, or Left: back, right: press. Away from
+  Home, the footswitches can step back and select, so you can find your way with your feet.
+
+Where this guide says to press HOME, SYS, SAVE or G-EQ, use Back (hold), the menu, or the gear.
+
+## Expression pedal (full Dual Stomp)
+
+The full Dual Stomp has a built-in expression pedal with a button at its top. The pedal has two slots, and the button switches between them, as on the stock firmware:
+
+- **Slot A** is a volume pedal (heel: silent, toe: full; on top of the master knob).
+- **Slot B** is the Wah: the pedal moves the **Wah** block's Position (heel: dark, toe: bright). The button switches the
+  Wah block on and off, and slot B goes with it: Wah on, the pedal is a wah; Wah off, it is a volume pedal again. If
+  the chain has no Wah block, the button switches between the slots and slot B does nothing until you map it.
+
+Either slot can control anything else instead: map it like a MIDI CC (Settings > MIDI CCs > **MIDI learn**, select a control on its page, then rock the pedal through about a quarter of its travel). The mapping replaces the slot's volume or wah. Mappings can be global or for one preset (**Learn into**), and the range can be set as for a CC: heel = "at 0", toe = "at 127". Over USB and in the Manager, slots A and B are CCs 128 and 129.
+
+The pedal does not use the full range of its sensor, so calibrate it once: Settings > Expression pedal > **Calibrate**, rock it fully back and press, then fully forward and press. **Position** shows where it reads now. The ends have a small dead zone, so fully back and fully forward reach 0 % and 100 %.
+
+The status bar shows what the pedal does now, left of the DSP load: **VOL**, **WAH**, or **EXP A** / **EXP B** when that slot is mapped (or slot B with no Wah
+in the chain).
+
+On a Dual Stomp Lite the pedal settings are hidden. The Wah block is there all the same: drive its **Position** with a
+MIDI expression pedal (map a CC to it with MIDI learn) or turn it with the knob.
+
+## Default button layout
+
+| Button(s) | Action |
+|---|---|
+| HOME | **Back**: one step back (a value being edited, a page, a list). |
+| SYS | **Settings**: opens and closes Settings. On the Name page it deletes a letter. |
+| SAVE | **Save**: opens the save list. |
+| G-EQ | **Global EQ**: opens the Global EQ page. Pressed on that page: switches the global EQ on or off. |
+| A module button | Opens its block's page. Pressed again on that page: switches the block on or off. |
+| EQ + Mod together | **Looper**: opens the Looper page. |
+| Delay + Reverb together | **Drums**: opens the Drums page. |
+
+When a button is part of a combination (like EQ + Mod), a press on it alone waits up to 80 ms for the other
+button, or acts as soon as you let go. You should not notice the wait.
+
+## Remapping the buttons
+
+In **Settings > Buttons**, every action below can go on any of HOME, SYS, SAVE, G-EQ and the eight module buttons, alone or as a combination
+of buttons pressed together. The knob and the footswitches are not remapped here (the footswitches are set in
+**Footswitches**).
+
+Actions: **Back**, **Settings**, **Save**, **Global EQ**, **Home page** (straight to Home), **Looper**, **Drums**,
+**Tuner**, **Tap tempo**, **Previous preset**, **Next preset**, **Previous scene**, **Next scene**, **Footswitch mode**
+(the next mode in the cycle), **Gate page** ... **Reverb page**, and **Gate on/off** ... **Reverb on/off**.
+**Home page**, **Tuner**, **Tap tempo**, the preset and scene steps, **Footswitch mode** and the on/off actions have
+no buttons until you give them some.
+
+To set one:
+
+1. Press its row. It shows **Press buttons...**.
+2. Press the button, or the buttons for a combination (all at once, or one after another before you let go of the
+   last). When all are up, they belong to that action.
+3. If another action had exactly those buttons, the two actions swap.
+
+Turning the knob cancels. Pressing the knob leaves the action with no buttons (not allowed for **Back** and
+**Settings**: they always keep a button). After 15 s with no press, it cancels. **Reset the buttons** (last row) puts
+everything back as the pedal came.
+
+**Block buttons**: **Open the page** (default) or **Switch on/off**. With **Switch on/off**, a module button switches its
+block on or off without leaving the screen you are on, and G-EQ only switches the global EQ.
+
+In the tuner, only **Back** and **Tuner** do anything (they close it).

@@ -48,7 +48,7 @@ def open_port():
     try:
         fd = os.open(p, os.O_RDWR | os.O_NOCTTY)
     except PermissionError:
-        sys.exit(f"No permission for {p}: see 'USB access on Linux' in the README, or use sudo once.")
+        sys.exit(f"No permission for {p}: see 'USB access on Linux' in docs/guide/install.md, or use sudo once.")
     a = termios.tcgetattr(fd)
     a[0] = a[1] = a[3] = 0                     # raw: no input/output/local processing
     a[2] |= termios.CS8 | termios.CREAD | termios.CLOCAL
