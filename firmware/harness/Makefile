@@ -8,7 +8,7 @@ CMSIS_SRC = $(addprefix $(CMSIS)/Source/FilteringFunctions/, arm_fir_interpolate
             arm_fir_decimate_f32.c arm_fir_decimate_init_f32.c arm_biquad_cascade_df2T_f32.c arm_biquad_cascade_df2T_init_f32.c)
 OBJ = build/main.o build/os_dsp.o build/nam_a2.o build/ir_conv.o build/nam_light.o build/dcblock.o $(patsubst $(CMSIS)/Source/FilteringFunctions/%.c,build/%.o,$(CMSIS_SRC))
 
-all: build/harness build/mathtest build/ui_preview build/nam_run build/ir_check build/light_run build/light_check build/chain_check build/od_check build/eq_check build/fx_check build/tuner_check build/cab_check build/looper_check build/drums_check
+all: build/harness build/mathtest build/ui_preview build/nam_run build/ir_check build/light_run build/light_check build/chain_check build/od_check build/eq_check build/fx_check build/tuner_check build/cab_check build/looper_check build/drums_check build/sdk_check
 build/looper_check: looper_check.c ../dsp/looper.c ../dsp/looper.h
 	@mkdir -p build
 	$(CC) -O2 -g -Wall -Wextra -Werror -I../dsp looper_check.c ../dsp/looper.c -lm -o $@
@@ -47,6 +47,9 @@ build/eq_check: eq_check.cpp ../dsp/eq_design.h ../dsp/os_fx.h $(filter-out buil
 	$(CXX) $(FLAGS) -std=c++17 -Wall -Wextra $(filter-out %.h,$^) -lm -o $@
 build/od_check: od_check.cpp ../dsp/od_fx.h $(filter-out build/main.o,$(OBJ))
 	$(CXX) $(FLAGS) -std=c++17 -Wall -Wextra $(filter-out %.h,$^) -lm -o $@
+build/sdk_check: sdk_check.cpp $(wildcard ../sdk/os/*.h ../sdk/effects/*.h) ../dsp/fx_types.h ../dsp/od_fx.h $(filter build/arm_%,$(OBJ))
+	@mkdir -p build
+	$(CXX) $(FLAGS) -std=c++17 -Wall -Wextra -Werror $(filter-out %.h,$^) -lm -o $@
 build/harness: $(OBJ)
 	$(CXX) $^ -lm -o $@
 build/main.o: main.cpp ../dsp/os_dsp.h

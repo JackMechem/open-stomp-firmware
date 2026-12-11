@@ -36,6 +36,14 @@ COMMON  = apps/common/startup.c apps/common/mini_libc.c
 
 all: $(OUT)/selector.bin $(foreach a,$(APPS),$(OUT)/$(a).bin)
 
+# The SDK effects next to the firmware's own, for tests/sdk_cost.py (not part of the firmware)
+$(OUT)/sdk_bench.elf: sdk/bench/sdk_bench.cpp sdk/bench/sdk_bench.ld $(wildcard sdk/os/*.h sdk/effects/*.h) dsp/fx_types.h dsp/od_fx.h \
+                      $(patsubst $(TP)/CMSIS-DSP/Source/FilteringFunctions/%.c,$(OUT)/dsp/%.o,$(CMSIS_SRC))
+	@mkdir -p $(OUT)
+	$(CC) $(CPU) -O2 -c apps/common/mini_libc.c -o $(OUT)/sdk_bench_libc.o
+	$(CXX) $(CXXFLAGS) -nostdlib -Wl,--no-warn-rwx-segments -T sdk/bench/sdk_bench.ld \
+	    sdk/bench/sdk_bench.cpp $(OUT)/sdk_bench_libc.o $(filter %.o,$^) -lgcc -o $@
+
 $(OUT)/selector.elf: selector/selector.c selector/tramp.S selector/selector.ld include/rt.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) $(LDFLAGS) -T selector/selector.ld -Wl,-Map=$(OUT)/selector.map selector/selector.c selector/tramp.S -o $@
