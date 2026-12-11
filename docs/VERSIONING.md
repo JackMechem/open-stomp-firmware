@@ -23,13 +23,19 @@ flasher can tell what a file holds before sending it, and check the pedal's `ver
 - **MINOR:** new features, compatible: presets and settings carry over.
 - **PATCH:** fixes only.
 - Before the first public release the version is `0.x`; the public release is `1.0.0`.
+- **`MIN_MANAGER`** (also in `version.mk`): the oldest Open Stomp Manager that can install this firmware. Raise it
+  when the firmware needs something only a newer Manager does (a new install layout, say). Each release publishes
+  it in `open-stomp-<VERSION>.json` with the version, build and SHA-256; the Manager reads that to offer the
+  release, downloads it into its Firmware folder when the pedal runs an older one, and never installs it by itself.
 
 ## Making a release
 
 1. Set `VERSION`, bump `BUILD`, build into `firmware/build<BUILD>` (`make OUT=build63 build63/v7-ui.bin`), run the tests.
 2. `mkupdate.py solo`, named as it prints: `open-stomp-<VERSION>.bin` (one file for every model since build 68;
    builds 63..67 had a `-dual` and a `-tiny` file).
-3. Tag the commit `v<VERSION>` and attach the file to the GitHub release.
+3. Tag the commit `v<VERSION>` and push the tag: the workflow (`.github/workflows/firmware.yml`) builds the file,
+   checks it and makes a draft release with the file, its SHA-256 and the manifest. Compare the SHA-256 with your
+   own build or flash the draft's file, then publish the release.
 
 ## Before build 63
 

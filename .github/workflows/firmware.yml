@@ -1,6 +1,7 @@
 # Builds the firmware and runs every test on each push and pull request. On a version tag (v1.2.3, matching VERSION
 # in firmware/version.mk) it also makes the update file, runs the safety check on it, and creates a DRAFT release
-# with the file and its SHA-256: a maintainer checks it on a pedal, then publishes the release.
+# with the file, its SHA-256 and a manifest for Open Stomp Manager: a maintainer checks it on a pedal, then publishes
+# the release.
 name: Firmware
 
 on:
@@ -58,6 +59,12 @@ jobs:
           done
           rm dist/stand-in-*.img dist/check-*.txt
           (cd dist && sha256sum "$FILE" > "$FILE.sha256" && cat "$FILE.sha256")
+          # the manifest Open Stomp Manager reads to offer this release (its fw_release.rs)
+          min=$(sed -n 's/^MIN_MANAGER = //p' firmware/version.mk)
+          sha=$(cut -d' ' -f1 "dist/$FILE.sha256")
+          printf '{"version": "%s", "build": %s, "file": "%s", "sha256": "%s", "minManager": "%s"}\n' \
+            "$VERSION" "$BUILD" "$FILE" "$sha" "$min" > "dist/open-stomp-$VERSION.json"
+          cat "dist/open-stomp-$VERSION.json"
 
       - uses: actions/upload-artifact@v4
         with:
