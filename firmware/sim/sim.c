@@ -308,6 +308,9 @@ KEEP void sim_start(void)
     tick_t = yield_t = t_start;
     *slot(0x400D8000u) = 100;                              /* the clocks core_hz() reads: ARM PLL x100 / 2 = 600 MHz */
     *slot(0x400FC010u) = 1;
+    *slot(GPIO2_BASE + 4u) |= 1u << 7 | 1u << 9;           /* as the boot program leaves them: the footswitch lights' */
+    *slot(0x401F813Cu + 4u * 7u) = 5;                      /* blue channel, GPIO2_7 and GPIO2_9, GPIO outputs (lights.h) */
+    *slot(0x401F813Cu + 4u * 9u) = 5;
 }
 KEEP const uint16_t *sim_fb(void) { return fb; }
 KEEP void sim_pause(int on) { paused = on != 0; }
