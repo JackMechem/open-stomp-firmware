@@ -1,0 +1,246 @@
+/* Open Stomp on-device UI (layout: the "C" mockups, analysis/ui-redesign.md): a status bar on every page (preset,
+ * DSP load, USB, battery); Home = the preset name in big type, the chain as 2 x 4 tiles with each block's setting,
+ * the footswitch targets; one page per block (a header card that switches it on/off, then its controls); the preset
+ * lists, the Name page and Settings. Colours come from a theme. Driven by the edit knob (turn / press); HOME goes back.
+ * Hardware-independent: draws through lcd.h, takes input events, reads/writes parameters through
+ * pointers. The desktop preview (harness/ui_preview.c) runs the same code. */
+#pragma once
+#include <stdint.h>
+
+enum ui_fmt { UI_TENTH, UI_PCT, UI_DB, UI_MS, UI_LIST, UI_HZ, UI_ONOFF, UI_ACTION, UI_Q, UI_LCUT, UI_HCUT, UI_CENT };
+/* 0..1 as 0.0-10.0 | % | dB | ms | label(i) | Hz | On/Off | a button | a filter Q | Hz, "Off" at min | Hz, "Off" at max |
+ * cents */
+/* UI_ONOFF: a switch (0 / 1): a press flips it, no edit mode */
+/* UI_ACTION: a button (Settings): label(0) = the text at its right; a press calls label(1), which does it and returns
+ * a message to show (or NULL). v may be NULL. */
+/* UI_HZ, UI_Q, UI_LCUT, UI_HCUT: step is a ratio per detent (v *= 1 + step), and the bar is logarithmic */
+
+struct ui_param {
+    const char *name;
+    volatile float *v;
+    float min, max, step;     /* step per knob detent */
+    uint8_t fmt;
+    uint8_t readonly;         /* shown, not editable (e.g. level set by the master knob) */
+    const char *(*label)(int);  /* UI_LIST: name of entry i (value = index) */
+};
+
+/* A response curve (EQ), drawn on the block's page between the header card and the controls (then 3 rows show), and
+ * small on its Home tile. response: the response in dB at n frequencies (20 Hz..20 kHz). band: band i's handle (a
+ * dot on the curve) at *hz, edited by the block's parameters p0..p1 (indices in its current list: the selected row's
+ * band is highlighted); returns 0 after the last band. */
+struct ui_curve {
+    void (*response)(const float *hz, int n, float *db);
+    int (*band)(int i, float *hz, uint8_t *p0, uint8_t *p1);
+};
+struct ui_block {
+    const char *name;
+    volatile float *on;       /* NULL: always on, no on/off row */
+    const struct ui_param *params;
+    uint8_t n;                /* 0 with on == NULL: a placeholder for a block not built yet */
+    uint16_t color;
+    const char *abbr;         /* name on the home page's chain tile (NULL: name) */
+    /* optional: the parameters depend on a setting (e.g. the OD/FX type): returns them and their count, used
+     * instead of params / n. The page redraws when the returned list changes. */
+    const struct ui_param *(*variant)(uint8_t *n);
+    const struct ui_curve *curve;   /* optional: a response curve (EQ) */
+    uint8_t panel;            /* v52: a status panel under the header card (as the curve: then 3 rows show): UI_PANEL_* */
+    uint8_t kind;             /* v58: 1 + the block it is a copy of (theme colour, module button); 0: itself */
+};
+#define UI_MAXB 18               /* v58: blocks the UI can hold (the eight, then the extra copies; v60e: + the Wah) */
+enum { UI_PANEL_NONE, UI_PANEL_LOOPER, UI_PANEL_DRUMS };   /* v52: drawn from ui_set_looper / ui_set_drums */
+
+void ui_init(const struct ui_block *blocks, int n);   /* n <= UI_MAXB; the first 8 are the module buttons' blocks */
+/* v58: the free chain. free: Home shows only the blocks at a position >= 0 (ui_set_chain), laid out by how many there
+ * are (up to 4: 2 x 2 tiles with two lines each; 6: 3 x 2; 8: 4 x 2 as before; 12: 4 x 3, just the name on the block's
+ * colour), then an Add tile while there are fewer than max: a press opens add as a list (a UI_LIST param of the block
+ * kinds; picking sets *add->v, for the app to act on). Block pages end with "Remove from chain", which calls
+ * remove(b) (after going back Home). A module button opens the first of its blocks in the chain; pressed again on
+ * it, the next one (with one, on / off as before). free 0: the eight in a fixed chain, as before v58. */
+struct ui_chain { uint8_t free, max; const struct ui_param *add; void (*remove)(int b); };
+void ui_set_chain_mode(const struct ui_chain *c);
+void ui_select(int b);           /* v58: Home, with block b selected */
+/* turn: detents (+ = clockwise); press / back: 1 = pressed once */
+void ui_input(int turn, int press, int back);
+/* Module button for block b (or -1 for a block that doesn't exist yet, name for the message):
+ * opens that block's page; pressed again on its page, switches the block on/off. */
+void ui_block_button(int b, const char *name);
+/* A button for a page outside the chain (G-EQ: the global EQ page): opens it (HOME returns to Home, or to Settings
+ * if it was pressed there); pressed again on its page, switches it on / off. With prefs.module_toggle it just
+ * switches it on / off. */
+void ui_page_button(const struct ui_block *b);
+/* v52: a button pair for a page outside the chain (the Looper, the Drums): elsewhere it opens the page (HOME: Home),
+ * and with start also switches it on if it is off (v52; v54: start 0 = just the page); on its page it switches it on /
+ * off. While another screen has the display or a name is being typed, it only switches it. */
+void ui_page_chord(const struct ui_block *b, int start);
+/* v52b: 1 while b's page shows (or a list opened from it; also under another screen such as the tuner) */
+int ui_on_page(const struct ui_block *b);
+/* v55 (MIDI learn): the control selected now: a block's (or a page's) parameter row or its On / Off card, a Settings
+ * row, or the setting a list was opened for. Returns 1 and its value and a label ("Delay: Mix", <= 40 characters);
+ * 0 when nothing is (Home, lists of presets, the Info page, a button). */
+int ui_selected(volatile float **v, char *label);
+/* v55: a Settings group's rows changed (count, names): redraw, the selection kept in range */
+void ui_settings_changed(void);
+/* The start-up screen: the Open Stomp logo, "Open Stomp", and a line under it (e.g. the build). Drawn at once. */
+void ui_splash(const char *line);
+/* Redraw whatever changed (parameters may change from footswitches, knobs or USB). */
+void ui_refresh(void);
+/* Status bar data, about every 100 ms: DSP load (tenths of a percent; red from 90 %). in_db10 is no longer shown.
+ * With ui_power(): "USB" while a computer is connected, the Bluetooth logo while a device is, a bolt while
+ * charging, the battery. */
+void ui_footer(int in_db10, int dsp_tenths);
+struct ui_power {
+    int pct;                  /* battery level 0..100, -1 not known yet */
+    int mv;                   /* battery voltage */
+    uint8_t vbus;             /* USB power present */
+    uint8_t host;             /* a computer is connected (USB data) */
+    uint8_t charging;
+    uint8_t paused;           /* USB power, but not charging because a computer is connected */
+    uint8_t bt;               /* v49: a device is connected over Bluetooth (MIDI / the Manager): the logo */
+    uint8_t exp;              /* v60c: the expression pedal's slot: 0 none, 1 Volume, 2 Wah, 3 / 4 A / B mapped */
+};
+void ui_power(const struct ui_power *p);
+/* Colour themes (all dark). block[i] = 0: block i keeps its own colour (ui_block.color). RGB565. */
+struct ui_theme {
+    const char *name;
+    uint16_t bg, panel, sel, accent, text, dim, off, track;
+    uint16_t block[8];
+};
+#define UI_THEMES 8
+extern const struct ui_theme ui_themes[UI_THEMES];
+void ui_set_theme(const struct ui_theme *t);   /* copied; the screen redraws */
+/* Settings (SYS opens and closes it): a list of groups; press opens one, HOME goes back up (and closes Settings
+ * from the list). A group with p == NULL is the Info page (ui_set_info), or with page set, that page (a block page
+ * outside the chain, e.g. the global EQ; its On / Off shows in the list; HOME comes back here); a group of one
+ * UI_ACTION is a button right in the list. Values are changed in place; the app saves them. */
+struct ui_group { const char *name; const struct ui_param *p; uint8_t n; const struct ui_block *page; };
+void ui_set_settings(const struct ui_group *g, int n);
+/* v59: the Preset page: one group (its rows), opened by the gear right of the preset name on Home; its title is the
+ * preset's name, HOME goes back to Home. NULL: no gear. */
+void ui_set_preset_page(const struct ui_group *g);
+/* v62: the menu (knob only): one group of rows, opened from Home (UI_KO_ICON / UI_KO_HOLD); titled "Menu", Back
+ * goes to Home. NULL: none. */
+void ui_set_menu(const struct ui_group *g);
+int ui_at_home(void);            /* v62: Home shows (not a page, list, Settings or the menu) */
+/* v59b: the Add list was opened from the "+" before the chain (0) or after it (1): where the block goes */
+int ui_add_where(void);
+/* Info page: line i's label and value (each < 32 characters); returns its colour, or UI_INFO_END after the last. */
+enum { UI_INFO_END, UI_INFO_TEXT, UI_INFO_DIM, UI_INFO_GOOD, UI_INFO_WARN, UI_INFO_USB };
+void ui_set_info(int (*line)(int i, char *label, char *value));
+/* Display and control preferences (Settings), copied; the screen redraws when they change. */
+struct ui_prefs {
+    uint8_t name_size;        /* the preset name on Home: 0 auto (largest that fits), 1 large, 2 medium */
+    uint8_t tiles;            /* chain tiles show: 0 the block's setting, 1 On / Off, 2 nothing */
+    uint8_t show_bar;         /* Home's footswitch bar */
+    uint8_t show_dsp;         /* DSP load in the status bar */
+    uint8_t battery;          /* 0 the % inside the icon (v60c), 1 icon, 2 %, 3 icon and % (as before v60c) */
+    uint8_t msg_ticks;        /* how long messages stay, in refreshes (50 ms) */
+    uint8_t accel;            /* fast turns while editing go further: 0 off, 1 normal, 2 high */
+    uint8_t hold_move;        /* hold the edit knob on Home to move a block */
+    uint8_t list_load;        /* preset list: 0 load on press, 1 load as you turn */
+    uint8_t module_toggle;    /* module buttons: 0 open the block's page (again: on / off), 1 switch on / off */
+    uint8_t wrap;             /* footswitches wrap from the last preset to the first */
+    uint8_t fs[2];            /* left / right footswitch: 0 previous preset, 1 next preset, 2 + b block b on / off,
+                                 then (NB = number of blocks) UI_FS_TAP: tap tempo, UI_FS_SCENE_PREV / _NEXT,
+                                 UI_FS_SCENE_1 + 0..3: scene 1..4 (v42) */
+    uint16_t bpm;             /* the tapped tempo (0: none yet), shown on a Tap tempo footswitch */
+    uint8_t scene;            /* Home: the scene in use, 1..4 (0: don't show scenes) (v42) */
+    uint8_t fs_mode;          /* the footswitch bar's tag: 1 Presets, 2 Scenes, 3 Stomp (0: none) (v43) */
+    uint8_t list_hold;        /* list settings: 0 a press opens the list (a hold edits in place), 1 the other way (v43) */
+    uint16_t fs_tag_bg;       /* v57: the mode tag on a rounded box of the footswitch lights' colour (0: plain, as before) */
+    uint8_t edited_word;      /* v60g: 0 an accent "*" after the preset's name, 1 the word "Edited" / "edited" (as before) */
+    uint8_t knob_only;        /* v62 (the Tiny Stomp: no HOME / SYS / SAVE): UI_KO_* bits (0: the buttons, as before) */
+};
+#define UI_KO_ON    1         /* holding the knob is Back (Name page: Store / Delete letter / Back); hints say so */
+#define UI_KO_ICON  2         /* Home: the menu icon (left of the gear) */
+#define UI_KO_HOLD  4         /* Home: a hold opens the menu (on a block tile it still moves the block) */
+/* v43: Home's scene boxes are a stop for the edit knob (after the preset name): press, then turn = scene, press or
+ * HOME = done. go(c) switches to scene c (0..3). */
+void ui_set_scene_go(void (*go)(int c));
+/* v45: the looper, for the footswitch bar: state 0 empty, 1 recording, 2 playing, 3 overdubbing, 4 stopped; after_dub:
+ * a recording goes on as an overdub; pos: where it plays, 0..255 of the loop; secs: recorded so far / the loop's length.
+ * v52, for the Looper page: max: the longest loop (s); tenths: secs to 0.1 s */
+struct ui_looper { uint8_t state, after_dub, pos; uint16_t secs, max, tenths; };
+void ui_set_looper(const struct ui_looper *l);
+/* v51: the drum machine, for the status bar: run = playing; beat: the step playing is 1 the bar's first beat, 2 another
+ * beat, 0 between; bpm its tempo. v52, for the Drums page's grid: pattern pat (steps of it, per_beat a beat), now: the
+ * step playing; mark(pat, voice, step): 'X' accent, 'x' hit, 'o' ghost, '.' none (voices: kick, snare, hat, open hat,
+ * rim); NULL: no grid */
+#define UI_DRUM_VOICES 5
+struct ui_drums {
+    uint8_t run, beat; uint16_t bpm;
+    uint8_t pat, steps, per_beat, now;
+    char (*mark)(int pat, int voice, int step);
+};
+void ui_set_drums(const struct ui_drums *d);
+#define UI_FS_TAP(nb)         (2 + (nb))
+#define UI_FS_SCENE_PREV(nb)  (3 + (nb))
+#define UI_FS_SCENE_NEXT(nb)  (4 + (nb))
+#define UI_FS_SCENE_1(nb)     (5 + (nb))
+#define UI_SCENES             4
+#define UI_FS_LOOP_A(nb)      (UI_FS_SCENE_1(nb) + UI_SCENES)   /* v45: looper rec / play / dub */
+#define UI_FS_LOOP_B(nb)      (UI_FS_LOOP_A(nb) + 1)            /* looper stop / play */
+#define UI_SAVE_SCENE_FULL    (-30)    /* P->save: the scenes hold more changed values than a preset can store */
+void ui_set_prefs(const struct ui_prefs *p);
+/* the preset footswitch dir (-1 / +1) goes to, following the prefs (wrap), or -1 */
+int ui_step_preset(int dir);
+/* Chain order: pos[b] = position (0..n-1) of block b, kept a permutation by the app. Home draws the chain in
+ * that order. As on stock: on Home, hold the edit knob to pick up the selected block, turn to move it, press
+ * to place it (HOME puts it back). */
+void ui_set_chain(volatile float *pos);
+/* 1 while a hold of the edit knob means something (Home): the app then sends a short press on release
+ * and ui_hold() after ~0.5 s held, instead of the press on the way down. */
+int ui_wants_hold(void);
+void ui_hold(void);
+/* Presets: Home shows the current preset's name in big type; turned to (left of the chain) and pressed, it
+ * opens the preset list (turn, press to load). SAVE opens the save list; choosing a slot there (press, or SAVE
+ * again) opens the Name page: turn = letter, press = next letter, footswitches = move, SYS = delete a letter,
+ * SAVE = store, HOME = back. */
+struct ui_presets {
+    int count;
+    const char *(*name)(int i);   /* NULL: empty */
+    int (*current)(void);         /* -1: none */
+    int (*edited)(void);
+    unsigned (*gen)(void);        /* changes whenever a preset is saved, renamed or deleted */
+    int (*load)(int i);           /* 0 = ok */
+    int (*save)(int i, const char *name);   /* 0 = ok; name never empty */
+    int (*create)(int i, int free);         /* v59c: a new preset in the empty slot i (free: an empty free chain, else
+                                               the fixed chain), every value at its default; 0 = ok. NULL: none */
+};
+void ui_set_presets(const struct ui_presets *p);
+void ui_home_button(void);       /* v56: straight to Home (Settings > Buttons > Home page) */
+int ui_settings_group(int set);  /* v56: the Settings group open (-1: the list, or not in Settings); set >= 0: open that one */
+void ui_sys_button(void);        /* SYS: the Name page's delete; otherwise opens / closes Settings */
+void ui_save_button(void);
+/* Footswitch (dir -1 left, +1 right): 1 if the UI used it (Name page cursor), else 0. */
+int ui_footswitch(int dir);
+/* A short message in the hint line (a then b), e.g. the preset a footswitch just loaded. */
+void ui_message(const char *a, const char *b);
+void ui_note(const char *a, const char *b, int scene);   /* as ui_message, but not over Home (it shows the preset / scene) */
+/* Output level (0..100 %), shown as text in the Home header. */
+void ui_level(int percent);
+/* "home:<sel>|preset", "<block>:<row>[:edit]" (also a Settings page such as "Global EQ:<row>"), "presets:<row>", "save:<row>", "name:<cursor>", "move:<position>",
+ * "settings:<row>" (the group list), "settings:<group>.<row>[:edit]" or "settings:info" for status reports. */
+const char *ui_state(void);
+
+/* Another screen takes the display (on = 1): the UI draws nothing, ignores input and buttons, keeps its state and
+ * its messages; off = 1 -> 0 redraws the page it was on. */
+void ui_suspend(int on);
+int ui_suspended(void);
+const struct ui_theme *ui_theme_now(void);
+/* drawing helpers for such screens: a box with anti-aliased rounded corners on `out`; b..c by k / 16 (RGB565) */
+void ui_rbox(int x, int y, int w, int h, int r, uint16_t c, uint16_t out);
+uint16_t ui_mix(uint16_t b, uint16_t c, int k);
+
+/* ---- the tuner screen (ui/tuner_ui.c): full screen, drawn while the UI is suspended ---- */
+struct ui_tuner {
+    uint8_t valid, live;      /* a note to show; live = sounding now (else held: dimmed) */
+    int16_t note;             /* MIDI note number (69 = A4) */
+    float cents;              /* from that note */
+    float hz;
+    float a4;                 /* the reference pitch */
+    uint8_t mute;             /* the output is muted (else the dry signal) */
+};
+void ui_tuner_open(void);                                   /* the next ui_tuner_draw draws everything */
+/* One frame: what changed since the last one, and the strobe moved by the time since (ms: a clock in ms). Call it
+ * ~30..60 times a second while the tuner shows (the strobe's motion is worked out from ms). */
+void ui_tuner_draw(const struct ui_tuner *t, uint32_t ms);

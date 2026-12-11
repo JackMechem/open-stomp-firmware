@@ -1,0 +1,88 @@
+# Builds the firmware and runs every test on each push and pull request. On a version tag (v1.2.3, matching VERSION
+# in firmware/version.mk) it also makes the update file, runs the safety check on it, and creates a DRAFT release
+# with the file and its SHA-256: a maintainer checks it on a pedal, then publishes the release.
+name: Firmware
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: firmware
+    steps:
+      - uses: actions/checkout@v5
+      - uses: cachix/install-nix-action@v31
+
+      - name: Build
+        run: nix develop -c make OUT=build build/v7-ui.bin
+
+      - name: Tests
+        run: nix develop -c ../tests/run_all.sh build
+
+      - name: Update file
+        run: |
+          version=$(sed -n 's/^VERSION = //p' version.mk)
+          build=$(sed -n 's/^BUILD = //p' version.mk)
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match VERSION $version in firmware/version.mk"
+            exit 1
+          fi
+          file=open-stomp-$version.bin
+          mkdir -p ../dist
+          nix develop -c python3 -I ../tools/mkupdate.py solo build/v7-ui.bin -o "../dist/$file"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "BUILD=$build" >> "$GITHUB_ENV"
+          echo "FILE=$file" >> "$GITHUB_ENV"
+
+      # The safety check needs a pedal's flash backup; CI has none, so it checks the file against the stand-ins the
+      # tests use (an erased flash with each layout's boot program literal): the Dual Stomp / Lite and the Tiny Stomp.
+      - name: Safety check
+        working-directory: .
+        run: |
+          nix develop ./firmware -c python3 -I -c "
+          import sys; sys.path.insert(0, 'tools'); import nuxdfu as nd
+          open('dist/stand-in-dual.img', 'wb').write(nd.stand_in(nd.APP_BASE, 2))
+          open('dist/stand-in-tiny.img', 'wb').write(nd.stand_in(nd.APP_BASE + 0x40000, 3))"
+          for m in dual tiny; do
+            nix develop ./firmware -c python3 -I tools/stompflash.py --backup "dist/stand-in-$m.img" check "dist/$FILE" | tee "dist/check-$m.txt"
+            grep -q "^PASS: safe to flash.$" "dist/check-$m.txt"
+          done
+          rm dist/stand-in-*.img dist/check-*.txt
+          (cd dist && sha256sum "$FILE" > "$FILE.sha256" && cat "$FILE.sha256")
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: update-file
+          path: dist/
+
+  release:
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: update-file
+          path: dist
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          build=$(sed -n 's/^BUILD = //p' firmware/version.mk)
+          sha=$(cut -d' ' -f1 dist/*.sha256)
+          sed -e "s/{VERSION}/$version/g" -e "s/{BUILD}/$build/g" -e "s/{SHA256}/$sha/g" \
+            .github/release-notes.md > notes.md
+          gh release create "$GITHUB_REF_NAME" --draft --title "Open Stomp $version" --notes-file notes.md dist/*

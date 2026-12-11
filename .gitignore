@@ -1,0 +1,53 @@
+# Never track firmware binaries, SORAN's files or flash dumps of a pedal: they are the vendor's code and expose
+# unit identifiers. Keep them on disk only.
+*.bin
+*.dmg
+*.pdf
+*.elf
+backup/
+stock/
+images/
+tools/fwread/target/
+**/target/
+ghidra/proj/
+analysis/boot/*.elf
+analysis/boot/ghidra.log
+analysis/boot/**/ghidra.log
+__pycache__/
+**/ghproj/
+_from-manager-repo/upd_arm64
+_from-manager-repo/fw/scripts/cksum
+firmware/build/
+firmware/build[0-9]*/
+firmware/flake.lock.bak
+firmware/harness/build/
+# raw audio captures from hardware tests (tens of MB each): kept on disk only
+logs/*.wav
+builds/drums-preview/
+# screenshots from tools/osscreen.py
+shots/
+flasher/target/
+
+# ── Never public (docs/PUBLIC-RELEASE.md): kept on disk only, not tracked ──
+# measurements, logs and read-backs from the maintainers' pedals (may hold unit identifiers)
+/logs/
+# the old Manager repo's decompiler output, dumps and logs of the vendor firmware
+/_from-manager-repo/
+# personal notes and session transcripts
+/notes/
+# Ghidra scripts: only useful with the vendor images
+/ghidra/
+# built update files and their notes
+/builds/
+# third-party NAM captures (not ours to redistribute)
+/firmware/models/
+# the private development log (the public one is docs/PROJECT.md) and the release checklist
+/project.md
+/docs/PUBLIC-RELEASE.md
+# decompiled vendor code and text extracted from the vendor image
+analysis/r_app1_master.c
+analysis/r_app2_jme3.c
+analysis/r_m_dfu.c
+analysis/**/first_stage_decomp.c
+analysis/image_strings.txt
+analysis/cksum_out.txt

@@ -1,0 +1,2557 @@
+"""Run the firmware's real flash driver and slot store against an emulated FlexSPI + NOR flash.
+
+    python3 -I tests/emu_flash.py firmware/build/v7-ui.elf [flash-image.bin]
+
+The FlexSPI model implements what the driver uses (LUT with key/lock, IP commands, TX/RX FIFOs with
+an 8-byte watermark, STS0 idle, MCR0 soft reset). The NOR model follows the chip's rules: commands
+taken from the LUT (0x06 WREN, 0x05 status, 0x9F JEDEC, 0x0B read, 0x20 4K erase, 0x02 page
+program); erase/program need WEL; erase sets FF; program only clears bits and wraps in its page.
+Every erase/program is logged. The flash starts as the pedal's image (logs/current-flash.bin), or without it (the
+owner's read-back, private) as a stand-in: erased, with a boot literal and a unit config (nuxdfu.stand_in). The two
+checks against SORAN's own flash tables need images/app1_master.bin (vendor, private) and are skipped without it.
+"""
+import os
+import re
+import struct
+import sys
+import zlib
+from pathlib import Path
+
+from elftools.elf.elffile import ELFFile
+from unicorn import (UC_ARCH_ARM, UC_HOOK_BLOCK, UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE, UC_MODE_MCLASS,
+                     UC_MODE_THUMB, Uc, UcError)
+from unicorn.arm_const import UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_R0, UC_ARM_REG_R3, UC_ARM_REG_SP, UC_CPU_ARM_CORTEX_M7
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+import nam2os  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+FX = 0x402A8000
+elf_path = sys.argv[1]
+image_path = sys.argv[2] if len(sys.argv) > 2 else "logs/current-flash.bin"
+if len(sys.argv) > 2 or Path(image_path).exists():
+    FLASH0 = bytearray(Path(image_path).read_bytes())
+else:
+    import nuxdfu  # noqa: E402  (tools/: a stand-in for the pedal's flash)
+    FLASH0 = bytearray(nuxdfu.stand_in())
+    print("note: no logs/current-flash.bin: the flash starts as a stand-in (erased, boot literal, unit config)")
+assert len(FLASH0) == 0x1000000
+flash = bytearray(FLASH0)
+if Path("images/app1_master.bin").exists():
+    _IMG = Path("images/app1_master.bin").read_bytes()
+    STOCK_LUT = list(struct.unpack_from("<32I", _IMG, 0x2FD1C))    # stock's generic table
+    STOCK_LIVE = list(struct.unpack_from("<32I", _IMG, 0x2FF1C))   # the quad table stock runs (live capture)
+else:
+    STOCK_LUT = STOCK_LIVE = None                                    # (SORAN's image: private)
+
+elf = ELFFile(open(elf_path, "rb"))
+sym = {s.name: s["st_value"] for s in elf.get_section_by_name(".symtab").iter_symbols()}
+mu = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
+mu.ctl_set_cpu_model(UC_CPU_ARM_CORTEX_M7)
+for base, size in ((0, 0x40000), (0x20000000, 0x40000), (0x20200000, 0x80000), (0x40000000, 0x10000000),
+                   (0xE0000000, 0x100000), (0x9C000000, 0x100000),   # the LCD's DBI window (ui_message)
+                   (0x80000000, 0x200000), (0x80400000, 0x1C00000)):   # SDRAM (v34: the delay line; v45: the looper)
+    mu.mem_map(base, size)
+mu.mem_map(0x600C0000, 0x40000)                         # v48: the resource area (fonts), read in place (v68: 0x600C0000)
+mu.mem_map(0x80200000, 0x100000)                        # v48: the tuner's SDRAM (also the Bluetooth rings)
+for seg in elf.iter_segments():
+    if seg["p_type"] == "PT_LOAD" and seg["p_filesz"]:
+        mu.mem_write(seg["p_paddr"], seg.data())
+for sec in elf.iter_sections():
+    if sec.name == ".data":
+        mu.mem_write(sec["sh_addr"], sec.data())
+    if sec.name in (".bss", ".usbram"):
+        mu.mem_write(sec["sh_addr"], bytes(sec["sh_size"]))
+mu.mem_write(0xE000ED88, struct.pack("<I", 0xF << 20))
+
+rd = lambda a: struct.unpack("<I", mu.mem_read(a, 4))[0]
+wr = lambda a, v: mu.mem_write(a, struct.pack("<I", v & 0xFFFFFFFF))
+
+st = {"lut": [0] * 64, "lut_unlocked": False, "lutkey": False, "wel": False, "rx": bytearray(),
+      "tx_need": 0, "tx": bytearray(), "tx_cmd": None, "intr": 0, "ops": [], "lut_locked_writes": 0,
+      "cyc": 0, "cmds": 0}
+LUT_OPS = {0x01: "CMD", 0x02: "ADDR", 0x0C: "DUMMY", 0x09: "READ", 0x08: "WRITE", 0x00: "STOP"}
+
+
+def decode(seq):
+    ins = []
+    for w in st["lut"][seq * 4:seq * 4 + 4]:
+        for half in (w & 0xFFFF, w >> 16):
+            op, opr = (half >> 10) & 0x3F, half & 0xFF
+            if op == 0 and opr == 0:
+                return ins
+            ins.append((LUT_OPS.get(op, f"op{op:#x}"), opr))
+    return ins
+
+
+def execute():
+    st["cmds"] += 1
+    addr, ipcr1 = rd(FX + 0xA0), rd(FX + 0xA4)
+    seq, size = (ipcr1 >> 16) & 0xF, ipcr1 & 0xFFFF
+    ins = decode(seq)
+    if not ins or ins[0][0] != "CMD":
+        raise AssertionError(f"sequence {seq} has no command: {ins}")
+    cmd = ins[0][1]
+    kinds = [k for k, _ in ins]
+    if cmd == 0x06:
+        st["wel"] = True
+    elif cmd == 0x05:
+        st["rx"] += bytes([(2 if st["wel"] else 0)] * max(size, 1))
+    elif cmd == 0x35:
+        st["rx"] += bytes([0x02] * max(size, 1))                  # SR2: QE set, as stock leaves it
+    elif cmd == 0x9F:
+        st["rx"] += bytes([0x5E, 0x40, 0x18, 0x00])[:size]
+    elif cmd == 0x0B:
+        assert "ADDR" in kinds and ("DUMMY", 8) in ins, ins
+        st["rx"] += flash[addr:addr + size]
+    elif cmd == 0x20:
+        assert "ADDR" in kinds
+        st["ops"].append(("erase", addr, 0x1000, st["wel"]))
+        if st["wel"]:
+            a = addr & ~0xFFF
+            flash[a:a + 0x1000] = b"\xff" * 0x1000
+        st["wel"] = False
+    elif cmd == 0x02:
+        assert "WRITE" in kinds
+        st["tx_need"], st["tx"], st["tx_cmd"] = size, bytearray(), (addr, st["wel"])
+    else:
+        raise AssertionError(f"unexpected flash command {cmd:#x} (seq {seq})")
+
+
+def finish_program():
+    addr, wel = st["tx_cmd"]
+    data = st["tx"][:st["tx_need"]]
+    st["ops"].append(("program", addr, len(data), wel))
+    if wel:
+        page = addr & ~0xFF
+        for i, b in enumerate(data):
+            a = page + ((addr - page + i) & 0xFF)
+            flash[a] &= b
+    st["wel"] = False
+    st["tx_cmd"] = None
+
+
+def on_read(uc, acc, a, size, v, d):
+    if a == 0xE0001004:
+        st["cyc"] += 100_000
+        wr(a, st["cyc"])
+    elif a == FX + 0xE0:
+        wr(a, 3)                                            # STS0: idle
+    elif a == FX + 0x00:
+        wr(a, rd(a) & ~1)                                   # MCR0 soft reset done
+    elif a == FX + 0x14:
+        f = st["intr"]
+        if st["tx_cmd"] is not None:
+            f |= 1 << 6                                     # IPTXWE: room in TX FIFO
+        if len(st["rx"]) >= 8:
+            f |= 1 << 5                                     # IPRXWA
+        wr(a, f)
+    elif a == FX + 0xF0:
+        wr(a, (len(st["rx"]) + 7) // 8)                     # IPRXFSTS.FILL (64-bit entries)
+    elif FX + 0x100 <= a < FX + 0x180:
+        i = a - (FX + 0x100)
+        wr(a, int.from_bytes(bytes(st["rx"][i:i + 4]).ljust(4, b"\0"), "little"))
+
+
+def on_write(uc, acc, a, size, v, d):
+    if a == FX + 0x18:
+        st["lutkey"] = v == 0x5AF05AF0
+    elif a == FX + 0x1C:
+        if st["lutkey"]:
+            st["lut_unlocked"] = v == 2
+        st["lutkey"] = False
+    elif FX + 0x200 <= a < FX + 0x300:
+        i = (a - FX - 0x200) // 4
+        if st["lut_unlocked"]:
+            st["lut"][i] = v
+        else:
+            st["lut_locked_writes"] += 1
+    elif a == FX + 0xB0 and v & 1:
+        execute()
+    elif a == FX + 0x14:
+        if v & (1 << 6) and st["tx_cmd"] is not None:     # push 8 bytes from TFDR
+            st["tx"] += bytes(mu.mem_read(FX + 0x180, 8))
+            if len(st["tx"]) >= st["tx_need"]:
+                finish_program()
+        if v & (1 << 5):                                    # pop 8 bytes
+            del st["rx"][:8]
+    elif a == FX + 0xB8 and v & 1:
+        st["rx"] = bytearray()
+    elif a == FX + 0xBC and v & 1:
+        pass
+
+
+STOP = 0x3FF00
+mu.mem_write(STOP, b"\x00\xbf\x00\xbf")
+# (only where on_read does something: a hook on every read sends each load through Python, ~10x slower)
+mu.hook_add(UC_HOOK_MEM_READ, on_read, begin=0xE0001004, end=0xE0001007)
+mu.hook_add(UC_HOOK_MEM_READ, on_read, begin=FX, end=FX + 0x17F)
+mu.hook_add(UC_HOOK_MEM_WRITE, on_write, begin=FX, end=FX + 0x400)
+mu.hook_add(UC_HOOK_CODE, lambda uc, a, s, d: uc.emu_stop() if a == STOP else None, begin=STOP, end=STOP)
+import thumb_it  # noqa: E402  (Unicorn's IT-block bug)
+thumb_it.install(mu, elf, default=False)       # (not needed here: tests/thumb_it.py)
+# boot LUT (FCFB) as the boot ROM leaves it
+fcfb = struct.unpack_from("<64I", FLASH0, 0x80)
+st["lut"] = list(fcfb)
+
+
+def call(name, *args):
+    regs = [UC_ARM_REG_R0 + i for i in range(4)]
+    for r, v in zip(regs, args):
+        mu.reg_write(r, v & 0xFFFFFFFF)
+    sp = 0x2003F000 - ((4 * max(0, len(args) - 4) + 7) & ~7)      # (AAPCS: a 5th argument on goes on the stack)
+    for i, v in enumerate(args[4:]):
+        mu.mem_write(sp + 4 * i, struct.pack("<I", v & 0xFFFFFFFF))
+    mu.reg_write(UC_ARM_REG_SP, sp)
+    mu.reg_write(UC_ARM_REG_LR, STOP | 1)
+    try:
+        mu.emu_start(sym[name] | 1, STOP, timeout=60_000_000)     # (a hang guard: no count=, tests/thumb_it.py)
+    except UcError as e:
+        regs = " ".join(f"r{i}={mu.reg_read(UC_ARM_REG_R0 + i):#x}" for i in range(4))
+        sp = mu.reg_read(UC_ARM_REG_SP)
+        code = [hex(w) for w in struct.unpack("<128I", mu.mem_read(sp, 512)) if 0x200 < w < 0x30000 and w & 1][:12]
+        sys.exit(f"{name}: {e} at pc {mu.reg_read(UC_ARM_REG_PC):#x} lr {mu.reg_read(UC_ARM_REG_LR):#x} {regs}; "
+                 f"code addresses on the stack: {' '.join(code)}")
+    if mu.reg_read(UC_ARM_REG_PC) != STOP:
+        sys.exit(f"{name}: did not return within 60 s (pc {mu.reg_read(UC_ARM_REG_PC):#x})")
+    r = mu.reg_read(UC_ARM_REG_R0)
+    return r - (1 << 32) if r & 0x80000000 else r
+
+
+for i in range((sym["__init_array_end"] - sym["__init_array_start"]) // 4):
+    mu.reg_write(UC_ARM_REG_SP, 0x2003F000)
+    mu.reg_write(UC_ARM_REG_LR, STOP | 1)
+    mu.emu_start(rd(sym["__init_array_start"] + 4 * i) | 1, STOP, timeout=10_000_000)
+
+# v35: the UI draws into the SDRAM framebuffer and lcd.c sends only changed pixels, by DMA (eDMA channel 0). A panel
+# model (window, RAMWR) and a DMA model (lcd.c's one-minor-loop software start); after every UI call the sends are
+# run to the end and the panel must equal the framebuffer: nothing changed is ever left unsent.
+TCD0 = 0x400E9000
+panel = {"cmd": None, "args": [], "x0": 0, "x1": 319, "y0": 0, "y1": 239, "x": 0, "y": 0, "px": bytearray(320 * 240 * 2),
+         "done": False, "dma": [0, 0], "checks": 0, "bad": []}
+
+
+def panel_pixel(v):
+    if panel["y"] <= panel["y1"]:
+        o = 2 * (panel["y"] * 320 + panel["x"])
+        panel["px"][o:o + 2] = struct.pack("<H", v)
+    panel["x"] += 1
+    if panel["x"] > panel["x1"]:
+        panel["x"] = panel["x0"]; panel["y"] += 1
+
+
+def on_lcd(uc, acc, a, size, v, d):
+    if a == 0x9C020000:
+        panel["cmd"], panel["args"] = v & 0xFF, []
+        if panel["cmd"] == 0x2C:
+            panel["x"], panel["y"] = panel["x0"], panel["y0"]
+    elif a == 0x9C000000:
+        if panel["cmd"] == 0x2C and size == 2:
+            panel_pixel(v & 0xFFFF)
+        else:
+            panel["args"].append(v & 0xFF)
+            g = panel["args"]
+            if panel["cmd"] == 0x2A and len(g) == 4: panel["x0"], panel["x1"] = g[0] << 8 | g[1], g[2] << 8 | g[3]
+            if panel["cmd"] == 0x2B and len(g) == 4: panel["y0"], panel["y1"] = g[0] << 8 | g[1], g[2] << 8 | g[3]
+
+
+def on_dma(uc, acc, a, size, v, d):
+    if a == TCD0 + 0x1C and v & 1:
+        r16 = lambda x: struct.unpack("<H", uc.mem_read(x, 2))[0]
+        sa, nb, da, doff = rd(TCD0), rd(TCD0 + 8), rd(TCD0 + 0x10), r16(TCD0 + 0x14)
+        assert r16(TCD0 + 6) == 0x101 and r16(TCD0 + 4) == 2 and r16(TCD0 + 0x16) == 1, "DMA TCD as lcd.c sets it"
+        data = bytes(uc.mem_read(sa, nb))
+        if da == 0x9C000000 and doff == 0:
+            assert panel["cmd"] == 0x2C, "DMA to the panel outside a RAMWR"
+            if panel["x0"] == 0 and panel["x1"] == 319 and panel["x"] == 0 and panel["y"] + nb // 640 <= 240 and nb % 640 == 0:
+                o = 640 * panel["y"]                        # whole lines (what lcd.c sends): one copy
+                panel["px"][o:o + nb] = data
+                panel["y"] += nb // 640
+            else:
+                for k in range(0, nb, 2): panel_pixel(data[k] | data[k + 1] << 8)
+        else:
+            uc.mem_write(da, data)
+        panel["dma"][0] += 1; panel["dma"][1] += nb // 2
+        panel["done"] = True
+    elif a == 0x400E801C and v == 0:
+        panel["done"] = False
+
+
+def on_dma_read(uc, acc, a, size, v, d):
+    if panel["done"]:
+        uc.mem_write(a, struct.pack("<H", (struct.unpack("<H", uc.mem_read(a, 2))[0] & ~1) | 0x80))
+
+
+mu.hook_add(UC_HOOK_MEM_WRITE, on_lcd, begin=0x9C000000, end=0x9C020003)
+mu.hook_add(UC_HOOK_MEM_WRITE, on_dma, begin=0x400E8000, end=0x400E9020)
+mu.hook_add(UC_HOOK_MEM_READ, on_dma_read, begin=TCD0 + 0x1C, end=TCD0 + 0x1D)
+
+ok = True
+
+
+_call_raw = call
+SLOW = float(os.environ.get("EMU_SLOW", "0")); _slow = {}             # EMU_SLOW=0.5: print calls over 0.5 s (finding slow spots)
+
+
+def _call(name, *args):
+    if not SLOW:
+        return _call_raw(name, *args)
+    import time as _t, traceback as _tb
+    if "blocks" not in _slow:                              # count basic blocks run, by function
+        funcs = sorted((x["st_value"] & ~1, x["st_size"], x.name) for x in elf.get_section_by_name(".symtab").iter_symbols()
+                       if x["st_info"]["type"] == "STT_FUNC" and x["st_size"])
+        _slow["funcs"] = funcs; _slow["blocks"] = {}
+        mu.hook_add(UC_HOOK_BLOCK, lambda uc, a, sz, d: _slow["blocks"].__setitem__(a, _slow["blocks"].get(a, 0) + 1))
+    _slow["blocks"].clear()
+    t0 = _t.time(); r = _call_raw(name, *args); dt = _t.time() - t0
+    if dt > SLOW:
+        line = next((f.lineno for f in reversed(_tb.extract_stack()) if f.filename.endswith("emu_flash.py")
+                     and f.name == "<module>"), "?")
+        import bisect
+        by = {}
+        for a, n in _slow["blocks"].items():
+            i = bisect.bisect_right(_slow["funcs"], (a, 1 << 40, "")) - 1
+            f = _slow["funcs"][i] if i >= 0 and _slow["funcs"][i][0] <= a < _slow["funcs"][i][0] + _slow["funcs"][i][1] else (0, 0, hex(a))
+            by[f[2]] = by.get(f[2], 0) + n
+        top = ", ".join(f"{k} {v}" for k, v in sorted(by.items(), key=lambda kv: -kv[1])[:5])
+        print(f"SLOW  {dt:6.2f} s  {name}{args}  (line {line})  blocks: {top}", flush=True)
+    return r
+
+
+def call(name, *args):                                     # (UI calls: then the panel check above)
+    r = _call(name, *args)
+    if name.startswith("ui_") and name != "ui_state" and panel["checks"] >= 0:
+        for _ in range(200):
+            if _call("lcd_idle"): break
+            _call("lcd_flush")
+        panel["checks"] += 1
+        if bytes(mu.mem_read(0x80000000, 320 * 240 * 2)) != bytes(panel["px"]) and len(panel["bad"]) < 5:
+            fb = bytes(mu.mem_read(0x80000000, 320 * 240 * 2))
+            k = next(i for i in range(0, len(fb), 2) if fb[i:i + 2] != panel["px"][i:i + 2]) // 2
+            panel["bad"].append(f"after {name}{args}: first at x {k % 320} y {k // 320}")
+    return r
+
+
+fb_on = call("lcd_framebuffer_on")
+
+
+def check(name, cond, detail=""):
+    global ok
+    ok &= bool(cond)
+    print(f"{'PASS' if cond else 'FAIL'}  {name} {detail}")
+
+
+BUF, BUF2 = 0x20230000, 0x20238000
+LO, HI = 0x00EE0000, 0x01000000
+LO2, HI2 = 0x00200000, 0x00690000                       # v33: slots 11-50, presets 21-100; v38: slots 51-100 (flash.h)
+inside = lambda i: LO <= i < HI or LO2 <= i < HI2
+
+# 1. init
+r = call("flash_init")
+check("flash_init returns 0", r == 0, f"({r})")
+if STOCK_LUT is not None:
+    check("LUT seq 0..6 = the stock app's generic table", st["lut"][:28] == STOCK_LUT[:28])
+    check("LUT seq 7 = stock's live read-status-2", st["lut"][28:32] == STOCK_LIVE[28:32] and STOCK_LUT[28:32] == [0] * 4)
+else:
+    print("SKIP  LUT = the stock app's tables (needs images/app1_master.bin, SORAN's image)")
+check("LUT locked again, no writes while locked", not st["lut_unlocked"] and st["lut_locked_writes"] == 0)
+check("FLSHA1CR0 = 16 MB", rd(FX + 0x60) == 16384, hex(rd(FX + 0x60)))
+check("FlexSPI clock divider /8 (CSCMR1[25:23] = 7)", (rd(0x400FC01C) >> 23) & 7 == 7)
+
+# 2. id and reads
+n0 = st["ops"][:]
+r = call("flash_status", BUF)
+check("flash_status reads SR1/SR2, no writes", r == 0 and bytes(mu.mem_read(BUF, 2)) == b"\x00\x02" and st["ops"] == n0, f"({r})")
+r = call("flash_jedec_id", BUF)
+check("JEDEC id read", r == 0 and rd(BUF) == 0x5E4018, hex(rd(BUF)))
+for off, n in ((0, 256), (0x20000, 333), (0xEE0000, 4096), (0xFFFF00, 256)):
+    r = call("flash_read", off, BUF, n)
+    check(f"flash_read({off:#x}, {n}) == pedal flash", r == 0 and bytes(mu.mem_read(BUF, n)) == FLASH0[off:off + n], f"({r})")
+
+# 3. the guard
+st["ops"].clear()
+before = st["cmds"]
+refused0 = call("flash_refused")
+bad = [("erase", 0x0), ("erase", 0x10000), ("erase", 0x20000), ("erase", 0x40000), ("erase", 0x180000),
+       ("erase", LO - 0x1000), ("erase", HI), ("erase", LO + 0x800), ("program", 0x0), ("program", 0x40000),
+       ("program", LO - 0x10), ("program", HI - 0x10)]
+mu.mem_write(BUF, bytes(range(256)) * 2)
+results = []
+for kind, off in bad:
+    results.append(call("flash_erase_4k", off) if kind == "erase" else call("flash_program", off, BUF, 64))
+check("every out-of-range erase/program refused", all(r < 0 for r in results), str(results))
+check("... and not a single erase/program reached the flash", not st["ops"], str(st["ops"][:3]))
+check("... nor any IP command at all", st["cmds"] == before, f"({st['cmds'] - before} issued)")
+check("refusal counter", call("flash_refused") - refused0 == len(bad))
+
+# 4. slots
+o = __import__("json").loads(Path(os.path.expanduser("~/Projects/open-stomp/open-stomp-lib/tests/data/nam/A2.nam")).read_text())
+blob, name, loud, _ = nam2os.build_blob(o, "Emu Test A2")
+img = nam2os.slot_image(nam2os.SLOT_KIND_NAM, blob, name, loud)
+mu.mem_write(BUF, img)
+st["ops"].clear()
+r = call("slot_save", 1, 2, BUF, len(img))
+lo2, hi2 = LO + 2 * 0x4000, LO + 3 * 0x4000
+check("slot_save(NAM, 2) returns 0", r == 0, f"({r})")
+check("... all erase/program inside NAM slot 2", st["ops"] and all(lo2 <= a and a + n <= hi2 for _, a, n, _w in st["ops"]),
+      f"({len(st['ops'])} ops)")
+check("... every erase/program had write-enable", all(w for *_, w in st["ops"]))
+check("... flash holds the image", bytes(flash[lo2:lo2 + len(img)]) == img)
+r = call("slot_load", 1, 2, BUF2, 12288)
+check("slot_load(NAM, 2) returns the model", r == len(blob) and bytes(mu.mem_read(BUF2, len(blob))) == blob, f"({r})")
+r = call("slot_info", 1, 2, BUF2)
+used, plen = rd(BUF2), rd(BUF2 + 4)
+nm = bytes(mu.mem_read(BUF2 + 16, 32)).split(b"\0")[0].decode()
+check("slot_info(NAM, 2)", r == 0 and used == 1 and plen == len(blob) and nm == "Emu Test A2", f"{used} {plen} {nm!r}")
+call("slot_info", 1, 3, BUF2)
+check("neighbour slot 3 reads as empty (leftover data is not a slot)", rd(BUF2) == 0)
+bad_img = bytearray(img); bad_img[100] ^= 1
+mu.mem_write(BUF, bytes(bad_img))
+st["ops"].clear()
+check("slot_save refuses a corrupted image before erasing", call("slot_save", 1, 4, BUF, len(img)) < 0 and not st["ops"])
+mu.mem_write(BUF, img)
+check("slot_save refuses an oversize image", call("slot_save", 1, 4, BUF, 0x4001) < 0)
+check("slot_save refuses slot 101 (index out of range)", call("slot_save", 1, 100, BUF, len(img)) < 0)
+st["ops"].clear()
+r = call("slot_save", 1, 10, BUF, len(img)); call("slot_info", 1, 10, BUF2); u11 = rd(BUF2)
+ops11 = list(st["ops"]); call("slot_delete", 1, 10); call("slot_info", 1, 10, BUF2)
+check("slot 11 (index 10) lives at 0x200000 (v33): saved, read back, deleted",
+      r == 0 and u11 == 1 and ops11 and all(LO2 <= a and a + n <= LO2 + 0x4000 for _, a, n, _w in ops11) and rd(BUF2) == 0,
+      f"{r} {u11} {[(o[0], hex(o[1])) for o in ops11[:2]]}")
+check("IR slot 50 is at 0x2A0000 + 39 * 32 KB; slots 51-100 at 0x430000 (NAM) / 0x4F8000 (IR) (v38); 101 is none",
+      call("slot_offset", 2, 49) == 0x2A0000 + 39 * 0x8000 and call("slot_offset", 1, 49) == 0x200000 + 39 * 0x4000
+      and call("slot_offset", 1, 50) == 0x430000 and call("slot_offset", 1, 99) == 0x430000 + 49 * 0x4000
+      and call("slot_offset", 2, 50) == 0x4F8000 and call("slot_offset", 2, 99) == 0x4F8000 + 49 * 0x8000
+      and call("slot_offset", 1, 100) == 0 and call("slot_offset", 2, 100) == 0)
+st["ops"].clear()
+r = call("slot_save", 1, 99, BUF, len(img)); call("slot_info", 1, 99, BUF2); u100 = rd(BUF2)
+check("NAM slot 100 (the last) is saved in its own 16 KB at 0x4F4000, read back", r == 0 and u100 == 1 and st["ops"] and
+      all(0x4F4000 <= a and a + n <= 0x4F8000 for _, a, n, _w in st["ops"]), f"{r} {[(o[0], hex(o[1])) for o in st['ops'][:2]]}")
+call("slot_delete", 1, 99)
+check("presets 21 and 100 are at 0x3E0000 and 0x42F000; 101 is none", call("preset_offset", 20) == 0x3E0000
+      and call("preset_offset", 99) == 0x42F000 and call("preset_offset", 100) == 0 and call("preset_offset", 19) == 0xF73000)
+check("the guard refuses the update loader, its staged copy, the app and the gap", all(
+      call("flash_writable", a, 0x1000) == 0 for a in (0x20000, 0x40000, 0x7F000, 0x180000, 0x1FF000, 0x690000, 0xEDF000))
+      and call("flash_writable", 0x200000, 0x1000) == 1 and call("flash_writable", 0x42F000, 0x1000) == 1
+      and call("flash_writable", 0x68F000, 0x1000) == 1 and call("flash_writable", 0x68F000, 0x2000) == 0)
+r = call("slot_save", 2, 9, BUF, len(img))
+check("IR kind rejects a NAM image", r < 0)
+st["ops"].clear()
+r = call("slot_delete", 1, 2)
+call("slot_info", 1, 2, BUF2)
+check("slot_delete(NAM, 2)", r == 0 and rd(BUF2) == 0 and st["ops"] == [("erase", lo2, 0x1000, True)])
+
+# 5. whole-flash invariant
+diff = [i for i in range(0, 0x1000000, 0x1000) if flash[i:i + 0x1000] != FLASH0[i:i + 0x1000]]
+check("nothing outside the writable ranges changed", all(inside(i) for i in diff), f"(changed 4K sectors: {[hex(i) for i in diff]})")
+
+# 6. the app's own path: accept an upload, 'save 3', rescan, 'delete 3', bad slot numbers
+if "command" in sym and "accept_upload" in sym:
+    call("flash_init")
+    wr(sym["flash_ok"], 1)
+    o2 = __import__("json").loads(Path(os.path.expanduser("~/Projects/open-stomp/open-stomp-lib/tests/data/nam/A2.nam")).read_text())
+    blob2, name2, loud2, _ = nam2os.build_blob(o2, "App Path Test")
+    img2 = nam2os.slot_image(nam2os.SLOT_KIND_NAM, blob2, name2, loud2)
+    mu.mem_write(sym["rx_buf"], img2)
+    up = sym["up"]                                   # struct { int active; u32 len, got, crc, last_ms; }
+    wr(up + 4, len(img2)); wr(up + 8, len(img2)); wr(up + 12, zlib.crc32(img2) & 0xFFFFFFFF)
+    r = call("accept_upload")
+    check("app: accept_upload() accepts a valid upload", r == 0, f"({r:#x})")
+    # struct picker offsets (apps/v7-ui/main.c, 32-bit ARM): usb_len 16, usb_label 28, slot (a pointer) 84 (v37:
+    # usb_label 56 bytes); struct slot_info is 64 bytes (v37: name[48])
+    PK_USB_LEN, PK_USB_LABEL, PK_SLOT, SI = 16, 28, 84, 64
+    pk_nam, pk_ir = sym["pk_nam"], sym["pk_ir"]
+    check("app: picker layout as assumed", rd(pk_nam) == 1 and rd(pk_ir) == 2 and
+          bytes(mu.mem_read(pk_ir + PK_USB_LABEL, 12)).startswith(b"USB"), f"{rd(pk_nam)} {rd(pk_ir)}")
+    check("app: usb_nam_image holds the upload", bytes(mu.mem_read(sym["usb_nam_image"], len(img2))) == img2 and rd(pk_nam + PK_USB_LEN) == len(blob2))
+    wr(up + 12, (zlib.crc32(img2) ^ 1) & 0xFFFFFFFF)
+    r = call("accept_upload")
+    msg = bytes(mu.mem_read(r, 24)).split(b"\0")[0].decode() if r else ""
+    check("app: a bad CRC is rejected", r != 0 and "crc" in msg, repr(msg))
+
+    def cmd(text):
+        mu.mem_write(BUF2, text.encode() + b"\0")
+        call("command", BUF2)
+
+    st["ops"].clear()
+    cmd("save 3")
+    lo3, hi3 = LO + 2 * 0x4000, LO + 3 * 0x4000
+    check("app: 'save 3' writes slot 3 (index 2) only", st["ops"] and all(lo3 <= a and a + n <= hi3 for _, a, n, _w in st["ops"]))
+    check("app: slot 3 holds the upload", bytes(flash[lo3:lo3 + len(img2)]) == img2)
+    def label(pk, i):                                  # as slot_label() makes it
+        si = rd(pk + PK_SLOT) + SI * i
+        name = bytes(mu.mem_read(si + 16, 48)).split(b"\0")[0].decode()
+        return f"{i + 1} " + (name if rd(si) else "(empty)")
+    lab = label(pk_nam, 2)
+    check("app: slot list shows it", lab == "3 App Path Test", repr(lab))
+    st["ops"].clear()
+    cmd("save 101"); cmd("save 0"); cmd("delete 101"); cmd("flash 0")
+    check("app: bad slot numbers and 'flash' touch nothing", not st["ops"])
+    cmd("delete 3")
+    lab = label(pk_nam, 2)
+    check("app: 'delete 3' empties it", lab == "3 (empty)" and st["ops"] == [("erase", lo3, 0x1000, True)], repr(lab))
+
+    # IRs: upload, 'save 2' goes to IR slot 2, 'delete 2 ir'
+    import struct as _st
+    n_ir = 1000
+    ir_blob = b"OSIR" + _st.pack("<IIf", 1, n_ir, 48000.0) + _st.pack(f"<{n_ir}f", *[(0.9 ** i) * (1 if i % 3 else -1) for i in range(n_ir)])
+    img_ir = nam2os.slot_image(nam2os.SLOT_KIND_IR, ir_blob, "IR Path Test", -20.0)
+
+    def upload(img):
+        mu.mem_write(sym["rx_buf"], img)
+        wr(up + 4, len(img)); wr(up + 8, len(img)); wr(up + 12, zlib.crc32(img) & 0xFFFFFFFF)
+        r = call("accept_upload")
+        return bytes(mu.mem_read(r, 40)).split(b"\0")[0].decode() if r else ""
+    m = upload(img_ir)
+    check("app: accepts an IR upload", m == "" and bytes(mu.mem_read(sym["usb_ir_image"], len(img_ir))) == img_ir
+          and rd(pk_ir + PK_USB_LEN) == len(ir_blob), repr(m))
+    # v38: the firmware drops an IR's leading silence at load (2 samples kept before the first within 40 dB of the peak)
+    pad = b"OSIR" + _st.pack("<IIf", 1, n_ir + 120, 48000.0) + bytes(4 * 120) + ir_blob[16:]
+    mu.mem_write(BUF, pad)
+    e = call("ir_load", BUF, len(pad)); sk = call("ir_skipped")
+    mu.mem_write(BUF, ir_blob); call("ir_load", BUF, len(ir_blob)); sk0 = call("ir_skipped")
+    check("IR load drops leading silence (120 zeros: 118 dropped), a clean IR loses nothing",
+          e == 0 and sk == 118 and sk0 == 0, f"{e} {sk} {sk0}")
+    call("ir_unload")
+    bad = b"OSIR" + _st.pack("<IIf", 1, n_ir, 44100.0) + ir_blob[16:]
+    m = upload(nam2os.slot_image(nam2os.SLOT_KIND_IR, bad, "Bad", 0.0))
+    check("app: refuses an IR at the wrong sample rate", "IR not loadable" in m, repr(m))
+    m = upload(nam2os.slot_image(nam2os.SLOT_KIND_IR, ir_blob + bytes(4 * 4000), "Too Long", 0.0))
+    check("app: refuses an oversized upload", m.startswith("err"), repr(m))
+    upload(img_ir)
+    LO_IR = LO + 10 * 0x4000
+    lo2, hi2 = LO_IR + 0x8000, LO_IR + 2 * 0x8000
+    st["ops"].clear()
+    cmd("save 2")
+    check("app: IR 'save 2' writes IR slot 2 only", st["ops"] and all(lo2 <= a and a + n <= hi2 for _, a, n, _w in st["ops"]))
+    check("app: IR slot 2 holds the upload", bytes(flash[lo2:lo2 + len(img_ir)]) == img_ir)
+    check("app: IR list shows it, NAM list doesn't", label(pk_ir, 1) == "2 IR Path Test" and label(pk_nam, 1) == "2 (empty)",
+          f"{label(pk_ir, 1)!r} {label(pk_nam, 1)!r}")
+    st["ops"].clear()
+    cmd("delete 2 ir")
+    check("app: 'delete 2 ir' empties IR slot 2", label(pk_ir, 1) == "2 (empty)" and st["ops"] == [("erase", lo2, 0x1000, True)],
+          f"{label(pk_ir, 1)!r} {st['ops']}")
+    diff = [i for i in range(0, 0x1000000, 0x1000) if flash[i:i + 0x1000] != FLASH0[i:i + 0x1000]]
+    check("app: still nothing outside the writable ranges changed", all(inside(i) for i in diff))
+
+    # v37 Model / Variant: slots named "Model | Variant" make one model each; the rows pick the slot
+    long = "A Long Model Name Here | Condenser 87 Far 12in"           # 46 characters: past the old 31
+    img_l = nam2os.slot_image(nam2os.SLOT_KIND_IR, ir_blob, long, -20.0)
+    upload(img_l); cmd("save 5")
+    check("app: a 46-character name is saved and listed whole (v37 header)", label(pk_ir, 4) == "5 " + long, repr(label(pk_ir, 4)))
+    cmd("delete 5 ir")
+    tbl = rd(pk_nam + PK_SLOT)
+    def put_slot(i, name):
+        mu.mem_write(tbl + SI * i, struct.pack("<I", 1 if name else 0))
+        mu.mem_write(tbl + SI * i + 16, (name or "").encode().ljust(48, b"\0"))
+    saved_tbl = bytes(mu.mem_read(tbl, SI * 100)); usb_len0 = rd(pk_nam + PK_USB_LEN)
+    for i in range(100): put_slot(i, None)
+    for i, n in enumerate(["SVT | sm57", "Plain", "SVT | md421", "Ampeg | md421", "Ampeg | sm57"]): put_slot(i, n)
+    wr(pk_nam + PK_USB_LEN, 0)
+    fput = lambda a, v: mu.mem_write(a, struct.pack("<f", v))
+    fl = lambda a: struct.unpack("<f", bytes(mu.mem_read(a, 4)))[0]
+    def rows(model):
+        fput(sym["amp_model"], model); call("pk_groups", pk_nam); call("pk_rows_out", pk_nam)
+        return fl(sym["amp_grp"]), fl(sym["amp_var"])
+    def turn(grp=None, var=None):
+        if grp is not None: fput(sym["amp_grp"], grp)
+        if var is not None: fput(sym["amp_var"], var)
+        call("pk_groups", pk_nam); call("pk_rows_in", pk_nam); call("pk_rows_out", pk_nam)
+        return fl(sym["amp_model"])
+    cstr = lambda a: bytes(mu.mem_read(a, 48)).split(b"\0")[0].decode()
+    g0 = rows(0)
+    labs = [cstr(call("amp_model_label", i)) for i in range(3)]
+    vl = cstr(call("amp_var_label", 1))
+    check("app: models listed once each, in slot order, plain names alone (SVT, Plain, Ampeg); SVT's 2nd variant md421",
+          g0 == (0, 0) and labs == ["SVT", "Plain", "Ampeg"] and vl == "md421", f"{g0} {labs} {vl!r}")
+    m1 = turn(var=1); m2 = turn(grp=2); m3 = turn(grp=1); m4 = turn(grp=0); g5 = rows(4)
+    check("app: Variant picks the slot; a new Model keeps the variant's name (md421 -> Ampeg's md421), else its place",
+          (m1, m2, m3, m4, g5) == (2, 3, 1, 0, (2, 1)), f"{(m1, m2, m3, m4, g5)}")
+    mu.mem_write(tbl, saved_tbl); wr(pk_nam + PK_USB_LEN, usb_len0); rows(0)
+
+    # 7. presets: save by USB, list, edit + load restores, last-used log, rename, delete, guards
+    PBASE, PLOG = 0x00F60000, 0x00F58000
+    keyaddr = {}
+    ksize = next(s_["st_size"] for s_ in elf.get_section_by_name(".symtab").iter_symbols() if s_.name == "keys")
+    KSTRIDE = 20                                      # keys[]: {const char *key; volatile float *v; float lo, hi; uint8_t od;}
+    for k in range(ksize // KSTRIDE):
+        e = sym["keys"] + KSTRIDE * k
+        keyaddr[bytes(mu.mem_read(rd(e), 16)).split(b"\0")[0].decode()] = rd(e + 4)
+    getf = lambda k: struct.unpack("<f", mu.mem_read(keyaddr[k], 4))[0]
+    setf = lambda k, v: mu.mem_write(keyaddr[k], struct.pack("<f", v))
+    check("app: keys[] found (v33's 96 + Mod type and 29 knobs, Delay type, note and 13, Reverb type and 15; v39 cab cuts; "
+          "v58: the free chain and the copies' 84; v60e: the Wah's 6)",
+          len(keyaddr) == 256 and "pos_wah" in keyaddr and "wah_level" in keyaddr and "chain_free" in keyaddr and "rev2_k3" in keyaddr and "eq3_k15" in keyaddr and "pos_delay3" in keyaddr
+          and "cab_lcut" in keyaddr and "cab_hcut" in keyaddr and "shim_mix" in keyaddr and "env_mode" in keyaddr and "tape_age" in keyaddr and "rev_mix" in keyaddr and "stdrive_filter" in keyaddr and "eq10_level" in keyaddr
+          and "eq_bass" in keyaddr and "eq_mid_hz" in keyaddr, f"({len(keyaddr)})")
+    # power-on defaults, as main() records them (v58: after the copies get their types' defaults; then their UI table)
+    call("x_init")
+    for k, a in keyaddr.items():
+        mu.mem_write(sym["key_default"] + 4 * list(keyaddr).index(k), bytes(mu.mem_read(a, 4)))
+    wr(sym["keys_ready"], 1); call("ublk_build")
+    # v43 changed three defaults; the older tests below are written for the earlier behaviour, so it is set here and
+    # the new defaults are tested on their own (8i): footswitches in Stomp mode (each side's own job, as before),
+    # both footswitches = the tuner at once (Tap both: Tuner, Hold both: Nothing), a hold (not a press) opens a list row as a list. PF: ui.c's struct
+    # ui_prefs (list_hold at byte 18).
+    for k_, v_ in (("s_fs_mode", 2.0), ("s_both_tap", 1.0), ("s_both_hold", 2.0), ("s_fs_l", 0.0), ("s_fs_r", 1.0)):
+        mu.mem_write(sym[k_], struct.pack("<f", v_))
+    PF_LIST_HOLD = 18
+    assert next(x["st_size"] for x in elf.get_section_by_name(".symtab").iter_symbols() if x.name == "PF") == 24                # (v57: + fs_tag_bg at 20; v60g: edited_word at 22)
+    mu.mem_write(sym["PF"] + PF_LIST_HOLD, b"\x01")
+    call("bind_init"); call("settings_defaults")          # (v56: as main: the buttons first)
+    call("scenes_reset")                                  # (as main does: four copies of the defaults)
+    call("presets_scan")
+    setf("drive", 0.81); setf("eq", 1); setf("eq_bass", 5); setf("rev_mix", 0.6)
+    setf("od_type", 4); setf("boostrc_bass", 0.8); setf("fuzz_tone", 0.25)   # OD/FX type + knobs of two types
+    st["ops"].clear()
+    cmd("preset_save 3 My Bass Tone")
+    lo3 = PBASE + 2 * 0x1000
+    check("app: 'preset_save 3' writes preset 3 + the last-used log only",
+          st["ops"] and all((lo3 <= a and a + n <= lo3 + 0x1000) or (PLOG <= a and a + n <= PLOG + 0x1000) for _, a, n, _w in st["ops"]),
+          f"{[(o[0], hex(o[1]), o[2]) for o in st['ops']][:6]}")
+    img = bytes(flash[lo3:lo3 + 16 + 24 + 20 * len(keyaddr)])
+    n = struct.unpack_from("<I", img, 8)[0]
+    check("app: preset image: magic, version, n, crc, name (v58: only the values that differ from the defaults)",
+          img[:4] == b"OSPR" and struct.unpack_from("<I", img, 4)[0] == 1 and 7 <= n < 20
+          and struct.unpack_from("<I", img, 12)[0] == zlib.crc32(img[16:16 + 24 + 20 * n]) & 0xFFFFFFFF
+          and img[16:40].split(b"\0")[0] == b"My Bass Tone", f"n={n}")
+    ent = {img[40 + 20 * i:56 + 20 * i].split(b"\0")[0].decode(): struct.unpack_from("<f", img, 56 + 20 * i)[0] for i in range(n)}
+    dflt0 = lambda k: struct.unpack("<f", mu.mem_read(sym["key_default"] + 4 * list(keyaddr).index(k), 4))[0]
+    check("app: preset holds every changed value, and no default (v58)", abs(ent["drive"] - 0.81) < 1e-6 and ent["eq"] == 1 and ent["eq_bass"] == 5
+          and abs(ent["rev_mix"] - 0.6) < 1e-6 and set(ent) <= set(keyaddr) and all(v != dflt0(k) for k, v in ent.items())
+          and all(getf(k) == dflt0(k) for k in keyaddr if k not in ent), str(sorted(ent))[:80])
+    check("app: current preset = 3, not edited", rd(sym["preset_cur"]) == 2 and call("p_edited") == 0)
+    setf("drive", 0.2); setf("eq_bass", -3)
+    setf("od_type", 0); setf("boostrc_bass", 0.1); setf("fuzz_tone", 0.9)
+    check("app: changing a value marks it edited", call("p_edited") == 1)
+    check("app: preset_last() = 3", call("preset_last") == 2)
+    cmd("preset_save 5")
+    check("app: 'preset_save 5' without a name copies the current name",
+          bytes(flash[PBASE + 4 * 0x1000 + 16:PBASE + 4 * 0x1000 + 40]).split(b"\0")[0] == b"My Bass Tone")
+    check("app: ... and the last-used log says 5", call("preset_last") == 4)
+    cmd("preset 3")
+    check("app: 'preset 3' restores the OD/FX type and each type's knobs",
+          getf("od_type") == 4 and abs(getf("boostrc_bass") - 0.8) < 1e-6 and getf("fuzz_tone") == 0.25,
+          f"{getf('od_type')} {getf('boostrc_bass')} {getf('fuzz_tone')}")
+    check("app: 'preset 3' restores its values", abs(getf("drive") - 0.81) < 1e-6 and getf("eq_bass") == 5 and getf("eq") == 1,
+          f"drive {getf('drive')} bass {getf('eq_bass')}")
+    check("app: ... settles, then not edited", rd(sym["preset_settle"]) == 1 and call("p_edited") == 0)
+    check("app: ... last-used log says 3 again", call("preset_last") == 2)
+    # a preset missing parameters: they fall back to the power-on defaults; unknown names are ignored
+    old = {"drive": 0.5, "not_a_param": 7.0}
+    body = b"Old Firmware".ljust(24, b"\0") + b"".join(k.encode().ljust(16, b"\0") + struct.pack("<f", v) for k, v in old.items())
+    oimg = b"OSPR" + struct.pack("<II", 1, len(old)) + struct.pack("<I", zlib.crc32(body) & 0xFFFFFFFF) + body
+    o7 = PBASE + 6 * 0x1000
+    flash[o7:o7 + 0x1000] = oimg + b"\xff" * (0x1000 - len(oimg))
+    call("presets_scan")
+    cmd("preset 7")
+    dflt = lambda k: struct.unpack("<f", mu.mem_read(sym["key_default"] + 4 * list(keyaddr).index(k), 4))[0]
+    check("app: an older preset loads; missing values = defaults",
+          getf("drive") == 0.5 and getf("eq_bass") == dflt("eq_bass") and getf("rev_mix") == dflt("rev_mix")
+          and getf("eq") == dflt("eq"), f"{getf('drive')} {getf('eq_bass')} {getf('rev_mix')}")
+    # out of range values are clamped
+    body = b"Wild".ljust(24, b"\0") + b"drive".ljust(16, b"\0") + struct.pack("<f", 9.0) + b"eq_bass".ljust(16, b"\0") + struct.pack("<f", float("nan"))
+    oimg = b"OSPR" + struct.pack("<II", 1, 2) + struct.pack("<I", zlib.crc32(body) & 0xFFFFFFFF) + body
+    flash[o7:o7 + 0x1000] = oimg + b"\xff" * (0x1000 - len(oimg))
+    cmd("preset 7")
+    check("app: out-of-range and NaN values are clamped", getf("drive") == 1.0 and getf("eq_bass") == -15.0,
+          f"{getf('drive')} {getf('eq_bass')}")
+    # damaged image: refused, nothing changes
+    flash[o7 + 50] ^= 0x10
+    call("presets_scan")
+    setf("drive", 0.33)
+    cmd("preset 7")
+    pi = call("preset_info", 6, BUF2)
+    check("app: a damaged preset is empty and won't load", abs(getf("drive") - 0.33) < 1e-6 and pi == 0, f"drive {getf('drive')} info {pi}")
+    st["ops"].clear()
+    cmd("preset_name 3 Renamed")
+    check("app: 'preset_name 3' renames, values kept",
+          bytes(flash[lo3 + 16:lo3 + 40]).split(b"\0")[0] == b"Renamed" and bytes(flash[lo3 + 40:lo3 + 40 + 20 * n]) == img[40:40 + 20 * n])
+    st["ops"].clear()
+    cmd("preset 0"); cmd("preset 101"); cmd("preset_save 101"); cmd("preset_delete 0"); cmd("preset 4")
+    check("app: bad numbers and empty presets write nothing", not st["ops"], str(st["ops"][:2]))
+    cmd("preset 3")
+    cmd("preset_delete 3")
+    check("app: 'preset_delete 3' erases it; no current preset", flash[lo3:lo3 + 4] == b"\xff" * 4 and rd(sym["preset_cur"]) == 0xFFFFFFFF)
+    # footswitches: previous / next saved preset, skipping empty ones, wrapping around
+    for i in range(20):
+        call("preset_delete", i)
+    call("presets_scan")
+    wr(sym["preset_cur"], 0xFFFFFFFF)
+    check("app: footswitch with no presets loads nothing", call("preset_step", 1) == -1 and rd(sym["preset_cur"]) == 0xFFFFFFFF)
+    for n_, d in ((2, 0.2), (9, 0.9), (16, 0.6)):
+        setf("drive", d); cmd(f"preset_save {n_} P{n_}")
+    wr(sym["preset_cur"], 0xFFFFFFFF)
+    seq = [call("preset_step", 1) for _ in range(4)] + [call("preset_step", -1) for _ in range(4)]
+    check("app: right steps 2 > 9 > 16 > 2, left goes back", seq == [1, 8, 15, 1, 15, 8, 1, 15], str(seq))
+    check("app: ... and loads the values", abs(getf("drive") - 0.6) < 1e-6 and rd(sym["preset_cur"]) == 15)
+    setf("drive", 0.1)
+    check("app: ... edits are dropped by the next step", call("preset_step", 1) == 1 and abs(getf("drive") - 0.2) < 1e-6)
+    wf = lambda a, v: mu.mem_write(a, struct.pack("<f", v))
+    rf = lambda a: struct.unpack("<f", bytes(mu.mem_read(a, 4)))[0]
+    call("preset_step", 1); call("preset_step", 1)                    # to 16, the last
+    wf(sym["s_wrap"], 0.0)
+    nw = call("preset_step", 1); at = rd(sym["preset_cur"])
+    wf(sym["s_wrap"], 1.0)
+    check("app: Wrap around off: right at the last preset stays there", nw == -1 and at == 15, f"{nw} {at}")
+    call("preset_step", -1); call("preset_step", -1)                  # back to 2
+    d0 = rf(sym["drive_on"])
+    wf(sym["s_fs_l"], 3.0); call("fs_action", 0); d1 = rf(sym["drive_on"])   # left = OD/FX on/off
+    call("fs_action", 0); d2 = rf(sym["drive_on"]); wf(sym["s_fs_l"], 0.0)
+    pc = rd(sym["preset_cur"]); call("fs_action", 1); pn = rd(sym["preset_cur"]); call("fs_action", 0)
+    check("app: a footswitch set to 'OD/FX on/off' switches the block; 'Next preset' steps",
+          d1 == 1.0 - d0 and d2 == d0 and pc == 1 and pn == 8 and rd(sym["preset_cur"]) == 1, f"{d0} {d1} {d2} {pc} {pn}")
+    # naming on the pedal: SAVE (list on the current preset) > SAVE (Name page) > SYS x2 deletes "P2" >
+    # type "Bass" with the knob > SAVE stores it, values unchanged
+    ustr = lambda: bytes(mu.mem_read(call("ui_state"), 24)).split(b"\0")[0].decode()
+    call("ui_init", sym["blocks"], 8)
+    call("ui_set_presets", sym["ui_p"])
+    cmd("preset 2")
+    vals = {k: getf(k) for k in keyaddr}
+    call("ui_save_button"); s1 = ustr()
+    call("ui_save_button"); s2 = ustr()
+    check("app: SAVE, SAVE opens the Name page for the current preset", s1 == "save:1" and s2 == "name:0", f"{s1} {s2}")
+    call("ui_sys_button"); call("ui_sys_button")
+    charset = " ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.'&+/#()!"
+    for ch in "Bass":
+        q, r = divmod(charset.index(ch), 9)            # a fast turn of 3 moves 9 characters (ui.c): ~15 steps, not ~120
+        for _ in range(q):
+            call("ui_input", 3, 0, 0)
+        for _ in range(r):
+            call("ui_input", 1, 0, 0)
+        call("ui_input", 0, 1, 0)
+    fs = call("ui_footswitch", -1)
+    check("app: footswitch moves the Name cursor instead of changing preset",
+          fs == 1 and ustr() == "name:3" and rd(sym["preset_cur"]) == 1, f"{fs} {ustr()}")
+    st["ops"].clear()
+    call("ui_save_button")
+    o2 = PBASE + 1 * 0x1000
+    check("app: SAVE stores it as 'Bass' (preset 2 + log only), back Home",
+          bytes(flash[o2 + 16:o2 + 40]).split(b"\0")[0] == b"Bass" and ustr().startswith("home")
+          and all((o2 <= a and a + n <= o2 + 0x1000) or (PLOG <= a and a + n <= PLOG + 0x1000) for _, a, n, _w in st["ops"]),
+          f"{bytes(flash[o2 + 16:o2 + 40])!r} {ustr()}")
+    check("app: ... with the same sound", all(getf(k) == v for k, v in vals.items()) and call("p_edited") == 0)
+    # HOME on the Name page goes back to the list without saving; module buttons are ignored there
+    call("ui_save_button"); call("ui_save_button"); call("ui_sys_button")
+    call("ui_block_button", 0, sym["blocks"])
+    s3 = ustr()
+    st["ops"].clear()
+    call("ui_input", 0, 0, 1); s4 = ustr()
+    call("ui_input", 0, 0, 1); s5 = ustr()
+    check("app: Name page: module button ignored, HOME back to the list, then Home; nothing written",
+          s3.startswith("name") and s4 == "save:1" and s5.startswith("home") and not st["ops"], f"{s3} {s4} {s5}")
+    # chain order: positions are presets' pos_* keys; chain_normalize() makes them a permutation and hands the
+    # DSP chain_order; the chain command; hold (pick up) / turn / press (place) / HOME (cancel) on Home
+    order = lambda: list(bytes(mu.mem_read(sym["chain_list"], 8)))
+    NAMES = ["gate", "drive", "amp", "cab", "eq", "mod", "delay", "rev"]
+    wf(sym["s_wah_fixed"], 0.0)                         # (v60e: these tests are of the eight: Wah in fixed chains off,
+    call("chain_normalize")                             # the old way; 8h checks the Wah in a fixed chain)
+    check("app: default chain order", order() == list(range(8)), str(order()))
+    cmd("chain amp,gate,drive,cab,eq,mod,delay,rev")
+    check("app: 'chain amp,gate,...' sets the order and the pos_ keys",
+          order() == [2, 0, 1, 3, 4, 5, 6, 7] and getf("pos_amp") == 0 and getf("pos_gate") == 1, str(order()))
+    before = order()
+    cmd("chain amp,gate"); cmd("chain amp,amp,drive,cab,eq,mod,delay,rev"); cmd("chain fuzz,gate,drive,cab,eq,mod,delay,rev")
+    check("app: incomplete / repeated / unknown chain lists change nothing", order() == before, str(order()))
+    setf("pos_rev", 0); setf("pos_amp", 0)               # ties and stale values: sorted by position, then block id
+    call("chain_normalize")
+    pos = [getf("pos_" + n) for n in NAMES]
+    check("app: ties are resolved (by block id) and positions become 0..7",
+          order() == [2, 7, 0, 1, 3, 4, 5, 6] and sorted(pos) == list(range(8)), f"{order()} {pos}")
+    setf("pos_delay", 99.5); setf("pos_eq", -3)
+    call("chain_normalize")
+    check("app: out-of-range positions still give a valid order", sorted(order()) == list(range(8)) and order()[0] == 4 and order()[-1] == 6, str(order()))
+    # presets carry the order; an old preset (no pos_ keys) gets the default order
+    cmd("chain rev,delay,mod,eq,cab,amp,drive,gate")
+    cmd("preset_save 12 Reversed")
+    cmd("chain gate,drive,amp,cab,eq,mod,delay,rev")
+    cmd("preset 12"); call("chain_normalize")
+    check("app: a preset restores its chain order", order() == [7, 6, 5, 4, 3, 2, 1, 0], str(order()))
+    body = b"No Order".ljust(24, b"\0") + b"drive".ljust(16, b"\0") + struct.pack("<f", 0.5)
+    oimg = b"OSPR" + struct.pack("<II", 1, 1) + struct.pack("<I", zlib.crc32(body) & 0xFFFFFFFF) + body
+    o13 = PBASE + 12 * 0x1000
+    flash[o13:o13 + 0x1000] = oimg + b"\xff" * (0x1000 - len(oimg))
+    call("presets_scan")
+    cmd("preset 13"); call("chain_normalize")
+    check("app: a preset without pos_ keys gets the default order", order() == list(range(8)), str(order()))
+    # the UI: Home, select Amp (position 2), hold, turn 3 left (stops at the start), press = placed first
+    call("ui_init", sym["blocks"], 8); call("ui_set_presets", sym["ui_p"]); call("ui_set_chain", sym["chain_pos"])
+    call("ui_input", 0, 0, 1)
+    call("ui_input", -9, 0, 0); sp = ustr()
+    check("app: Home: left of the chain is the preset name; no hold there", sp == "home:preset" and call("ui_wants_hold") == 0, sp)
+    call("ui_input", 0, 1, 0); sl = ustr()
+    call("ui_input", 0, 0, 1); sb = ustr()
+    call("groups_order"); call("ui_set_settings", sym["groups"], 18)        # (v39: Tuner after Footswitches; v41: MIDI after USB; v49: Bluetooth; v51: Drums; v55: MIDI CCs)
+    call("ui_sys_button"); ss = ustr()
+    call("ui_sys_button"); ss2 = ustr()
+    check("app: pressing the preset name opens the preset list; HOME back; SYS opens Settings, again closes it",
+          sl.startswith("presets:") and sb == "home:preset" and ss == "settings:0" and ss2 == "home:preset",
+          f"{sl} {sb} {ss} {ss2}")
+    sv = sym["set_charge_usb"]
+    fl = lambda a: struct.unpack("<f", bytes(mu.mem_read(a, 4)))[0]
+    call("ui_sys_button"); call("ui_input", 15, 0, 0); call("ui_input", 0, 1, 0); sp = ustr()   # Power (v49: 10, v51: 11, v55: 12, v56: 13, v58: 15)
+    call("ui_input", 0, 1, 0); on1 = fl(sv)
+    call("ui_input", 0, 1, 0); on0 = fl(sv)
+    call("ui_input", 0, 0, 1); su = ustr()                                # HOME: up to the group list
+    th = sym["set_theme"]
+    call("ui_input", -7, 0, 0); call("ui_input", 0, 1, 0); call("ui_input", 0, 1, 0); se = ustr()   # Display > Theme: edit
+    call("ui_input", 2, 0, 0); t2 = fl(th)                               # turn: two themes on
+    call("ui_input", 0, 1, 0); call("ui_input", 0, 0, 1); call("ui_input", 0, 0, 1); sc = ustr()   # done; HOME, HOME
+    check("app: Settings: groups (Power opens, press flips 'Charge from computer', HOME goes up); Display > Theme "
+          "is a list (turn = next theme); HOME twice closes",
+          sp == "settings:15.0" and on1 == 1.0 and on0 == 0.0 and su == "settings:15" and se == "settings:8.0:edit"
+          and t2 == 2.0 and sc == "home:preset", f"{sp} {on1} {on0} {su} {se} {t2} {sc}")
+    call("ui_sys_button"); call("ui_input", 16, 0, 0); call("ui_input", 0, 1, 0); si = ustr()
+    call("ui_input", 0, 0, 1); call("ui_input", 0, 0, 1)
+    check("app: Settings > Info opens", si == "settings:info", si)
+    call("ui_sys_button"); call("ui_input", 11, 0, 0); call("ui_input", 0, 1, 0); sm = ustr()     # MIDI > Receive on (v49: 8)
+    call("ui_input", 0, 1, 0); call("ui_input", 3, 0, 0); call("ui_input", 0, 1, 0); mch = fl(sym["s_midi_ch"])
+    lab = bytes(mu.mem_read(call("lab_midi_ch", 3), 16)).split(b"\0")[0].decode()
+    lab0 = bytes(mu.mem_read(call("lab_midi_ch", 0), 16)).split(b"\0")[0].decode()
+    wf_ = lambda a, v: mu.mem_write(a, struct.pack("<f", v)); wf_(sym["s_midi_ch"], 0.0)
+    call("ui_input", 0, 0, 1); call("ui_input", 0, 0, 1); call("ui_input", 0, 0, 1)
+    check("app: Settings > MIDI: Receive on is a list (All channels, Channel 1..16)",
+          sm == "settings:11.0" and mch == 3.0 and lab == "Channel 3" and lab0 == "All channels", f"{sm} {mch} {lab!r} {lab0!r}")
+    # v49: Bluetooth has its own group (on / off, audio), after USB
+    b0 = fl(sym["s_ble"])
+    call("ui_sys_button"); call("ui_input", 13, 0, 0); call("ui_input", 0, 1, 0); sb = ustr()
+    call("ui_input", 0, 1, 0); b1 = fl(sym["s_ble"]); call("ui_input", 0, 1, 0); b2 = fl(sym["s_ble"])
+    call("ui_input", 1, 0, 0); call("ui_input", 0, 1, 0); a1 = fl(sym["s_bt_audio"]); call("ui_input", 0, 1, 0)
+    a2 = fl(sym["s_bt_audio"])
+    call("ui_input", 0, 0, 1); call("ui_input", 0, 0, 1); call("ui_input", 0, 0, 1)
+    check("app: Settings > Bluetooth (v49): its own group; press flips Bluetooth, then Bluetooth audio",
+          sb == "settings:13.0" and b1 == 1 - b0 and b2 == b0 and a1 == 0.0 and a2 == 1.0, f"{sb} {b0} {b1} {b2} {a1} {a2}")
+    # the global EQ: a page opened from Settings (its On / Off in the card), HOME comes back to the list
+    gq, gqon = sym["geq"], sym["geq_on"]
+    call("ui_sys_button"); call("ui_input", 7, 0, 0); call("ui_input", 0, 1, 0); g0 = ustr()
+    call("ui_input", 0, 1, 0); gon = fl(gqon)                            # the card: on
+    call("ui_input", 8, 0, 0); call("ui_input", 0, 1, 0); ge = ustr()                     # Mid: +3 dB (3 detents,
+    for _ in range(3): call("ui_input", 1, 0, 0)                                            # not one fast turn)
+    call("ui_input", 0, 1, 0); call("ui_input", 0, 0, 1); gb = ustr(); gmid = fl(gq + 6 * 4)
+    call("ui_input", 0, 0, 1); gc = ustr()
+    check("app: Settings > Global EQ opens its page; the card switches it on; Mid edits geq[6]; HOME back to Settings",
+          g0 == "Global EQ:0" and gon == 1.0 and ge == "Global EQ:8:edit" and gmid == 3.0 and gb == "settings:7"
+          and gc == "home:preset", f"{g0} {gon} {ge} {gmid} {gb} {gc}")
+    # the G-EQ button: opens the global EQ page from Home, again switches it off, HOME back Home
+    call("ui_page_button", sym["geq_block"]); b0 = ustr(); on0 = fl(gqon)
+    call("ui_page_button", sym["geq_block"]); on1 = fl(gqon)
+    call("ui_input", 0, 0, 1); bh = ustr()
+    call("ui_sys_button"); call("ui_page_button", sym["geq_block"]); bs = ustr()
+    call("ui_input", 0, 0, 1); bs2 = ustr(); call("ui_input", 0, 0, 1)
+    check("app: G-EQ button: opens the global EQ page, again switches it off, HOME back Home; from Settings, back there",
+          b0 == "Global EQ:0" and on0 == 1.0 and on1 == 0.0 and bh == "home:preset" and bs == "Global EQ:0"
+          and bs2 == "settings:7", f"{b0} {on0} {on1} {bh} {bs} {bs2}")
+    # the EQ block: Type (a list, its own controls per type), a Graphic 10 band
+    et, eg10 = sym["eq_type"], sym["eq_g10"]
+    call("ui_block_button", 4, 0); call("ui_input", 1, 0, 0); call("ui_input", 0, 1, 0); call("ui_input", 2, 0, 0)
+    t2 = fl(et); call("ui_input", 0, 1, 0)
+    call("ui_input", 6, 0, 0); call("ui_input", 0, 1, 0); call("ui_input", 2, 0, 0); call("ui_input", 0, 1, 0)
+    e5 = ustr(); b500 = fl(eg10 + 4 * 4)
+    call("ui_input", -9, 0, 0); call("ui_input", 1, 0, 0); call("ui_input", 0, 1, 0); call("ui_input", -2, 0, 0)
+    call("ui_input", 0, 1, 0); t0 = fl(et); call("ui_input", 0, 0, 1); call("ui_input", -9, 0, 0)   # Home, the name
+    check("app: EQ: Type turns to Graphic 10 (its band rows follow: 500 Hz is row 7), and back to Parametric",
+          t2 == 2.0 and e5 == "EQ:7" and b500 == 2.0 and t0 == 0.0, f"{t2} {e5} {b500} {t0}")
+    wf(eg10 + 4 * 4, 0.0)
+    # EQ presets: a Preset row applies a curve; editing a value shows Custom (0); Flat resets; the global EQ's too
+    ep, epar, gp = sym["eq_pre"], sym["eq_par"], sym["geq_pre"]
+    call("eq_presets_poll"); p0 = fl(ep)                                   # Parametric, flat: "Flat" (1)
+    wf(ep, 2.0); call("eq_presets_poll"); mid = fl(epar + 6 * 4); call("eq_presets_poll"); p2 = fl(ep)   # Mid scoop
+    wf(epar + 7 * 4, 610.0); call("eq_presets_poll"); pc = fl(ep)          # edited: Custom
+    wf(ep, 1.0); call("eq_presets_poll"); flat = [fl(epar + 4 * i) for i in range(16)]; call("eq_presets_poll"); p1 = fl(ep)
+    wf(gp, 3.0); call("eq_presets_poll"); gcut = (fl(gq), fl(gq + 14 * 4)); wf(gp, 1.0); call("eq_presets_poll")
+    call("ui_block_button", 4, 0); call("ui_input", 2, 0, 0); call("ui_hold"); pk = ustr()
+    call("ui_input", 0, 0, 1); call("ui_input", 0, 0, 1); call("ui_input", -9, 0, 0)
+    check("app: EQ presets: Flat recognised; Mid scoop applies (mid -6 dB) and shows; an edit shows Custom; Flat resets;"
+          " Global EQ 'Rumble + fizz cut'; the Preset row opens as a list",
+          p0 == 1.0 and mid == -6.0 and p2 == 2.0 and pc == 0.0 and p1 == 1.0
+          and flat == [20, 0, 100, 0, 250, 1, 0, 800, struct.unpack("<f", struct.pack("<f", 0.9))[0], 0, 2500, 1, 0, 3000, 20000, 0]
+          and gcut == (40.0, 10000.0) and pk == "pick:0", f"{p0} {mid} {p2} {pc} {p1} {flat} {gcut} {pk}")
+    call("ui_sys_button"); call("ui_input", 0, 0, 0); call("ui_input", 0, 1, 0)   # Footswitches > Stomp: left (row 8, v43c)
+    call("ui_input", 9, 0, 0)                                              # (v45: Cycle: Looper above)
+    wh = call("ui_wants_hold"); call("ui_hold"); sp = ustr()
+    call("ui_input", 4, 0, 0); call("ui_input", 0, 1, 0); sb = ustr(); fsl = fl(sym["s_fs_l"])
+    call("ui_sys_button"); sc = ustr()
+    check("app: Settings list rows open as a list too (Footswitches > Stomp: left): pick, back on the page; SYS closes",
+          wh == 1 and sp == "pick:0" and sb == "settings:0.9" and fsl == 4.0 and sc == "home:preset", f"{wh} {sp} {sb} {fsl} {sc}")
+    mu.mem_write(sym["s_fs_l"], struct.pack("<f", 0.0))
+    pc0 = rd(sym["preset_cur"])
+    call("ui_input", 0, 1, 0); sl0 = ustr()                              # the preset list, at the current one
+    used = list(mu.mem_read(sym["preset_used"], 20))
+    other = next(i for i in range(20) if used[i] and i != pc0)           # another saved preset
+    call("ui_input", other - pc0, 0, 0); call("ui_input", 0, 1, 0); sh = ustr(); pc1 = rd(sym["preset_cur"])
+    check("app: preset list: a press loads the preset and goes back to Home", sl0 == f"presets:{pc0}" and
+          sh == "home:preset" and pc1 == other, f"{sl0} {sh} {pc0} -> {pc1} (want {other})")
+    call("p_load", pc0)
+    odt = sym["od_type"]; t0 = fl(odt)
+    call("ui_block_button", 1, 0); call("ui_input", 1, 0, 0); wh = call("ui_wants_hold")   # OD/FX > Type
+    call("ui_hold"); sp0 = ustr()
+    call("ui_input", 2, 0, 0); call("ui_input", 0, 1, 0); sb = ustr(); t1 = fl(odt)
+    call("ui_hold"); call("ui_input", 0, 0, 1); sb2 = ustr()            # open again, HOME: nothing changes
+    check("app: hold on a list row (OD/FX Type) opens it as a list; turn + press picks; HOME cancels",
+          wh == 1 and sp0 == f"pick:{int(t0)}" and sb == "OD/FX:1" and t1 == t0 + 2 and sb2 == "OD/FX:1" and fl(odt) == t1,
+          f"{wh} {sp0} {sb} {t0}->{t1} {sb2}")
+    mu.mem_write(odt, struct.pack("<f", t0))
+    call("ui_block_button", 2, 0); call("ui_input", 1, 0, 0); call("ui_hold"); sa = ustr()
+    am = fl(sym["amp_model"]); call("ui_input", 0, 1, 0); sa2 = ustr()
+    # (v37: the Model list holds only saved models, no empty slots: a press picks the one under the cursor, the
+    # current one, and goes back to the page)
+    check("app: Amp > Model as a list; a press picks the current model and goes back to the page",
+          sa.startswith("pick:") and sa2.startswith("Amp:") and fl(sym["amp_model"]) == am, f"{sa} {sa2}")
+    call("ui_input", 0, 0, 1)                                            # Home
+    call("ui_input", -9, 0, 0)                                           # the preset name selected again
+    wr(th, 0)
+    call("ui_input", 3, 0, 0)                                  # name, then three along: Amp (position 2)
+    check("app: Home turns along the chain", ustr() == "home:2", ustr())
+    check("app: hold is wanted on Home", call("ui_wants_hold") == 1)
+    call("ui_hold"); s1 = ustr()
+    call("ui_input", -3, 0, 0); s2 = ustr()
+    call("chain_normalize")
+    check("app: hold picks Amp up, turning moves it (live)", s1 == "move:2" and s2 == "move:0" and order()[0] == 2,
+          f"{s1!r} {s2!r} {order()}")
+    check("app: no hold wanted while moving (press places at once)", call("ui_wants_hold") == 0)
+    call("ui_input", 0, 1, 0); call("chain_normalize")
+    check("app: press places it", ustr().startswith("home") and order() == [2, 0, 1, 3, 4, 5, 6, 7], f"{ustr()} {order()}")
+    call("ui_hold"); call("ui_input", 5, 0, 0); call("chain_normalize"); mid = order()
+    call("ui_input", 0, 0, 1); call("chain_normalize")
+    check("app: HOME cancels: every block back", mid[5] == 2 and order() == [2, 0, 1, 3, 4, 5, 6, 7] and ustr().startswith("home"),
+          f"{mid} {order()}")
+    call("ui_block_button", 2, sym["blocks"])
+    check("app: no hold wanted on a block page", call("ui_wants_hold") == 0)
+    # the last-used log wraps: 1100 records -> one erase, still correct
+    st["ops"].clear()
+    for i in range(1100):
+        call("preset_set_last", i % 20)
+    er = [o for o in st["ops"] if o[0] == "erase"]
+    check("app: last-used log: 1100 records, one sector erase, reads back the last",
+          len(er) == 1 and er[0][1] == PLOG and call("preset_last") == 1099 % 20, f"{len(er)} erases")
+    flash[PLOG:PLOG + 0x1000] = b"\x12" * 0x1000      # garbage: no valid record, full
+    wr(sym["log_next"], 0xFFFFFFFF)
+    check("app: garbage log reads as none", call("preset_last") == -1)
+    call("preset_set_last", 4)
+    check("app: ... and is erased and reused", call("preset_last") == 4)
+    # 8. settings: charge_usb by command, saved by name in their own sector (0xF59000), loaded back
+    SET = 0x00F59000
+    st["ops"].clear()
+    cmd("charge_usb 1")
+    check("app: 'charge_usb 1' sets the setting and writes nothing yet", fl(sv) == 1.0 and not st["ops"], str(fl(sv)))
+    r = call("settings_save")
+    check("app: settings_save writes only the settings sector", r == 0 and st["ops"] and
+          all(SET <= a and a + n <= SET + 0x1000 for _, a, n, _w in st["ops"]) and flash[SET:SET + 4] == b"OSPR" and
+          b"charge_usb" in flash[SET:SET + 0x100], f"{r} {[(o[0], hex(o[1]), o[2]) for o in st['ops']][:4]}")
+    st["ops"].clear()
+    call("settings_save")
+    check("app: settings_save with nothing changed writes nothing", not st["ops"])
+    wr(sv, 0)
+    call("settings_load")
+    check("app: settings_load reads it back", fl(sv) == 1.0, str(fl(sv)))
+    flash[SET:SET + 0x1000] = b"\xff" * 0x1000
+    wr(sv, 0)
+    call("settings_load")
+    check("app: nothing saved: the default stays", fl(sv) == 0.0, str(fl(sv)))
+    # 8a. crash record: the code in ITCM is compared with the app's copy in flash (0x40000: custom only, v32)
+    app = Path(elf_path).with_suffix(".bin").read_bytes()
+    flash[0x40000:0x40000 + len(app)] = app
+    FR = 0x2003E000
+    for i, v in enumerate([1, 2, 3, 4, 5, 0x10175, 0xFE72, 0x21000048]):
+        wr(FR + 4 * i, v)
+    CR = 0x00F5A000
+    rec = lambda: struct.unpack_from("<32I", flash, CR)
+    call("app_fault_report", FR, 3)
+    r = rec()
+    import re                                               # (the build number: firmware/version.mk's BUILD)
+    fwb = int(re.search(r"^BUILD\s*=\s*(\d+)", (Path(__file__).resolve().parent.parent / "firmware/version.mk").read_text(), re.M).group(1))
+    check("crash record: magic, build, PC, and the code found intact", r[0] == 0x3243534F and r[26] == fwb and
+          r[9] == 0xFE72 and r[27] == 0, f"magic {r[0]:#x} build {r[26]} pc {r[9]:#x} code_bad {r[27]}")
+    old = rd(0xFE70)
+    wr(0xFE70, 0xDEADBEEF)
+    call("app_fault_report", FR, 3)
+    r = rec()
+    check("crash record: one changed word of code is found (where, what it is, what it was)",
+          r[27] == 1 and r[28] == 0xFE70 and r[29] == 0xFE70 and r[30] == 0xDEADBEEF and r[31] == old,
+          f"bad {r[27]} first {r[28]:#x} last {r[29]:#x} is {r[30]:#x} was {r[31]:#x}")
+    wr(0xFE70, old)
+    flash[CR:CR + 0x1000] = FLASH0[CR:CR + 0x1000]
+    flash[0x40000:0x40000 + len(app)] = FLASH0[0x40000:0x40000 + len(app)]
+
+    # 8b. themes: theme_color starts a Custom theme from the one in use; theme <n> selects; saved with the settings
+    th, tcs = sym["set_theme"], sym["tc"]
+    wr(th, 0); call("theme_apply")                            # Midnight in use (as at power-on)
+    cmd("theme_color accent FF0000")
+    tcv = [fl(tcs + 4 * i) for i in range(16)]
+    check("app: 'theme_color accent FF0000': Custom theme, the rest copied from the theme in use",
+          fl(th) == 8 and tcv[3] == 0xFF0000 and tcv[0] != 0 and tcv[4] != 0 and tcv[8] == 0,
+          f"theme {fl(th)} bg {int(tcv[0]):06X} accent {int(tcv[3]):06X} text {int(tcv[4]):06X} gate {int(tcv[8]):06X}")
+    cmd("theme_color nosuchrole 123456"); cmd("theme_color bg 12345")
+    check("app: theme_color refuses a bad role or colour", fl(tcs) == tcv[0])
+    st["ops"].clear()
+    call("settings_save")
+    check("app: the custom colours are saved with the settings", b"tc_accent" in flash[SET:SET + 0x1000] and
+          b"theme" in flash[SET:SET + 0x1000], f"{len(st['ops'])} ops")      # (the record: up to 4 KB)
+    cmd("theme 3")
+    check("app: 'theme 3' selects a built-in theme", fl(th) == 3, str(fl(th)))
+    mu.mem_write(sym["s_bar"], struct.pack("<f", 0.0))
+    call("act_reset", 1); mid = fl(th)
+    call("act_reset", 1)
+    check("app: Reset all settings: the first press only arms it, the second resets (theme, footswitch bar)",
+          mid == 3 and fl(th) == 0 and fl(sym["s_bar"]) == 1.0 and fl(tcs + 12) == 0xFFB030, f"{mid} {fl(th)} {fl(sym['s_bar'])}")
+    call("settings_save")
+    wr(th, 0)
+    # 8c. Settings in the audio path (proc, the DSP interrupt's processor): the DSP and USB calls stubbed, so only
+    # the routing is tested: input trim, Record (processed / dry / both) and its level, Pedal sound to outputs
+    seen = {}
+    def stub(name, grab=None):
+        def h(uc, addr, size, d):
+            if grab: seen[name] = grab(uc)
+            uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
+        a0 = sym[name] & ~1
+        hd = mu.hook_add(UC_HOOK_CODE, h, begin=a0, end=a0)
+        mu.ctl_remove_cache(a0, a0 + 4)        # (code translated before the hook was added wouldn't see it)
+        return hd
+    def grab_dsp(uc):                                  # the input's first sample, and the dsp_params it got
+        seen["params"] = bytes(uc.mem_read(uc.reg_read(UC_ARM_REG_R3), 348))
+        return rf(uc.reg_read(UC_ARM_REG_R0))
+    hk = [stub("dsp_process", grab_dsp), stub("usb_audio_record"), stub("usb_audio_play")]
+    IN, OL, OR = 0x2023C000, 0x2023C100, 0x2023C200
+    sym["proc_fn"] = next(x["st_value"] for x in elf.get_section_by_name(".symtab").iter_symbols()
+                          if x.name == "proc" and x["st_info"]["type"] == "STT_FUNC")   # (audio.c has a variable "proc")
+    fill = lambda a, v: mu.mem_write(a, struct.pack("<32f", *([v] * 32)))
+    rd32 = lambda a: struct.unpack("<32f", bytes(mu.mem_read(a, 128)))
+    fill(IN, 0.25); fill(sym["rec_tap"], 0.1); fill(sym["usb_l"], 0.0); fill(sym["usb_r"], 0.0)
+    def run(src, ig, rg, mon):
+        fill(OL, 0.5); fill(OR, 0.0)
+        wr(sym["rec_src"], src); wf(sym["in_gain"], ig); wf(sym["rec_gain"], rg); wf(sym["monitor"], mon)
+        call("proc_fn", IN, OL, OR, 32)
+        return rd32(sym["rec_l"])[5], rd32(sym["rec_r"])[5], rd32(OL)[5], seen.get("dsp_process")
+    r0 = run(0, 1.0, 1.0, 1.0); r1 = run(1, 1.0, 2.0, 1.0); r2 = run(2, 2.0, 1.0, 0.0)
+    wf(sym["eq_type"], 1.0); wf(sym["eq_g6"] + 3 * 4, 5.0); wf(sym["eq_g6"] + 6 * 4, -2.0)
+    wf(sym["geq_on"], 1.0); wf(sym["geq"] + 6 * 4, 3.0)
+    run(0, 1.0, 1.0, 1.0)
+    pv = struct.unpack("<87f", seen["params"])                     # dsp_params: eq_type at float 37, eq_k 38.., geq 54, 55..
+    wf(sym["eq_type"], 0.0); wf(sym["eq_g6"] + 3 * 4, 0.0); wf(sym["eq_g6"] + 6 * 4, 0.0)
+    wf(sym["geq_on"], 0.0); wf(sym["geq"] + 6 * 4, 0.0)
+    check("app: the DSP gets the EQ type and that type's knobs (Graphic 6: 1.2 kHz +5, level -2), and the global EQ",
+          pv[37] == 1.0 and pv[38 + 3] == 5.0 and pv[38 + 6] == -2.0 and pv[38 + 7] == 0.0 and pv[54] == 1.0
+          and pv[55 + 6] == 3.0 and pv[55 + 7] == 800.0, f"{pv[37:54]} {pv[54:71]}")
+    for h in hk:
+        mu.hook_del(h)
+    wr(sym["rec_src"], 0); wf(sym["in_gain"], 1.0); wf(sym["rec_gain"], 1.0); wf(sym["monitor"], 1.0)
+    close = lambda t, w: all(abs(x - y) < 1e-6 for x, y in zip(t, w))
+    check("app: USB Record: processed on both sides (default)", close(r0[:3], (0.1, 0.1, 0.5)), str(r0))
+    check("app: USB Record: dry (the input as it arrives) at +6 dB record level", close(r1[:2], (0.5, 0.5)), str(r1))
+    check("app: Input trim feeds the chain (dry stays untrimmed); Both = processed L, dry R; outputs off = silence",
+          close(r2, (0.1, 0.25, 0.0, 0.5)), str(r2))
+
+    # 8e. The tuner (v39). Footswitches (fs_input, every 10 ms): both within the chord window open it; a single press
+    # does its own job after FS_CHORD_MS (80 ms) or on release; in the tuner any press leaves; the chord's presses are
+    # swallowed until both are up. Audio (proc): a 12 ms crossfade to the dry input at the master level, then the
+    # chain rests (dsp_process not called); Mute; on the way back the chain's tails are cleared (dsp_reset, while it
+    # rests) and it fades in again. tuner_feed / dsp_reset are stubbed (counted).
+    cnt = {"dsp_process": 0, "tuner_feed": 0, "dsp_reset": 0}
+    def counter(name):
+        def g(uc):
+            cnt[name] += 1
+            return rf(uc.reg_read(UC_ARM_REG_R0)) if name == "dsp_process" else None
+        return g
+    hk = [stub("dsp_process", counter("dsp_process")), stub("tuner_feed", counter("tuner_feed")),
+          stub("dsp_reset", counter("dsp_reset")), stub("usb_audio_record"), stub("usb_audio_play")]
+    rb = lambda name: struct.unpack("<i", bytes(mu.mem_read(sym[name], 4)))[0]
+    mod_in = lambda p, h, t: call("btn_input", p << 4, h << 4, t)   # (v56: module button i = bit 4 + i)
+    rb_f = lambda name: struct.unpack("<f", bytes(mu.mem_read(sym[name], 4)))[0]
+    for _ in range(4):                                         # Home (on the Name page the footswitches move the cursor)
+        if ustr().startswith("home"): break
+        call("ui_input", 0, 0, 1)
+    st0 = ustr()
+    gate0, drive0 = fl(sym["gate_on"]), fl(sym["drive_on"])
+    wf(sym["s_fs_l"], 2.0); wf(sym["s_fs_r"], 3.0)            # left: Gate on / off, right: Drive on / off
+    fsi = lambda l, r, held, ms: call("fs_input", l, r, ms if l else 0, ms if r else 0, held, ms)
+    fsi(1, 0, 1, 1000); pend = rb("fs_pend"); g1 = fl(sym["gate_on"])
+    fsi(0, 1, 3, 1030); t_on, sw, sus = rb("tun_on"), rb("fs_swallow"), rb("suspended")
+    fsi(0, 0, 0, 1200); sw2 = rb("fs_swallow")
+    wr(sym["tun_idle"], 1)                                     # (as if the chain rested)
+    fsi(1, 0, 1, 1300); t_off, req, sus2, rs = rb("tun_on"), rb("tun_req"), rb("suspended"), cnt["dsp_reset"]
+    fsi(0, 0, 0, 1400); wr(sym["tun_idle"], 0)
+    check("app: tuner: both footswitches (30 ms apart) open it (UI suspended), neither block toggled; a press leaves "
+          "(chain reset once, UI back); the presses are swallowed until released",
+          pend == 0 and g1 == gate0 and t_on == 1 and sw == 1 and sus == 1 and sw2 == 0 and t_off == 0 and req == 0
+          and sus2 == 0 and rs == 1 and fl(sym["gate_on"]) == gate0 and fl(sym["drive_on"]) == drive0,
+          f"{st0} {pend} {g1} {t_on} {sw} {sus} {sw2} {t_off} {req} {sus2} {rs}")
+    fsi(1, 0, 1, 2000); fsi(0, 0, 1, 2050); g50 = fl(sym["gate_on"]); fsi(0, 0, 1, 2080); g80 = fl(sym["gate_on"])
+    fsi(0, 0, 0, 2200)
+    fsi(0, 1, 2, 3000); d0 = fl(sym["drive_on"]); fsi(0, 0, 0, 3020); d20 = fl(sym["drive_on"])
+    fsi(1, 0, 1, 4000); fsi(0, 0, 1, 4090); fsi(0, 1, 3, 4100); far = rb("tun_on"); fsi(0, 0, 0, 4110)
+    check("app: tuner: a single press waits for the other footswitch (not yet at 50 ms, done at 80 ms; a quick tap on "
+          "release); presses 100 ms apart are two presses, no tuner",
+          g50 == gate0 and g80 == 1.0 - gate0 and d0 == drive0 and d20 == 1.0 - drive0 and far == 0
+          and fl(sym["gate_on"]) == gate0 and fl(sym["drive_on"]) == drive0, f"{g50} {g80} {d0} {d20} {far}")
+    wr(sym["rem_fs"], 2); fsi(0, 0, 0, 5000); u_on = rb("tun_on")
+    wr(sym["rem_fs"], 1); fsi(0, 0, 0, 5010); u_off = rb("tun_on")
+    check("app: tuner: USB 'ui fsboth' opens it, 'ui fsr' leaves", u_on == 1 and u_off == 0, f"{u_on} {u_off}")
+    wf(sym["s_fs_l"], 0.0); wf(sym["s_fs_r"], 1.0)
+    # audio
+    wf(sym["level"], 0.5); wr(sym["rec_src"], 0); wf(sym["in_gain"], 1.0); wf(sym["rec_gain"], 1.0); wf(sym["monitor"], 1.0)
+    fill(IN, 0.25)
+    def blocks(n):
+        for _ in range(n):
+            fill(OL, 0.5); fill(OR, 0.0)
+            call("proc_fn", IN, OL, OR, 32)
+        return rd32(OL)[31], rd32(sym["rec_l"])[31]
+    blocks(200)                                                 # (the dry level's glide settles)
+    for k in cnt: cnt[k] = 0
+    wr(sym["tun_req"], 1)
+    o1, _ = blocks(1); c1 = dict(cnt)
+    blocks(16); last_in = seen.get("dsp_process"); c17 = dict(cnt)
+    blocks(2); c19 = dict(cnt)
+    o_di, r_di = blocks(10); c29 = dict(cnt); idle = rb("tun_idle")
+    x1 = 32 / (48000 * 0.012)
+    check("app: tuner audio: a 12 ms crossfade (the chain still runs, its input fading), then the chain rests and the "
+          "output is the dry input at the master level (0.25 x 0.5); USB records it; the tuner is fed every block",
+          abs(o1 - (0.5 * (1 - x1) + 0.125 * x1)) < 1e-5 and c17["dsp_process"] == 17 and 0 < last_in < 0.25 * 0.12
+          and c19["dsp_process"] == 18 and c29["dsp_process"] == 18 and abs(o_di - 0.125) < 1e-5 and abs(r_di - 0.25) < 1e-6
+          and c29["tuner_feed"] == 29 and idle == 1, f"{o1} {last_in} {c17} {c19} {c29} {o_di} {r_di} {idle}")
+    wf(sym["s_tun_out"], 1.0); o_m, r_m = blocks(150); wf(sym["s_tun_out"], 0.0); blocks(150)
+    check("app: tuner audio: Mute silences the output (glided) and the recording", abs(o_m) < 1e-4 and r_m == 0.0, f"{o_m} {r_m}")
+    for k in cnt: cnt[k] = 0
+    wr(sym["tun_req"], 0)
+    ob1, _ = blocks(1); blocks(18); c19b = dict(cnt); ob, _ = blocks(5); c24 = dict(cnt); idle2 = rb("tun_idle")
+    check("app: tuner audio: back to the chain: it runs again at once, crossfaded (12 ms); then the tuner isn't fed",
+          abs(ob1 - (0.125 * (1 - x1) + 0.5 * x1)) < 1e-5 and c19b["dsp_process"] == 19 and abs(ob - 0.5) < 1e-6
+          and c24["tuner_feed"] == 18 and idle2 == 0, f"{ob1} {c19b} {ob} {c24} {idle2}")
+    for h in hk:
+        mu.hook_del(h)
+    wf(sym["level"], 0.45)
+
+    # 8d. Mod / Delay / Reverb types reach the DSP (v34): mod_type 71, mod_k 72.., delay_type 77, delay_k 78.., rev 82, 83..
+    hk = [stub("dsp_process", grab_dsp), stub("usb_audio_record"), stub("usb_audio_play")]
+    setf("mod_type", 7); setf("env_q", 0.9); setf("delay_type", 2); setf("tape_wow", 0.8); setf("rev_type", 4); setf("shim_amt", 0.7)
+    run(0, 1.0, 1.0, 1.0)
+    for h in hk:
+        mu.hook_del(h)
+    pv = struct.unpack("<87f", seen["params"])
+    check("app: the DSP gets the Mod / Delay / Reverb type and that type's knobs (Env filter Q, Tape wow, Shimmer)",
+          pv[71] == 7 and abs(pv[72 + 2] - 0.9) < 1e-6 and pv[77] == 2 and abs(pv[78 + 2] - 0.8) < 1e-6 and pv[82] == 4
+          and abs(pv[83 + 1] - 0.7) < 1e-6, f"{pv[71:87]}")
+    for k_, v_ in (("mod_type", 0), ("env_q", 0.5), ("delay_type", 0), ("tape_wow", 0.4), ("rev_type", 0), ("shim_amt", 0.5)):
+        setf(k_, v_)
+    # tap tempo: a footswitch set to it (2 + 8 blocks); four taps 500 ms apart, Tap note dotted 1/8 -> 375 ms
+    setf("delay_note", 1); setf("delay_ms", 350)
+    mu.mem_write(sym["s_fs_r"], struct.pack("<f", 10.0))
+    for t_ in (10000, 10500, 11000, 11500):
+        wr(sym["main_ms"], t_); call("fs_action", 1)
+    tms = getf("delay_ms")
+    wr(sym["main_ms"], 20000); call("fs_action", 1); tms2 = getf("delay_ms")          # a long gap starts over
+    mu.mem_write(sym["s_fs_r"], struct.pack("<f", 1.0)); setf("delay_ms", 350); setf("delay_note", 1)
+    check("app: tap tempo: 4 taps at 120 BPM, dotted 1/8 -> 375 ms; a tap after a long gap changes nothing",
+          tms == 375 and tms2 == 375, f"{tms} {tms2}")
+    # the Mod page follows its type (Type row, then that type's controls)
+    call("ui_block_button", 5, 0); call("ui_input", 1, 0, 0); call("ui_input", 0, 1, 0)
+    for _ in range(6): call("ui_input", 1, 0, 0)                         # (one detent at a time: no fast turn)
+    call("ui_input", 0, 1, 0); call("ui_input", 1, 0, 0); call("ui_input", 0, 1, 0); call("ui_input", 1, 0, 0); r_ = ustr()
+    spd = getf("rot_speed"); mt_ = getf("mod_type")
+    setf("rot_speed", 0); setf("mod_type", 0); call("ui_input", 0, 0, 1); call("ui_input", 0, 0, 1); call("ui_input", -9, 0, 0)
+    check("app: Mod > Type to Rotary; its Speed row is a Slow / Fast list", mt_ == 6 and spd == 1 and r_ == "Mod:2:edit", f"{mt_} {spd} {r_}")
+
+    # 8f. The control layer (v40): the footswitches and USB change things through ctl_*; ctl_feed (every main-loop
+    # pass) turns every change, from anywhere, into "ev key=value" lines on USB when "events on", but not the ones
+    # USB made itself; a preset load is one "ev preset=N" line, not one per key. usb_write is stubbed (captured).
+    out = []
+    def grab_write(uc):
+        a_, b = uc.reg_read(UC_ARM_REG_R0), b""                # (v64: up to the NUL, however long: 'fb' sends 2 KB pieces)
+        while b"\0" not in b and len(b) < 8192:
+            b += bytes(uc.mem_read(a_ + len(b), 64))
+        b = b.split(b"\0")[0].decode()
+        out.extend(l for l in b.split("\r\n") if l)
+    hk = [stub("usb_write", grab_write)]
+    def lines(*cmds):
+        out.clear()
+        for c in cmds:
+            cmd(c) if c else call("ctl_feed")
+        return list(out)
+    gate0, amp0 = getf("gate"), getf("amp")
+    call("ctl_feed")                                            # (the first pass: a baseline, no events)
+    l0 = lines("events on", None)
+    wf(sym["s_fs_r"], 2.0); call("fs_action", 1); l1 = lines(None)          # right footswitch: Gate on / off
+    check("app: control: 'events on'; a footswitch toggling Gate shows as one event",
+          l0 == ["ok events on"] and l1 == [f"ev gate={1 - gate0:.3f}"], f"{l0} {l1}")
+    l2 = lines("block amp off", None, "block 4 toggle", None, "block od/fx on", "block 9 on", "block amp maybe")
+    amp1 = getf("amp")
+    check("app: control: USB 'block <name or 1..8> on|off|toggle' answers with the new state and isn't echoed back "
+          "as an event; bad block or word -> '?'",
+          l2[:3] == ["ok block Amp off", "ok block Cab " + ("off" if getf("cab") < 0.5 else "on"), "ok block OD/FX on"]
+          and len(l2) == 5 and l2[3].startswith("? block") and l2[4].startswith("? block") and amp1 == 0.0, f"{l2}")
+    l3 = lines("gate_thresh -50", None)
+    setf("gate_thresh", -40); l4 = lines(None)                 # (as the UI does: in place)
+    check("app: control: a key set over USB isn't echoed; the same key changed on the pedal is (-40.000)",
+          l3 == ["ok gate_thresh"] and l4 == ["ev gate_thresh=-40.000"], f"{l3} {l4}")
+    cmd("preset 1"); lines(None)                              # (USB loads a preset that is already loaded)
+    pc0 = rb("preset_cur")
+    wr(sym["preset_cur"], 41); setf("gate_thresh", -60); setf("amp", 1.0); l5 = lines(None)
+    wr(sym["preset_cur"], pc0); l5b = lines(None)
+    check("app: control: a preset change is one event (preset=42), not one per key it changed",
+          l5 == ["ev preset=42.000"] and len(l5b) == 1 and l5b[0].startswith("ev preset="), f"{l5} {l5b}")
+    l6 = lines("tuner on", None, "tuner off", None)
+    fsi(0, 0, 0, 30000); wr(sym["rem_fs"], 2); fsi(0, 0, 0, 30010); l7 = lines(None)
+    wr(sym["rem_fs"], 1); fsi(0, 0, 0, 30020); l8 = lines(None)
+    check("app: control: the tuner from USB isn't echoed; from the footswitches it is (tuner=1, then 0)",
+          l6 == ["ok tuner", "ok tuner"] and l7 == ["ev tuner=1.000"] and l8 == ["ev tuner=0.000"], f"{l6} {l7} {l8}")
+    setf("delay_note", 0); lines(None)
+    for t_ in (40000, 40500, 41000):
+        wr(sym["main_ms"], t_); l9 = lines("tap")
+    l10 = lines(None)
+    check("app: control: USB 'tap' x3 at 120 BPM sets the delay (500 ms), not echoed",
+          l9 == ["ok tap"] and getf("delay_ms") == 500 and l10 == [], f"{l9} {getf('delay_ms')} {l10}")
+    l11 = lines("events off", None); call("fs_action", 1); l12 = lines(None); call("fs_action", 1); lines(None)
+    check("app: control: 'events off': no more events", l11 == ["ok events off"] and l12 == [], f"{l11} {l12}")
+    for h in hk:
+        mu.hook_del(h)
+    setf("gate", gate0); setf("amp", amp0); setf("delay_ms", 350); setf("delay_note", 1); setf("gate_thresh", -60)
+    wf(sym["s_fs_r"], 1.0); call("ctl_feed")
+
+    # 8g. MIDI (v41): midi_in gets the USB-MIDI packets (main loop); usb_midi_write is stubbed (captured), usb_write too
+    mo, out = [], []
+    def grab_midi(uc):
+        mo.append(bytes(uc.mem_read(uc.reg_read(UC_ARM_REG_R0), 4)))
+    hk = [stub("usb_midi_write", grab_midi), stub("usb_write", grab_write)]
+    PK = BUF2 + 0x200
+    def midi(*pkts, us=0):
+        for p_ in pkts:
+            st_ = p_[0]
+            mu.mem_write(PK, bytes([st_ >> 4, st_, p_[1] if len(p_) > 1 else 0, p_[2] if len(p_) > 2 else 0]))
+            call("midi_in", PK, us)
+    def feed():
+        mo.clear(); out.clear(); call("ctl_feed"); return list(mo), list(out)
+    gate0, amp0 = getf("gate"), getf("amp")
+    cmd("events on"); feed()
+    setf("gate", 1.0); feed()
+    wf(sym["s_midi_ch"], 2.0)
+    midi((0xB0, 80, 0)); g_ch1 = getf("gate"); midi((0xB1, 80, 0)); g_ch2 = getf("gate")
+    m1, e1 = feed()
+    midi((0xB1, 80, 127), (0xB1, 82, 0)); m2, e2 = feed()
+    check("app: MIDI: CC 80..87 switch the blocks (>= 64 on), only on the chosen channel (2 here); a MIDI change "
+          "isn't sent back out as MIDI; USB events mark it ' midi'",
+          g_ch1 == 1.0 and g_ch2 == 0.0 and m1 == [] and e1 == ["ev gate=0.000 midi"] and getf("gate") == 1.0
+          and getf("amp") == 0.0 and m2 == [] and e2 == ["ev gate=1.000 midi", "ev amp=0.000 midi"], f"{g_ch1} {g_ch2} {m1} {e1} {m2} {e2}")
+    wf(sym["s_midi_ch"], 0.0)
+    cmd("preset_save 7 Midi Seven"); wr(sym["preset_cur"], -1); feed()       # (saving made it current)
+    midi((0xC0, 6)); pc7 = rb("preset_cur"); m3, e3 = feed()
+    midi((0xC0, 98)); pc99 = rb("preset_cur"); feed()
+    check("app: MIDI: program change 6 loads preset 7 (one ' midi' event, nothing sent back); an empty preset: nothing",
+          pc7 == 6 and m3 == [] and e3 == ["ev preset=7.000 midi"] and pc99 == 6, f"{pc7} {m3} {e3} {pc99}")
+    midi((0xB0, 68, 127)); t1 = rb("tun_on"); m4, e4 = feed(); midi((0xB0, 68, 0)); t0 = rb("tun_on"); feed()
+    check("app: MIDI: CC 68 tuner on (>= 64) / off", t1 == 1 and t0 == 0 and m4 == [] and e4 == ["ev tuner=1.000 midi"],
+          f"{t1} {t0} {m4} {e4}")
+    setf("delay_note", 0); feed()
+    for t_ in (50000, 50500, 51000):
+        wr(sym["main_ms"], t_); midi((0xB0, 64, 127)); midi((0xB0, 64, 0))   # (a switch's release: not a tap)
+    tp = getf("delay_ms"); m5, e5 = feed()
+    check("app: MIDI: CC 64 taps (>= 64; 0 is a release): 3 at 120 BPM -> 500 ms", tp == 500 and e5 == ["ev delay_ms=500.000 midi"],
+          f"{tp} {e5}")
+    # clock: 125 BPM (20 ms ticks): the tempo follows after a beat; with clock sync off, ticks do nothing
+    us = 1_000_000
+    for i in range(24 * 5 + 1):
+        midi((0xF8,), us=us); us += 20000 + (3000 if i % 3 == 0 else -1500 if i % 3 == 1 else -1500)   # (jitter, mean 20 ms)
+    off = getf("delay_ms")
+    wf(sym["s_midi_clock"], 1.0)
+    for i in range(24 + 1):
+        midi((0xF8,), us=us); us += 20000 + (3000 if i % 3 == 0 else -1500)
+    one = getf("delay_ms")
+    for i in range(24 * 4):
+        midi((0xF8,), us=us); us += 20000 + (3000 if i % 3 == 0 else -1500 if i % 3 == 1 else -1500)
+    four = getf("delay_ms"); bpm = 60000 // rd(sym["tap_beat"]); m6, e6 = feed()
+    midi((0xFC,)); us += 2_000_000
+    for i in range(24 * 2):
+        midi((0xF8,), us=us); us += 25000                      # 100 BPM after a stop
+    stop_ = getf("delay_ms")
+    wf(sym["s_midi_clock"], 0.0)
+    check("app: MIDI clock: ignored when off; on: the tempo follows within a beat (125 BPM = 480 ms, ticks jittered "
+          "+-3 ms) and holds; after a stop it starts over (100 BPM = 600 ms)",
+          off == 500 and abs(one - 480) <= 10 and four == 480 and bpm == 125 and m6 == [] and stop_ == 600,
+          f"{off} {one} {four} {bpm} {m6} {e6} {stop_}")
+    # out: the pedal's (and USB's) changes go out as MIDI, on the chosen channel (all: channel 1)
+    wf(sym["s_midi_ch"], 5.0)
+    wf(sym["s_fs_r"], 2.0); call("fs_action", 1); g = getf("gate"); m7, _ = feed(); call("fs_action", 1); feed()
+    cmd("tuner on"); m8, _ = feed(); cmd("tuner off"); feed()
+    wr(sym["preset_cur"], -1); feed(); cmd("preset 7"); m9, _ = feed()
+    wf(sym["s_midi_out"], 0.0); call("fs_action", 1); m10, _ = feed(); call("fs_action", 1); feed(); wf(sym["s_midi_out"], 1.0)
+    check("app: MIDI out: a footswitch on Gate -> CC 80, the tuner -> CC 68, a preset -> program change, on channel 5 "
+          "(0xB4 / 0xC4); 'Send' off: nothing",
+          m7 == [bytes([0x0B, 0xB4, 80, 0 if g < 0.5 else 127])] and m8 == [bytes([0x0B, 0xB4, 68, 127])]
+          and m9 == [bytes([0x0C, 0xC4, 6, 0])] and m10 == [], f"{m7} {m8} {m9} {m10}")
+    # 8g2. v55: assignable CCs (ccmap.h): a global map and the preset's; ranges; log / list / switch targets; an
+    # assigned CC replaces its fixed job; MIDI out of mapped values; learn; stored with the settings / the preset
+    wf(sym["s_midi_ch"], 0.0); cmd("events off"); feed()
+    def ccl(c_):
+        out.clear(); cmd(c_); return "".join(out).strip()
+    sv_cc = {k_: getf(k_) for k_ in ("delay_mix", "drive", "eq_bass_hz", "delay_type", "gate")}
+    rs = [ccl(c_) for c_ in ("cc set g 20 delay_mix", "cc set g 21 drive 20 60", "cc set g 22 eq_bass_hz",
+                             "cc set g 23 delay_type", "cc set g 80 delay_mix")]
+    bad = ccl("cc set g 24 nonsense"); lst = ccl("cc")
+    check("app (v55): USB 'cc set' adds global entries (a range: 20..60 %), an unknown target is refused; 'cc' lists them",
+          rs == ["ok cc set"] * 5 and bad.startswith("err cc: no such target")
+          and lst == "cc n=5/0 g,20,delay_mix,0,100 g,21,drive,20,60 g,22,eq_bass_hz,0,100 g,23,delay_type,0,100 "
+                     "g,80,delay_mix,0,100", f"{rs} {bad!r} {lst!r}")
+    vals = []
+    for cc_, v_, k_ in ((20, 127, "delay_mix"), (20, 0, "delay_mix"), (20, 64, "delay_mix"), (21, 127, "drive"),
+                        (21, 0, "drive"), (22, 0, "eq_bass_hz"), (22, 127, "eq_bass_hz"), (22, 64, "eq_bass_hz"),
+                        (23, 127, "delay_type"), (23, 40, "delay_type")):
+        midi((0xB0, cc_, v_)); vals.append(getf(k_))
+    g_b = getf("gate"); midi((0xB0, 80, 127)); g_a, dm80 = getf("gate"), getf("delay_mix")
+    exp_m = 40 * (500 / 40) ** (64 / 127)
+    check("app (v55): CC 20 0..127 -> delay mix 0..1 (64: 0.504); CC 21 -> drive 0.2..0.6 (its range); CC 22 -> bass "
+          "frequency 40..500 Hz on a log scale (64: ~143 Hz); CC 23 -> delay type rounded (4, 1); CC 80 (Gate's fixed "
+          "CC) assigned: delay mix, not the gate",
+          vals[0] == 1.0 and vals[1] == 0.0 and abs(vals[2] - 64 / 127) < 1e-4 and abs(vals[3] - 0.6) < 1e-4
+          and abs(vals[4] - 0.2) < 1e-4 and abs(vals[5] - 40) < 0.05 and abs(vals[6] - 500) < 0.5
+          and abs(vals[7] - exp_m) < 0.5 and vals[8] == 4.0 and vals[9] == 1.0 and g_a == g_b and dm80 == 1.0,
+          f"{vals} {exp_m:.2f} {g_b} {g_a} {dm80}")
+    feed(); setf("delay_mix", 0.5); m_out, _ = feed()
+    check("app (v55): MIDI out: delay mix changed on the pedal (0.5) -> CC 20 and CC 80 (both map it), value 64",
+          sorted(m_out) == sorted([bytes([0x0B, 0xB0, 20, 64]), bytes([0x0B, 0xB0, 80, 64])]), f"{m_out}")
+    r_ = [ccl("preset_save 9 CC test"), ccl("cc set p 20 drive"), ccl("cc set p 21 none")]
+    ed_ = call("p_edited")
+    dm_b, dr_b = getf("delay_mix"), getf("drive"); midi((0xB0, 20, 127)); midi((0xB0, 21, 0))
+    pre_ = (getf("delay_mix"), getf("drive"))
+    r_.append(ccl("preset_save 9")); ed2_ = call("p_edited")
+    img9 = bytes(flash[0x00F60000 + 8 * 0x1000:0x00F60000 + 9 * 0x1000])
+    wr(sym["nccp"], 0); wr(sym["preset_cur"], -1); feed(); r_.append(ccl("preset 9")); lst9 = ccl("cc")
+    check("app (v55): the preset's map: CC 20 -> drive there (delay mix untouched), CC 21 'none' silences the global "
+          "entry; it counts as an edit; saved in the preset ('@drive', '@-') and loaded again with it",
+          r_[1:3] == ["ok cc set"] * 2 and ed_ == 1 and pre_ == (dm_b, 1.0) and dr_b != 1.0 and ed2_ == 0
+          and b"@drive" in img9 and b"@-" in img9 and lst9.startswith("cc n=5/2") and "p,20,drive,0,100 p,21,none,0,100" in lst9,
+          f"{r_} {ed_} {pre_} {dm_b} {dr_b} {ed2_} {lst9!r}")
+    # learn: the Delay page's row 2, then a CC; on Home (nothing selected) a CC is not learned
+    call("ui_input", 0, 0, 1); call("ui_input", 0, 0, 1); call("ui_block_button", 6, 0); call("ui_input", 2, 0, 0)
+    LB = BUF2 + 0x300
+    got = call("ui_selected", LB, LB + 8); vp = rd(LB)
+    tgt = [k_ for k_, a_ in keyaddr.items() if a_ == vp]
+    wf(sym["s_cc_into"], 0.0); ccl("cc learn on"); midi((0xB0, 30, 99)); ln = rb("cc_learn_on"); lst_l = ccl("cc")
+    call("ui_input", 0, 0, 1); ccl("cc learn on"); midi((0xB0, 31, 99)); still = rb("cc_learn_on"); ccl("cc learn off")
+    lst_h = ccl("cc")
+    check("app (v55): MIDI learn: the Delay page's selected row + CC 30 -> a global entry for that parameter, learning "
+          "ends; on Home nothing is selected: no entry, still learning",
+          got == 1 and len(tgt) == 1 and ln == 0 and f"g,30,{tgt[0]},0,100" in lst_l and still == 1 and ",31," not in lst_h,
+          f"{got} {tgt} {ln} {lst_l!r} {still}")
+    ccl("cc set g 25 volume"); midi((0xB0, 25, 0)); v0_ = rf(sym["cc_vol"]); midi((0xB0, 25, 127)); v1_ = rf(sym["cc_vol"])
+    ccl("cc set g 26 dr_bpm")
+    midi((0xB0, 26, 127)); bpm_ = struct.unpack("<f", bytes(mu.mem_read(sym["s_dr_bpm"], 4)))[0]
+    mu.mem_write(sym["s_dr_bpm"], struct.pack("<f", 100.0))
+    sres = call("settings_save"); simg = bytes(flash[0x00F59000:0x00F5A000])
+    n_g = rd(sym["nccg"]); wr(sym["nccg"], 0); call("settings_load"); n_g2 = rd(sym["nccg"])
+    check("app (v55): targets outside the presets: 'volume' (0 .. 1, x the master knob), the drums' tempo (127: 240); "
+          "the global map saved with the settings ('@delay_mix') and read back",
+          v0_ == 0.0 and v1_ == 1.0 and bpm_ == 240.0 and sres == 0 and b"@delay_mix" in simg and b"@volume" in simg
+          and n_g == n_g2 == 8, f"{v0_} {v1_} {bpm_} {sres} {n_g} {n_g2}")
+    call("cc_rows_build"); sc0 = sym["cc_scope"]
+    mu.mem_write(sc0, struct.pack("<f", 2.0)); call("cc_poll", 0); n_rm = rd(sym["nccg"]); lst_r = ccl("cc")
+    mu.mem_write(sc0, struct.pack("<f", 1.0)); call("cc_poll", 0); lst_mv = ccl("cc")
+    check("app (v55): Settings > MIDI CCs: the first row set to Remove drops its entry (CC 20 delay mix); the next "
+          "first row set to This preset moves its entry (CC 21 drive, 20..60 %) into the preset's map",
+          n_rm == 7 and "g,20,delay_mix" not in lst_r and lst_mv.startswith("cc n=6/3") and "g,21," not in lst_mv
+          and "p,21,drive,20,60" in lst_mv,
+          f"{n_rm} {lst_r!r} {lst_mv!r}")
+    ccl("cc clear g"); ccl("cc clear p"); call("ui_input", 0, 0, 1); cmd("preset_delete 9"); wr(sym["preset_cur"], -1)
+    mu.mem_write(sym["cc_vol"], struct.pack("<f", 1.0))
+    for k_, v_ in sv_cc.items():
+        setf(k_, v_)
+    feed()
+    wf(sym["s_midi_ch"], 0.0); wf(sym["s_fs_r"], 1.0)
+    cmd("preset_delete 7"); cmd("events off")
+    for h in hk:
+        mu.hook_del(h)
+    setf("gate", gate0); setf("amp", amp0); setf("delay_ms", 350); setf("delay_note", 1); call("ctl_feed")
+
+    # 8g3. v56: Settings > Buttons (buttons.h): each action's buttons (settings btn_*, bit masks: HOME 1, SYS 2, SAVE 4,
+    # G-EQ 8, module button i 16 << i), sets of 2 and 3, the tuner, listening (swaps, Back / Settings kept), Settings order
+    b6BM, b6BS = sym["bmap"], sym["bst"]
+    b6bm = lambda a_: struct.unpack("<f", bytes(mu.mem_read(b6BM + 4 * a_, 4)))[0]
+    b6bset = lambda a_, v_: mu.mem_write(b6BM + 4 * a_, struct.pack("<f", float(v_)))
+    b6lis = lambda: struct.unpack("<i", bytes(mu.mem_read(b6BS, 4)))[0]
+    b6u32 = lambda ad: struct.unpack("<I", bytes(mu.mem_read(ad, 4)))[0]
+    b6HB, b6SB, b6SVB, b6GB = 1, 2, 4, 8
+    b6MB = lambda i_: 16 << i_
+    b6tb = 150000
+    def b6press(m_, t_):                                       # buttons m_ pressed together and let go 10 ms later
+        call("btn_input", m_, m_, t_); call("btn_input", 0, 0, t_ + 10)
+    b6dflt = [b6bm(a_) for a_ in range(30)]
+    wf(sym["s_module"], 0.0); call("prefs_apply")
+    call("ui_input", 0, 0, 1); call("ui_input", 0, 0, 1); call("ui_input", 0, 0, 1)
+    b6press(b6SB, b6tb); b6s1 = ustr(); b6press(b6HB, b6tb + 100); b6s2 = ustr()
+    check("app (v56): the buttons as they came (Back HOME, Settings SYS, Save, G-EQ, Looper EQ + Mod, Drums Delay + "
+          "Reverb, the module buttons their blocks, the rest none); SYS opens Settings, HOME closes it",
+          b6dflt[:7] == [1, 2, 4, 8, 0, 16 * 48, 16 * 192] and b6dflt[7:14] == [0] * 7
+          and b6dflt[14:22] == [16 << i_ for i_ in range(8)] and b6dflt[22:] == [0] * 8
+          and b6s1 == "settings:0" and b6s2.startswith("home"), f"{b6dflt} {b6s1} {b6s2}")
+    b6bset(7, b6MB(0) | b6MB(2)); b6bset(8, b6MB(0) | b6MB(2) | b6MB(3))     # Tuner: Gate + Amp; Tap tempo: Gate + Amp + Cab
+    b6g0 = getf("gate")
+    call("btn_input", b6MB(0), b6MB(0), b6tb + 1000); call("btn_input", b6MB(2), b6MB(0) | b6MB(2), b6tb + 1030); b6w_ = rb("tun_on")
+    call("btn_input", 0, b6MB(0) | b6MB(2), b6tb + 1120); b6t1 = rb("tun_on"); call("btn_input", 0, 0, b6tb + 1130)
+    b6press(b6SB, b6tb + 1200); b6t2 = rb("tun_on"); b6press(b6HB, b6tb + 1300); b6t3 = rb("tun_on")
+    wr(sym["main_ms"], 777000)
+    call("btn_input", b6MB(0), b6MB(0), b6tb + 2000); call("btn_input", b6MB(2), b6MB(0) | b6MB(2), b6tb + 2020)
+    call("btn_input", b6MB(3), b6MB(0) | b6MB(2) | b6MB(3), b6tb + 2040); b6tap_ = rd(sym["tap_last"]); call("btn_input", 0, 0, b6tb + 2050)
+    b6g1, b6t4 = getf("gate"), rb("tun_on")
+    call("btn_input", b6MB(0), b6MB(0), b6tb + 3000); b6gw = ustr(); call("btn_input", 0, 0, b6tb + 3010); b6gp = ustr()
+    call("ui_input", 0, 0, 1)
+    check("app (v56): Gate + Amp = Tuner (waits: Gate + Amp + Cab is Tap tempo; after 80 ms: the tuner); in the tuner SYS "
+          "does nothing, HOME (Back) leaves; Gate + Amp + Cab: a tap; Gate alone, let go: its page",
+          b6w_ == 0 and b6t1 == 1 and b6t2 == 1 and b6t3 == 0 and b6tap_ == 777000 and b6t4 == 0 and b6g1 == b6g0
+          and b6gw.startswith("home") and b6gp.startswith("Gate"), f"{b6w_} {b6t1} {b6t2} {b6t3} {b6tap_} {b6t4} {b6g1} {b6g0} {b6gw} {b6gp}")
+    call("bind_row", 5, 1); b6l1 = b6lis()                       # Looper: listen, then SAVE and HOME together
+    call("btn_input", b6SVB, b6SVB, b6tb + 4000); call("btn_input", b6HB, b6SVB | b6HB, b6tb + 4010); b6l2 = b6lis()
+    call("btn_input", 0, 0, b6tb + 4020); b6lp, b6l3 = b6bm(5), b6lis()
+    call("bind_row", 0, 1); b6press(b6SB, b6tb + 4100); b6bk, b6st = b6bm(0), b6bm(1)   # Back: SYS (Settings's): a swap
+    call("bind_row", 1, 1); call("bind_done", 0); b6st2 = b6bm(1)                # Settings: none: refused
+    call("bind_row", 5, 1); call("bind_done", 0); b6lp0 = b6bm(5)                # Looper: none
+    call("bind_row", 5, 1); b6press(b6SB, b6tb + 4200); b6lp1, b6bk1 = b6bm(5), b6bm(0)    # Looper (none) takes Back's: refused
+    call("bind_row", 5, 1); call("bind_done", 0xFFFF); b6lc = b6lis()            # turning the knob: cancelled
+    wf(sym["s_loop_via"], 1.0); call("bind_row", 5, 1); b6press(b6MB(4) | b6MB(5), b6tb + 4300); b6via = rb_f("s_loop_via")
+    check("app (v56): Settings > Buttons: a row listens; SAVE + HOME pressed together, let go: Looper's; Back given SYS: "
+          "Settings gets HOME (a swap); Settings can't be left without; Looper can; a row without buttons can't take "
+          "Back's; cancel; Looper given EQ + Mod with 'Footswitch cycle' (pair off): Both",
+          b6l1 == 5 and b6l2 == 5 and b6lp == 5 and b6l3 == -1 and b6bk == 2 and b6st == 1 and b6st2 == 1 and b6lp0 == 0
+          and b6lp1 == 0 and b6bk1 == 2 and b6lc == -1 and b6bm(5) == 48 * 16 and b6via == 2.0,
+          f"{b6l1} {b6l2} {b6lp} {b6l3} {b6bk} {b6st} {b6st2} {b6lp0} {b6lp1} {b6bk1} {b6lc} {b6bm(5)} {b6via}")
+    b6bset(0, 0); b6bset(1, 1); b6bset(5, 2); call("btn_input", 0, 0, b6tb + 4400); b6fix = [b6bm(0), b6bm(1), b6bm(5)]
+    check("app (v56): Back and Settings never without buttons: Back set to none (USB), Looper holding SYS: Back HOME, "
+          "Settings SYS again, Looper none", b6fix == [1, 2, 0], str(b6fix))
+    hk = [stub("usb_write", grab_write)]
+    out.clear(); cmd("btn"); b6bl = "".join(out).strip()
+    out.clear(); cmd("btn learn tuner"); b6bt_ = "".join(out).strip(); b6lt = b6lis()
+    out.clear(); cmd("btn learn off"); b6bo = "".join(out).strip(); b6lo_ = b6lis()
+    out.clear(); cmd("btn reset"); b6br = "".join(out).strip()
+    b6reset_ok = [b6bm(a_) for a_ in range(30)] == b6dflt
+    check("app (v56): USB 'btn' lists the actions' buttons; 'btn learn tuner' listens, 'off' stops; 'btn reset': as "
+          "they came", b6bl.startswith("btn learn=- back=1 settings=2 save=4 geq=8 home=0 looper=0 drums=3072 tuner=80 tap=208")
+          and b6bt_ == "ok btn learn tuner" and b6lt == 7 and b6bo == "ok btn learn off" and b6lo_ == -1
+          and b6br == "ok btn reset" and b6reset_ok, f"{b6bl[:80]!r} {b6bt_!r} {b6lt} {b6bo!r} {b6lo_} {b6br!r} {b6reset_ok}")
+    for h in hk:
+        mu.hook_del(h)
+    b6gname = lambda g_: bytes(mu.mem_read(b6u32(sym["groups"] + 16 * g_), 20)).split(b"\0")[0].decode()
+    b6new_ = [b6gname(g_) for g_ in range(18)]
+    wf(sym["s_set_order"], 1.0); call("groups_order"); b6old_ = [b6gname(g_) for g_ in range(18)]
+    wf(sym["s_set_order"], 0.0); call("groups_order"); b6new2 = [b6gname(g_) for g_ in range(18)]
+    check("app (v56): Settings order: the most used first (Footswitches, Buttons, Looper, Drums, Tuner, Global EQ, "
+          "Display ...); 'As before': v55's (Display, Knob and lists, Buttons, Footswitches ...)",
+          b6new_[:9] == ["Footswitches", "Footswitch lights", "Buttons", "Chain", "Looper", "Drums", "Tuner", "Global EQ", "Display"]
+          and b6old_[:7] == ["Display", "Knob and lists", "Buttons", "Footswitches", "Footswitch lights", "Tuner", "Audio"]
+          and b6old_[12:14] == ["Looper", "Drums"] and b6new2 == b6new_, f"{b6new_} {b6old_}")
+
+    # 8g4. v57: the footswitch lights' colours (lights.h): duties (left blue, left yellow, right blue, right yellow; 0..8)
+    # by mode, brightness, unlit dim, Looper by state, Yellow (as before); the mode tag's box colour
+    b7L = sym["lst"]
+    b7d = lambda: list(bytes(mu.mem_read(b7L, 4)))
+    b7sv = {k_: rb_f(k_) for k_ in ("s_fs_mode", "s_fs_r", "s_fs_l", "s_fs_bright", "s_fs_dim", "s_fs_colmode", "s_fs_loopc")}
+    def b7(mode_, **kw):
+        wf(sym["s_fs_mode"], float(mode_))
+        for k_, v_ in kw.items(): wf(sym[k_], float(v_))
+        call("lights_update", 900000, 0, 0); return b7d()
+    b7pre, b7scn = b7(0), b7(1)
+    wf(sym["s_fs_l"], 2.0 + 6); wf(sym["s_fs_r"], 2.0 + 6); b7dl = getf("delay")
+    setf("delay", 1.0); b7st_on = b7(2); setf("delay", 0.0); b7st_off = b7(2); b7st_dim = b7(2, s_fs_dim=1)
+    setf("delay", 1.0); b7half = b7(2, s_fs_dim=0, s_fs_bright=1); wf(sym["s_fs_bright"], 0.0); setf("delay", b7dl)
+    b7old = b7(1, s_fs_colmode=1); b7tag_old = call("fs_tag_rgb") & 0xFFFF; wf(sym["s_fs_colmode"], 0.0)
+    b7tag = call("fs_tag_rgb") & 0xFFFF
+    check("app (v57): footswitch lights by mode: Presets yellow (as before), Scenes blue, Stomp white (block off: off; "
+          "Unlit: Dim -> 2/8; Brightness Half -> 4/8); Colours 'Yellow (as before)': yellow, no tag box; Scenes' tag box blue",
+          b7pre == [0, 8, 0, 8] and b7scn == [8, 0, 8, 0] and b7st_on == [8, 8, 8, 8] and b7st_off == [0, 0, 0, 0]
+          and b7st_dim == [2, 2, 2, 2] and b7half == [4, 4, 4, 4] and b7old == [0, 8, 0, 8] and b7tag_old == 0
+          and b7tag == ((80 & 0xF8) << 8 | (140 & 0xFC) << 3 | 255 >> 3),
+          f"{b7pre} {b7scn} {b7st_on} {b7st_off} {b7st_dim} {b7half} {b7old} {b7tag_old:#x} {b7tag:#x}")
+    b7lps = rd(sym["LP"] + 20)                                # (struct looper: state at +20)
+    def b7lp(st_, ms_):
+        wr(sym["LP"] + 20, st_); wf(sym["s_fs_mode"], 3.0); call("lights_update", ms_, 0, 0); return b7d()
+    wf(sym["s_fs_loopc"], 1.0)
+    b7lpv = [b7lp(0, 900000), b7lp(1, 125), b7lp(1, 250), b7lp(2, 900000), b7lp(3, 900000), b7lp(4, 900000)]
+    b7ltag = call("fs_tag_rgb") & 0xFFFF
+    wr(sym["LP"] + 20, b7lps)
+    check("app (v57c): Looper lights by state: left = rec / play / dub (empty dim blue, recording blue flashing, playing "
+          "dim white, overdubbing white, stopped dim yellow), right = stop / play (playing / overdubbing yellow, stopped "
+          "dim yellow, empty off); the tag stopped: yellow",
+          b7lpv == [[2, 0, 0, 0], [8, 0, 0, 0], [2, 0, 0, 0], [2, 2, 0, 8], [8, 8, 0, 8], [0, 2, 0, 2]]
+          and b7ltag == ((255 & 0xF8) << 8 | (200 & 0xFC) << 3 | 40 >> 3), f"{b7lpv} {b7ltag:#x}")
+    for k_, v_ in b7sv.items(): wf(sym[k_], v_)
+    call("lights_update", 900000, 0, 0)
+
+    # 8h. Scenes (v42): four sounds per preset, switched in place; scene 1 = the preset, 2..4 stored as differences
+    # ("2drive"); amp model / IR / chain order shared; scene 1's edits of values no scene changes go to all
+    f32 = lambda *v_: tuple(struct.unpack("<f", struct.pack("<f", x_))[0] for x_ in v_)   # (values as the pedal holds them)
+    long_ = [k_ for k_ in keyaddr if len(k_) > 14]
+    check("app: scenes: every key name leaves room for the scene digit (<= 14 characters)", not long_, str(long_))
+    hk = [stub("usb_write", grab_write), stub("usb_midi_write", grab_midi)]
+    def reply(c_):
+        out.clear(); cmd(c_); return list(out)
+    cmd("events on"); feed()
+    sv = {k_: getf(k_) for k_ in ("drive", "gate", "tone", "cab_ir")}
+    setf("drive", 0.3); setf("gate", 0.0); setf("tone", 0.5); setf("cab_ir", 0.0)
+    r0 = reply("preset_save 8 Scenes"); feed()
+    r2 = reply("scene 2"); m1, e1 = feed(); copy = (getf("drive"), getf("gate"))
+    setf("drive", 0.8); setf("gate", 1.0); setf("cab_ir", 1.0)
+    reply("scene 1"); s1 = (getf("drive"), getf("gate"), getf("cab_ir")); ed = call("p_edited")
+    reply("scene 2"); s2 = (getf("drive"), getf("gate"))
+    check("app: scenes: 'scene 2' starts as a copy of scene 1; its edits stay with it, scene 1 comes back as it was; "
+          "the IR is shared; edits in another scene count as unsaved; one event, CC 69 out, nothing per key",
+          r0[0].startswith("ok saved 8") and r2 == ["ok scene 2"] and copy == f32(0.3, 0.0) and s1 == f32(0.3, 0.0, 1.0)
+          and ed == 1 and s2 == f32(0.8, 1.0) and e1 == [] and m1 == [bytes([0x0B, 0xB0, 69, 1])],
+          f"{r0} {r2} {copy} {s1} {ed} {s2} {e1} {m1}")
+    reply("scene 1"); setf("tone", 0.9); reply("scene 2"); t2 = getf("tone")
+    setf("tone", 0.2); reply("scene 1"); t1 = getf("tone")
+    check("app: scenes: scene 1's edit of a value no scene changes reaches scene 2 (tone 0.9); then scene 2's own "
+          "edit stays in scene 2 (0.2), scene 1 keeps 0.9", (t2, t1) == f32(0.9, 0.9), f"{t2} {t1}")
+    r3 = reply("preset_save 8"); sv8 = rd(sym["scene_vals"]); ed2 = call("p_edited")
+    img = bytes(flash[0x00F60000 + 7 * 0x1000:0x00F60000 + 8 * 0x1000])
+    n8 = struct.unpack_from("<I", img, 8)[0]
+    check("app: scenes: saved as the preset's values plus scene 2's three differences (2drive 2gate 2tone), nothing "
+          "for scenes 3, 4; not edited after", r3[0].startswith("ok saved 8") and sv8 == 3 and n8 < 40
+          and b"2drive" in img and b"2gate" in img and b"2tone" in img and b"3" not in bytes(img[40:40 + 20 * n8:20])
+          and ed2 == 0, f"{r3} {sv8} {n8} {ed2}")
+    wr(sym["preset_cur"], -1); feed()
+    reply("preset 8"); st1 = rb("preset_settle"); reply("scene 2"); pend = rb("scene_cur")
+    call("preset_settled"); after = (rb("scene_cur"), getf("drive"), getf("gate"), getf("tone"), getf("cab_ir"))
+    m2, e2 = feed()
+    check("app: scenes: a reload, then 'scene 2' at once (as MIDI sends PC then CC 69): it waits for the preset to "
+          "settle, then scene 2 as saved; the shared IR as saved",
+          st1 == 1 and pend == 0 and after == (1,) + f32(0.8, 1.0, 0.2, 1.0) and call("p_edited") == 0, f"{st1} {pend} {after} {e2}")
+    midi((0xB0, 69, 2)); m3, e3 = feed(); s3 = (rb("scene_cur"), getf("drive"), getf("tone"))
+    midi((0xB0, 69, 9)); s9 = rb("scene_cur")
+    check("app: scenes: MIDI CC 69 = 2 -> scene 3 (a copy of scene 1), not sent back; 9 ignored",
+          s3 == (2,) + f32(0.3, 0.9) and m3 == [] and e3 == ["ev scene=3.000 midi"] and s9 == 2, f"{s3} {m3} {e3} {s9}")
+    NB_ = 8
+    wf(sym["s_fs_r"], 3.0 + NB_); call("fs_action", 1); a1 = rb("scene_cur"); call("fs_action", 1); a2 = rb("scene_cur")
+    wf(sym["s_fs_r"], 4.0 + NB_); call("fs_action", 1); a3 = rb("scene_cur"); feed()
+    wf(sym["s_fs_r"], 5.0 + NB_ + 2); call("fs_action", 1); a4 = rb("scene_cur"); m4, e4 = feed()
+    lab = [bytes(mu.mem_read(call("lab_fs", i_), 20)).split(b"\0")[0].decode() for i_ in (3 + NB_, 4 + NB_, 5 + NB_ + 3)]
+    check("app: scenes: footswitch jobs Previous scene (3 -> 2), again (-> 1), Next scene (-> 2), Scene 3; labels",
+          (a1, a2, a3, a4) == (1, 0, 1, 2) and e4 == ["ev scene=3.000"] and m4 == [bytes([0x0B, 0xB0, 69, 2])]
+          and lab == ["Previous scene", "Next scene", "Scene 4"], f"{(a1, a2, a3, a4)} {e4} {m4} {lab}")
+    wf(sym["s_fs_r"], 1.0)
+    # too many differences: change 45 of scene 3's values -> not saved, flash untouched (v58: presets store only what
+    # differs from the defaults, so 45 fit now: 200 do not)
+    KB = sym["keys"]; ch = 0
+    for i_ in range(len(keyaddr)):
+        nm_ = list(keyaddr)[i_]
+        if nm_ in ("amp_model", "cab_ir", "chain_free") or nm_.startswith("pos_") or ch >= 200: continue
+        lo_, hi_ = struct.unpack_from("<ff", bytes(mu.mem_read(KB + 20 * i_ + 8, 8)))
+        setf(nm_, hi_ if getf(nm_) != hi_ else lo_); ch += 1
+    before = bytes(flash[0x00F60000 + 7 * 0x1000:0x00F60000 + 8 * 0x1000])
+    r4 = reply("preset_save 8")
+    check("app: scenes: more differences than the record holds (200): 'err', the preset untouched",
+          r4 == ["err preset: the scenes change too many values"]
+          and bytes(flash[0x00F60000 + 7 * 0x1000:0x00F60000 + 8 * 0x1000]) == before, f"{r4}")
+    reply("preset 8"); call("preset_settled"); reply("preset_delete 8"); reply("events off")
+    for h in hk:
+        mu.hook_del(h)
+    for k_, v_ in sv.items(): setf(k_, v_)
+    call("scenes_reset"); call("ctl_feed")
+
+    # 8i. v43: footswitch modes (Presets / Scenes / Stomp); both tapped -> the next mode, both held -> the tuner; jump
+    # to Scenes after a preset; a press opens list rows as lists (a hold edits in place); the scene boxes on the knob
+    NB_ = 8
+    wf_ = lambda k_, v_: mu.mem_write(sym[k_], struct.pack("<f", v_))
+    for k_, v_ in (("s_both_tap", 0.0), ("s_both_hold", 1.0), ("s_fs_mode", 0.0), ("s_fs_l", 10.0), ("s_fs_r", 8.0),
+                   ("s_loop_via", 0.0)):                   # (v45's Looper mode: tested in 8j)
+        wf_(k_, v_)
+    call("scenes_reset")
+    jobs = []
+    for m_ in (0, 1, 2):
+        wf_("s_fs_mode", float(m_)); jobs.append((call("fs_job", 0), call("fs_job", 1)))
+    check("app: footswitch modes: Presets = previous / next preset, Scenes = previous / next scene, Stomp = the "
+          "assigned jobs (Tap, Delay)", jobs == [(0, 1), (3 + NB_, 4 + NB_), (10, 8)], str(jobs))
+    wf_("s_fs_mode", 0.0)
+    g0, d0 = getf("gate"), getf("delay")
+    def both(t0, hold_ms):                                  # both pressed 30 ms apart, held, then let go
+        fsi(1, 0, 1, t0); fsi(0, 1, 3, t0 + 30)
+        t = t0 + 30
+        while t < t0 + 30 + hold_ms:
+            t += 10; fsi(0, 0, 3, t)
+        fsi(0, 0, 0, t + 10)
+        return t
+    both(60000, 200); m1 = rb_f("s_fs_mode"); tn1 = rb("tun_on")
+    both(61000, 200); m2 = rb_f("s_fs_mode"); both(62000, 200); m3 = rb_f("s_fs_mode")
+    wf_("s_cyc_scn", 0.0); both(63000, 200); m4 = rb_f("s_fs_mode"); wf_("s_cyc_scn", 1.0)
+    check("app: both footswitches tapped: the next mode (Presets -> Scenes -> Stomp -> Presets, every preset has its "
+          "scenes; with Cycle: Scenes off, Presets -> Stomp); no tuner, no block toggled",
+          (m1, m2, m3, m4) == (1.0, 2.0, 0.0, 2.0) and tn1 == 0 and getf("gate") == g0 and getf("delay") == d0,
+          f"{(m1, m2, m3, m4)} {tn1}")
+    mh0 = rb_f("s_fs_mode"); fsi(1, 0, 1, 64000); fsi(0, 1, 3, 64030)
+    t = 64030; at790 = None
+    while t < 64030 + 800:
+        t += 10; fsi(0, 0, 3, t)
+        if t == 64030 + 790: at790 = rb("tun_on")
+    held_on = rb("tun_on"); fsi(0, 0, 0, t + 10); rel_on = rb("tun_on"); mh = rb_f("s_fs_mode")
+    fsi(1, 0, 1, t + 500); out_ = rb("tun_on"); fsi(0, 0, 0, t + 600)
+    wf_("s_tun_hold", 0.0); fsi(1, 0, 1, 70000); fsi(0, 1, 3, 70030)
+    for t_ in range(70040, 70540, 10): fsi(0, 0, 3, t_)
+    h05 = rb("tun_on"); fsi(0, 0, 0, 70600); fsi(1, 0, 1, 71000); fsi(0, 0, 0, 71100); wf_("s_tun_hold", 1.0)
+    check("app: both footswitches held: the tuner opens at 0.8 s while still held (not at 0.79), stays when they're let "
+          "go, the mode unchanged; a press leaves; 'Hold both' 0.5 s opens it at 0.5 s",
+          at790 == 0 and held_on == 1 and rel_on == 1 and mh == mh0 and out_ == 0 and h05 == 1, f"{at790} {held_on} {rel_on} {mh} {out_} {h05}")
+    # swapped: Tap both = Tuner, Hold both = Next mode
+    wf_("s_both_tap", 1.0); wf_("s_both_hold", 0.0); wf_("s_fs_mode", 0.0)
+    both(73000, 200); sw_t = rb("tun_on"); sw_m = rb_f("s_fs_mode"); fsi(1, 0, 1, 73500); fsi(0, 0, 0, 73600)
+    both(74000, 850); sw_t2 = rb("tun_on"); sw_m2 = rb_f("s_fs_mode")
+    wf_("s_both_tap", 2.0); wf_("s_both_hold", 2.0); both(75000, 900); no_t = rb("tun_on"); no_m = rb_f("s_fs_mode")
+    wf_("s_both_tap", 0.0); wf_("s_both_hold", 1.0); wf_("s_fs_mode", 0.0)
+    check("app: Tap both / Hold both swapped (tap = tuner, hold = next mode): a tap opens the tuner, mode unchanged; a "
+          "0.8 s hold changes the mode, no tuner; both Nothing: neither", sw_t == 1 and sw_m == 0.0 and sw_t2 == 0
+          and sw_m2 == 1.0 and no_t == 0 and no_m == 1.0, f"{sw_t} {sw_m} {sw_t2} {sw_m2} {no_t} {no_m}")
+    wf_("s_cyc_scn", 0.0); wf_("s_cyc_stomp", 0.0); out.clear()
+    hk = [stub("usb_write", grab_write)]
+    wr(sym["rem_fs"], 2); fsi(0, 0, 0, 72000); m5 = rb_f("s_fs_mode")
+    wf_("s_cyc_stomp", 1.0); wr(sym["rem_fs"], 2); fsi(0, 0, 0, 72010); m6 = rb_f("s_fs_mode")
+    wr(sym["rem_fs"], 3); fsi(0, 0, 0, 72020); tu = rb("tun_on"); wr(sym["rem_fs"], 1); fsi(0, 0, 0, 72030)
+    check("app: USB 'ui fsboth' = a tap (only Presets in the cycle: stays; with Stomp: -> Stomp), 'ui fshold' = the tuner",
+          m5 == 0.0 and m6 == 2.0 and tu == 1, f"{m5} {m6} {tu}")
+    wf_("s_cyc_scn", 1.0)
+    # jump: Presets mode, a preset with scenes -> Scenes mode
+    cmd("preset_save 10 Plain")                                # (first: saving copies the scenes in use too)
+    cmd("preset_save 9 Jump"); cmd("scene 2"); setf("gate", 1.0 - getf("gate")); cmd("preset_save 9"); call("ctl_feed")
+    wf_("s_jump_scn", 1.0); wf_("s_fs_mode", 0.0)
+    cmd("preset 10"); call("preset_settled"); call("ctl_feed"); j0 = rb_f("s_fs_mode")
+    wf_("s_jump_scn", 0.0); wf_("s_fs_mode", 0.0)
+    cmd("preset 9"); call("preset_settled"); call("ctl_feed"); j1 = rb_f("s_fs_mode")
+    check("app: 'After a preset: Scenes': a preset picked in Presets mode switches the footswitches to Scenes (any "
+          "preset: each has its scenes); off: they stay on Presets", j0 == 1.0 and j1 == 0.0, f"{j0} {j1}")
+    # the Home tag and the scene boxes on the knob (prefs from the settings: list_hold kept as the older tests want)
+    wf_("s_fs_mode", 1.0); wf_("s_list_hold", 1.0); call("prefs_apply"); call("ui_set_scene_go", sym["scene_dial"])   # (as main does)
+    tag = bytes(mu.mem_read(sym["PF"] + 16, 2))
+    for _ in range(4):
+        if ustr().startswith("home"): break
+        call("ui_input", 0, 0, 1)
+    call("ui_input", -9, 0, 0); h0 = ustr(); call("ui_input", 1, 0, 0); h1 = ustr()
+    call("ui_input", 0, 1, 0); h2 = ustr(); call("ui_input", 1, 0, 0); sc1 = rb("scene_cur"); call("ui_input", 9, 0, 0); sc3 = rb("scene_cur")
+    call("ui_input", 0, 1, 0); h3 = ustr(); call("ui_input", 1, 0, 0); h4 = ustr(); call("ui_input", -9, 0, 0)
+    check("app: Home: scenes shown (PF scene 1, tag SCENES); the knob: preset name -> the scene boxes; press, turn = "
+          "scene 2, further = scene 4 (stops there); press = done; on to the chain",
+          tag == bytes([1, 2]) and h0 == "home:preset" and h1 == "home:scenes" and h2 == "home:scenes:pick" and sc1 == 1
+          and sc3 == 3 and h3 == "home:scenes" and h4.startswith("home:") and h4[5:].isdigit(), f"{tag} {h0} {h1} {h2} {sc1} {sc3} {h3} {h4}")
+    # Scenes on Home: Always (default: the knob can reach them to make scenes) / when the preset has them
+    cmd("preset 10"); call("preset_settled"); wf_("s_fs_mode", 0.0); call("prefs_apply"); sh0 = mu.mem_read(sym["PF"] + 16, 1)[0]
+    wf_("s_show_scn", 1.0); call("prefs_apply"); sh1 = mu.mem_read(sym["PF"] + 16, 1)[0]
+    cmd("preset 9"); call("preset_settled"); call("prefs_apply"); sh2 = mu.mem_read(sym["PF"] + 16, 1)[0]
+    wf_("s_show_scn", 0.0); call("prefs_apply")
+    check("app: 'Scenes on Home': Always shows them on a preset without scenes (scene 1); 'When the preset has them': "
+          "hidden there, shown on one with scenes", (sh0, sh1, sh2) == (1, 0, 1), f"{(sh0, sh1, sh2)}")
+    # v43c: on Home a preset or scene change leaves the bar alone (the name / boxes show it); on a block page a message
+    for _ in range(4):
+        if ustr().startswith("home"): break
+        call("ui_input", 0, 0, 1)
+    mu.mem_write(sym["msg_ticks"], b"\0\0\0\0")
+    m_save = rb_f("s_fs_mode")                              # (the footswitches: Presets, then Scenes mode)
+    wf_("s_fs_mode", 0.0); call("fs_action", 1); call("preset_settled")
+    wf_("s_fs_mode", 1.0); call("fs_action", 1); mt0 = rb("msg_ticks")
+    call("ui_block_button", 1, 0); wf_("s_fs_mode", 0.0); call("fs_action", 0); mt1 = rb("msg_ticks"); call("preset_settled")
+    mu.mem_write(sym["msg_ticks"], b"\0\0\0\0")
+    wf_("s_fs_mode", 1.0); call("fs_action", 1); mt2 = rb("msg_ticks"); call("ui_input", 0, 0, 1)
+    cmd("scene 1"); call("ctl_feed"); wf_("s_fs_mode", m_save)
+    check("app: on Home a preset or scene change shows no message (the bar stays: the name and the scene boxes show "
+          "it); on a block page both do", mt0 == 0 and mt1 > 0 and mt2 > 0, f"{mt0} {mt1} {mt2}")
+    # list rows: a press opens the list, a hold edits in place (the setting's default)
+    mu.mem_write(sym["PF"] + PF_LIST_HOLD, b"\x00")
+    call("ui_block_button", 1, 0); call("ui_input", 1, 0, 0); call("ui_input", 0, 1, 0); l1 = ustr()
+    call("ui_input", 0, 0, 1); lh = call("ui_wants_hold"); call("ui_hold"); l2 = ustr()
+    call("ui_input", 0, 1, 0); call("ui_input", 0, 0, 1); call("ui_input", 0, 0, 1)
+    mode_ = int(rb_f("s_fs_mode"))
+    call("ui_sys_button"); call("ui_input", 0, 0, 0); call("ui_input", 0, 1, 0); call("ui_input", 0, 1, 0); l3 = ustr()
+    call("ui_input", 0, 0, 1); call("ui_sys_button")
+    check("app: 'List settings: Press opens the list': a press on OD/FX > Type opens the list, a hold edits in place; "
+          "in Settings too (Footswitches > Mode)", l1.startswith("pick:") and lh == 1 and l2 == "OD/FX:1:edit"
+          and l3 == f"pick:{mode_}",
+          f"{l1} {lh} {l2} {l3}")
+    mu.mem_write(sym["PF"] + PF_LIST_HOLD, b"\x01")
+    for h in hk:
+        mu.hook_del(h)
+    cmd("preset_delete 9"); cmd("preset_delete 10")
+    for k_, v_ in (("s_both_tap", 1.0), ("s_both_hold", 2.0), ("s_fs_mode", 2.0), ("s_fs_l", 0.0), ("s_fs_r", 1.0), ("s_jump_scn", 0.0), ("s_loop_via", 2.0)):
+        wf_(k_, v_)
+    call("scenes_reset"); call("ctl_feed")
+
+    # 8j. v45: the looper (dsp/looper.c, its own desktop check: looper_check) in the firmware: Looper mode's jobs, the
+    # loop in the SDRAM, holds (undo / clear), the lights, MIDI CC 60..63, USB 'loop', the status
+    LPA = sym["LP"]
+    lpf = lambda off: struct.unpack("<i", bytes(mu.mem_read(LPA + off, 4)))[0]   # (struct looper: looper.h)
+    lstate, llen, lpos, lcur, llayer, lundo, lredo = (lambda: lpf(20)), (lambda: lpf(12)), (lambda: lpf(16)), \
+        (lambda: lpf(24)), (lambda: lpf(28)), (lambda: lpf(40)), (lambda: lpf(44))
+    LIN, LOUT = sym["loop_in"], sym["loop_out"]
+    call("looper_init", LPA, sym["loop_mem"], sym["loop_mem"] + 2 * 0x6F0000, 0x6F0000, sym["loop_bk"], 0x10000)   # (as main)
+    def lrun(blocks, x):                                   # the DSP interrupt's call, `blocks` of 32 samples of x
+        mu.mem_write(LIN, struct.pack("<32f", *([x] * 32)))
+        for _ in range(blocks):
+            call("looper_process", LPA, LIN, LOUT, 32)
+        return struct.unpack("<32f", bytes(mu.mem_read(LOUT, 128)))
+    wf_ = lambda k_, v_: mu.mem_write(sym[k_], struct.pack("<f", v_))
+    m_save = rb_f("s_fs_mode")
+    wf_("s_both_tap", 0.0); wf_("s_both_hold", 1.0)          # (v43's defaults: tap both = the next mode)
+    wf_("s_fs_mode", 3.0); jl = (call("fs_job", 0), call("fs_job", 1))
+    wf_("s_fs_mode", 0.0); cyc = []
+    for t_ in range(4):
+        wr(sym["rem_fs"], 2); fsi(0, 0, 0, 80000 + 10 * t_); cyc.append(rb_f("s_fs_mode"))
+    check("app: Looper mode: left = rec / play / dub, right = stop / play (jobs 17, 18); tapping both cycles Presets -> "
+          "Scenes -> Stomp -> Looper -> Presets", jl == (17, 18) and cyc == [1.0, 2.0, 3.0, 0.0], f"{jl} {cyc}")
+    wf_("s_fs_mode", 3.0)
+    call("fs_action", 0); st1 = lstate()
+    lrun(300, 0.25); call("fs_action", 0); st2, n2 = lstate(), llen()
+    o = lrun(200, 0.0); stored = struct.unpack("<h", bytes(mu.mem_read(sym["loop_mem"] + 2 * 5000, 2)))[0]
+    lit = (call("fs_lit", 0, 0), call("fs_lit", 1, 0))
+    check("app: left: records (state 1), again: plays (2) a 9600-sample loop, kept in the SDRAM (0x80400000) as int16; "
+          "the right light is on while it plays", sym["loop_mem"] >= 0x80400000 and st1 == 1 and st2 == 2 and n2 == 9600 and abs(o[10] - 0.25) < 0.002
+          and abs(stored - 8192) < 3 and lit == (0, 1), f"{st1} {st2} {n2} {o[10]:.4f} {stored} {lit}")
+    call("fs_action", 0); lrun(300, 0.125); dub_lit = call("fs_lit", 0, 0)   # (one lap: 9600)
+    call("fs_action", 0); lrun(2, 0.0); o2 = lrun(300, 0.0)
+    held_t = 90000
+    call("fs_action", 0); wr(sym["fs_lhold"], 0); mu.mem_write(sym["fs_lhold_at"], struct.pack("<I", held_t))
+    lrun(20, 0.3)                                          # (the overdub the press began writes 640 samples)
+    fsi(0, 0, 1, held_t + 500); early = (lstate(), lundo())
+    fsi(0, 0, 1, held_t + 800); o3 = lrun(300, 0.0); after_hold = (lstate(), lundo(), lredo())
+    check("app: overdub (left light on), left: plays the layer (0.375); left pressed and held 0.8 s (Hold time): "
+          "the overdub the press began is dropped and the last one undone (0.25), redo available",
+          dub_lit == 1 and abs(o2[5] - 0.375) < 0.003 and early[0] == 3 and after_hold == (2, 0, 1) and abs(o3[5] - 0.25) < 0.003,
+          f"{dub_lit} {o2[5]:.4f} {early} {after_hold} {o3[5]:.4f}")
+    call("fs_action", 1); stop_st = lstate(); lrun(2, 0.0)
+    wr(sym["loop_prev"], 2); wr(sym["fs_lhold"], 1); mu.mem_write(sym["fs_lhold_at"], struct.pack("<I", 95000))
+    fsi(0, 0, 2, 95800); lrun(2, 0.0); clr = (lstate(), llen())
+    check("app: right: stops (4); held: clears (fades, then empty)", stop_st == 4 and clr == (0, 0), f"{stop_st} {clr}")
+    midi((0xB0, 60, 127)); m_rec = lstate(); lrun(200, 0.3); midi((0xB0, 60, 127)); m_play = lstate()
+    midi((0xB0, 61, 127)); m_stop = lstate(); midi((0xB0, 63, 127)); lrun(2, 0.0); m_clr = lstate()
+    out.clear(); hk = [stub("usb_write", grab_write)]
+    cmd("loop a"); lrun(200, 0.2); cmd("loop a"); u_st, u_len = lstate(), llen()
+    cmd("loop clear"); lrun(2, 0.0); u_clr = lstate(); cmd("loop x")
+    for h in hk:
+        mu.hook_del(h)
+    check("app: MIDI CC 60 rec / play, 61 stop, 63 clear; USB 'loop a' (record, play: 6400 samples), 'loop clear'",
+          (m_rec, m_play, m_stop, m_clr) == (1, 2, 4, 0) and (u_st, u_len, u_clr) == (2, 6400, 0)
+          and "? loop a|b|undo|clear" in "".join(out), f"{(m_rec, m_play, m_stop, m_clr)} {(u_st, u_len, u_clr)} {''.join(out)!r}")
+    call("prefs_apply")
+    pfs = bytes(mu.mem_read(sym["PF"] + 11, 2)); ptag = mu.mem_read(sym["PF"] + 17, 1)[0]
+    check("app: the UI gets Looper mode's jobs (UI_FS_LOOP_A / B) and the LOOPER tag (5)", pfs == bytes([17, 18]) and ptag == 4,
+          f"{pfs.hex()} {ptag}")
+    # v46: EQ + Mod module buttons together: Looper mode on / off (each waits 80 ms for the other, or until let go)
+    EQB, MODB = 1 << 4, 1 << 5
+    BST = sym["bst"]                                         # (v56: buttons.h, its waiting set at +12)
+    wf_("s_fs_mode", 1.0); eq0, md0 = getf("eq"), getf("mod")
+    wf_("s_loop_page", 0.0); wf_("s_dr_page", 0.0)          # (v52+: "Buttons open the page" off: the pairs as v46 / v51)
+    mod_in(EQB, EQB, 100000); pend = struct.unpack("<I", bytes(mu.mem_read(BST + 12, 4)))[0]; mod_in(MODB, EQB | MODB, 100030)
+    on_ = rb_f("s_fs_mode"); mod_in(0, 0, 100200)
+    mod_in(MODB, MODB, 101000); mod_in(EQB, EQB | MODB, 101020); off_ = rb_f("s_fs_mode")
+    mod_in(0, 0, 101200)
+    blocks_same = (getf("eq"), getf("mod")) == (eq0, md0)
+    check("app: EQ + Mod pressed together (30 ms apart): Looper mode (from Scenes), again: back to Scenes; neither "
+          "block toggled", pend == 1 << 8 and on_ == 3.0 and off_ == 1.0 and blocks_same, f"{pend} {on_} {off_} {blocks_same}")
+    mu.mem_write(sym["PF"] + 9, b"\x01")                    # (PF.module_toggle: a press switches the block)
+    mod_in(EQB, EQB, 102000); w50 = getf("eq"); mod_in(0, EQB, 102050); w50b = getf("eq")
+    mod_in(0, EQB, 102080); a80 = getf("eq")
+    mod_in(MODB, MODB, 103000); mod_in(0, 0, 103010); rel = getf("mod")
+    wf_("s_loop_via", 1.0); mod_in(EQB, EQB, 104000); now_ = getf("eq"); wf_("s_loop_via", 2.0)
+    check("app: EQ alone toggles its block after 80 ms (not at 50); Mod tapped and let go: at once; Looper: 'Footswitch "
+          "cycle' (no EQ + Mod): at once", w50 == eq0 and w50b == eq0 and a80 != eq0 and rel != md0 and now_ == eq0,
+          f"{eq0} {w50} {w50b} {a80} {md0} {rel} {now_}")
+    setf("eq", eq0); setf("mod", md0); mu.mem_write(sym["PF"] + 9, b"\x00")
+    wf_("s_fs_mode", m_save); wf_("s_both_tap", 1.0); wf_("s_both_hold", 2.0); call("prefs_apply")
+
+    # v51: the drum machine: Delay + Reverb together start / stop it (neither block toggled); "Their blocks only": at
+    # once, as v50; USB "drums"; one tempo with tap tempo; it sounds (drums_process, as the interrupt runs it)
+    DR = sym["DR"]; DELB, REVB = 1 << 6, 1 << 7
+    call("drums_init", DR); wr(sym["dr_on"], 0)
+    dl0, rv0 = getf("delay"), getf("rev")
+    mod_in(DELB, DELB, 110000); mod_in(REVB, DELB | REVB, 110040)
+    d_on, d_cmd = rb("dr_on"), rd(DR + 12); mod_in(0, 0, 110200)
+    mod_in(REVB, REVB, 111000); mod_in(DELB, DELB | REVB, 111010)
+    d_off, d_cmd2 = rb("dr_on"), rd(DR + 12); mod_in(0, 0, 111200)
+    same = (getf("delay"), getf("rev")) == (dl0, rv0)
+    check("app (v51): Delay + Reverb pressed together: drums on (start), again: off (stop); neither block toggled",
+          (d_on, d_cmd, d_off, d_cmd2) == (1, 1, 0, 2) and same, f"{(d_on, d_cmd, d_off, d_cmd2)} {same}")
+    mu.mem_write(sym["PF"] + 9, b"\x01")
+    mod_in(DELB, DELB, 112000); w_ = getf("delay"); mod_in(0, 0, 112010); rel_ = getf("delay")
+    wf_("s_dr_via", 1.0); mod_in(REVB, REVB, 113000); now_ = getf("rev"); wf_("s_dr_via", 0.0)
+    mod_in(EQB, EQB, 114000); mod_in(DELB, EQB | DELB, 114020); eqx, dlx = getf("eq"), getf("delay")
+    mod_in(0, 0, 114200)
+    check("app (v51): Delay alone, let go: its block at once; 'Their blocks only': Reverb at once; EQ then Delay "
+          "(not a chord): EQ does its job, Delay waits", w_ == dl0 and rel_ != dl0 and now_ != rv0 and eqx != eq0
+          and dlx == rel_ and rb("dr_on") == 0, f"{dl0} {w_} {rel_} {rv0} {now_} {eq0} {eqx} {dlx}")
+    setf("eq", eq0); setf("delay", dl0); setf("rev", rv0); mu.mem_write(sym["PF"] + 9, b"\x00")
+    wf_("s_loop_page", 1.0); wf_("s_dr_page", 1.0)
+    # v52: the button pairs open the Drums / Looper page: off -> its page, and on; on, from elsewhere -> just its page;
+    # on its page -> off / on; its card switches it; USB 'drums on' shows there; "Buttons open the page" off: as v51 / v46
+    def pair(a, b, t):
+        mod_in(a, a, t); mod_in(b, a | b, t + 30); mod_in(0, 0, t + 200)
+    call("ui_input", 0, 0, 1); call("ui_input", 0, 0, 1)
+    cmd("drums on"); call("pages_sync"); run_mirror = rb_f("s_dr_run")
+    h0 = ustr(); pair(DELB, REVB, 120000); s_open, on_open = ustr(), rb("dr_on")
+    pair(REVB, DELB, 121000); s_tog, on_tog = ustr(), rb("dr_on")
+    call("ui_input", 0, 1, 0); call("pages_sync"); on_card = rb("dr_on")
+    call("ui_input", 0, 0, 1); s_home = ustr(); pair(DELB, REVB, 122000); s_reopen = ustr()
+    check("app (v52): Delay + Reverb with the drums on (USB): the Drums page, still on; again: off (page kept); its "
+          "card: on; HOME: Home",
+          run_mirror == 1.0 and h0.startswith("home") and s_open == "Drums:0" and on_open == 1 and s_tog == "Drums:0"
+          and on_tog == 0 and on_card == 1 and s_home.startswith("home") and s_reopen == "Drums:0" and rb("dr_on") == 1,
+          f"{run_mirror} {h0} {s_open} {on_open} {s_tog} {on_tog} {on_card} {s_home} {s_reopen} {rb('dr_on')}")
+    cmd("drums off"); call("pages_sync"); call("ui_input", 0, 0, 1); h1 = ustr()
+    pair(DELB, REVB, 123000); s_start, on_start = ustr(), rb("dr_on"); pair(DELB, REVB, 123300); on_2nd = rb("dr_on")
+    cmd("drums off"); call("pages_sync"); call("ui_input", 0, 0, 1)
+    wf_("s_dr_start", 1.0); pair(DELB, REVB, 123600); on_st1 = rb("dr_on"); wf_("s_dr_start", 0.0)
+    cmd("drums off"); call("pages_sync"); call("ui_input", 0, 0, 1)
+    wf_("s_dr_page", 0.0); pair(DELB, REVB, 124000); s_v51, on_v51 = ustr(), rb("dr_on")
+    pair(DELB, REVB, 125000); off_v51 = rb("dr_on"); wf_("s_dr_page", 1.0); call("pages_sync")
+    check("app (v54): drums off, Delay + Reverb from Home: just the Drums page; again: they start; 'Start on opening': "
+          "the page and they start (v52); 'Buttons open the page' off: they start / stop, the screen stays",
+          s_start == "Drums:0" and on_start == 0 and on_2nd == 1 and on_st1 == 1 and s_v51 == h1 and on_v51 == 1
+          and off_v51 == 0, f"{h1} {s_start} {on_start} {on_2nd} {on_st1} {s_v51} {on_v51} {off_v51}")
+    cmd("drums off"); call("pages_sync")
+    wf_("s_fs_mode", 0.0); call("pages_sync"); h2 = ustr()
+    pair(EQB, MODB, 126000); s_lp, m_lp = ustr(), rb_f("s_fs_mode")
+    pair(MODB, EQB, 126500); m_lp2 = rb_f("s_fs_mode")
+    pair(MODB, EQB, 127000); m_lp3 = rb_f("s_fs_mode")
+    call("ui_input", 0, 1, 0); call("pages_sync"); m_card = rb_f("s_fs_mode")
+    call("ui_input", 0, 0, 1); call("pages_sync"); h3, m_left = ustr(), rb_f("s_fs_mode")
+    wf_("s_loop_keep", 1.0); pair(EQB, MODB, 128000); pair(EQB, MODB, 128300); call("ui_input", 0, 0, 1)
+    call("pages_sync"); m_kept = rb_f("s_fs_mode"); pair(EQB, MODB, 128600); s_back, m_back = ustr(), rb_f("s_fs_mode")
+    pair(EQB, MODB, 128900); call("ui_input", 0, 0, 1); call("pages_sync"); wf_("s_loop_keep", 0.0)
+    wf_("s_loop_start", 1.0); pair(EQB, MODB, 129200); s_st1, m_st1 = ustr(), rb_f("s_fs_mode")
+    call("ui_input", 0, 0, 1); call("pages_sync"); m_st1_left = rb_f("s_fs_mode"); wf_("s_loop_start", 0.0)
+    wf_("s_loop_page", 0.0); pair(EQB, MODB, 130000); call("pages_sync"); s_v46, m_v46 = ustr(), rb_f("s_fs_mode")
+    pair(EQB, MODB, 130500); m_v46b = rb_f("s_fs_mode"); wf_("s_loop_page", 1.0); call("pages_sync")
+    check("app (v54): EQ + Mod from Home: just the Looper page; again: Looper mode on, again: off; its card: on; HOME: "
+          "Looper mode ends (v53); 'Until switched off': it stays on at Home, the pair then just opens the page; "
+          "'Start on opening': the page and Looper mode (v52); 'Buttons open the page' off: Looper mode on / off, the "
+          "screen stays",
+          h2.startswith("home") and s_lp == "Looper:0" and m_lp == 0.0 and m_lp2 == 3.0 and m_lp3 == 0.0
+          and m_card == 3.0 and h3.startswith("home") and m_left == 0.0 and m_kept == 3.0 and s_back == "Looper:0"
+          and m_back == 3.0 and s_st1 == "Looper:0" and m_st1 == 3.0 and m_st1_left == 0.0
+          and s_v46 == h3 and m_v46 == 3.0 and m_v46b == 0.0,
+          f"{h2} {s_lp} {m_lp} {m_lp2} {m_lp3} {m_card} {h3} {m_left} {m_kept} {s_back} {m_back} {s_st1} {m_st1} "
+          f"{m_st1_left} {s_v46} {m_v46} {m_v46b}")
+    wf_("s_fs_mode", m_save); call("pages_sync")
+    cmd("drums on"); u_on = rb("dr_on"); cmd("drums toggle"); u_tg = rb("dr_on"); cmd("drums off"); u_off = rb("dr_on")
+    check("app (v51): USB 'drums on|toggle|off'", (u_on, u_tg, u_off) == (1, 0, 0), f"{(u_on, u_tg, u_off)}")
+    wf_("s_dr_tap", 1.0); call("prefs_apply")
+    call("tap_tempo", 200000); call("tap_tempo", 200500); call("tap_tempo", 201000); call("prefs_apply")
+    b120, d120 = rb_f("s_dr_bpm"), rf(DR + 4)
+    wf_("s_dr_bpm", 90.0); call("prefs_apply"); tb90 = rd(sym["tap_beat"])
+    wf_("s_dr_tap", 0.0); wf_("s_dr_bpm", 100.0); call("prefs_apply"); own = rf(DR + 4); tb_own = rd(sym["tap_beat"])
+    check("app (v51): Tempo follows tap: taps at 120 BPM set the drums' tempo (setting and running); Tempo 90 sets the "
+          "tap tempo (667 ms); off: the drums' own (100), tap tempo untouched",
+          b120 == 120.0 and abs(d120 - 120.0) < 1e-3 and tb90 == 667 and abs(own - 100.0) < 1e-3 and tb_own == 667,
+          f"{b120} {d120} {tb90} {own} {tb_own}")
+    wf_("s_dr_tap", 1.0); call("prefs_apply")
+    DB = 0x2023C400
+    call("drums_init", DR); wf(DR + 8, 1.0); call("drums_cmd", DR, 1)
+    call("drums_process", DR, DB, 32); call("drums_process", DR, DB, 32)
+    pk = max(abs(x) for x in struct.unpack("<32f", bytes(mu.mem_read(DB, 128))))
+    call("drums_init", DR)
+    check("app (v51): drums_process on the pedal's core: a start sounds at once (Rock: a kick)", pk > 0.01, f"{pk}")
+
+    # 8k. v47: Bluetooth MIDI (drivers/ble.c): the module's set-up (stock's sequence, one step per due time), its
+    # +IND=... lines for the connection, the MIDI byte parser (running status, real-time inside a message, SysEx
+    # skipped) into midi_in, and the pedal's changes sent while a device is connected
+    U5 = 0x40194000
+    tx = []
+    htx = mu.hook_add(UC_HOOK_MEM_WRITE, lambda uc, acc, a, sz, v, d: tx.append(v & 0xFF), begin=U5 + 0x1C, end=U5 + 0x1F)
+    wr(U5 + 0x14, 1 << 23)                                  # STAT.TDRE: room to send
+    pin = []                                                # GPIO2_10 as driven: 1 high (DR_SET), 0 low (DR_CLEAR)
+    hpin = mu.hook_add(UC_HOOK_MEM_WRITE, lambda uc, acc, a, sz, v, d: pin.append(int(a == 0x401BC084))
+                       if v >> 10 & 1 else None, begin=0x401BC084, end=0x401BC08B)
+    PKB = BUF2 + 0x240
+    def ble_feed(data):
+        h = rd(sym["ble_head"])
+        for b_ in data:
+            mu.mem_write(sym["ble_ring"] + h, bytes([b_])); h = (h + 1) % 4096
+        wr(sym["ble_head"], h)
+    def drain():                                            # (v48: sending goes through a ring the interrupt empties;
+        for _ in range(400):                                #  v49b: as fast as it is allowed: all, here; v50c: the
+            wr(sym["tx_allow"], 1 << 20)                    #  waiting frames go 256 bytes at a time)
+            wr(U5 + 0x18, rd(U5 + 0x18) | 1 << 23); call("LPUART5_IRQHandler")
+            if rd(sym["h_snd"]) == rd(sym["h_top"]) and rd(sym["resend"]) & 0x80000000: break
+            call("hist_feed")
+    def ble_all(ms_):
+        got = []
+        while call("ble_midi", PKB, ms_):
+            got.append(tuple(mu.mem_read(PKB + 1, 3)))
+        drain()
+        return got
+    wr(0x401BC000, rd(0x401BC000) | 1 << 10)                # (left on: high)
+    call("ble_power", 0, 0); pin_off = pin[-1:] == [0]
+    call("ble_power", 1, 1000); pin_on = pin[-1:] == [1]; s0 = call("ble_state")
+    ble_all(1399); early = list(tx)
+    for t_ in (1400, 1500, 1900, 2000, 2100, 2200): ble_all(t_)
+    want = (b"\xff" + b"AT+SETBLENAME=Open Stomp\r\n" + b"AT+SETLOCALNAME=Open Stomp\r\n" +
+            b"AT+SETDACENABLE=1\r\n" + b"\xfe")
+    s1 = call("ble_state")
+    check("app: Bluetooth (v47): off drives GPIO2_10 low, on high; set-up as stock: nothing for 400 ms, then 0xFF, "
+          "the names, the DAC, 0xFE; then ready", pin_off and pin_on and s0 == 1 and early == [] and
+          bytes(tx) == want and s1 == 2, f"{pin_off} {pin_on} {s0} {early} {bytes(tx)} {s1}")
+    ble_feed(b"\xf5\xf4+IND=BLECONNECTED\r\n"); ble_all(3000); s2 = call("ble_state")
+    ble_feed(bytes([0xB0, 80, 127, 81, 0xF8, 0, 0xF0, 1, 2, 3, 0xF7, 0xC1, 5, 0xF5, 0xF4]) + b"OK=MIDI\r\n" + bytes([0xB2, 69, 2]))
+    got = ble_all(3000)
+    check("app: Bluetooth: +IND=BLECONNECTED: linked; CC, running status, clock inside a message, SysEx skipped, "
+          "PC, the module's lines skipped", s2 == 3 and got == [(0xB0, 80, 127), (0xF8, 0, 0), (0xB0, 81, 0),
+          (0xC1, 5, 0), (0xB2, 69, 2)], f"{s2} {got}")
+    # v48: the tunnel: bytes in (7-bit packed SysEx 04 frames) read as USB's are, a command's reply out as text
+    # (02 frames), a credit (05) every 256 bytes taken
+    def pack7(data):
+        o_ = bytearray()
+        for i in range(0, len(data), 7):
+            g_ = data[i:i + 7]
+            o_.append(sum((b_ >> 7 & 1) << k for k, b_ in enumerate(g_))); o_ += bytes(b_ & 127 for b_ in g_)
+        return bytes(o_)
+    os_frame = lambda t_, pl: bytes([0xF0, 0x7D, 0x4F, 0x53, t_]) + pl + b"\xf7"
+    def frames(bs):
+        out_, i = [], 0
+        while (i := bs.find(b"\xf0", i)) >= 0:
+            j = bs.find(b"\xf7", i); out_.append((bs[i + 1:i + 4], bs[i + 4], bs[i + 5:j])); i = j
+        return out_
+    host0 = call("ble_host")
+    ble_feed(os_frame(4, pack7(b"ble log\r\n"))); ble_all(3000); host1 = call("ble_host")
+    LN = BUF2 + 0x340
+    r_line = call("ble_read_line", LN, 96); line_ = bytes(mu.mem_read(LN, 16)).split(b"\0")[0]
+    tx.clear(); wr(sym["out_ble"], 1); call("command", LN); wr(sym["out_ble"], 0); drain()
+    def fl127(bs):                                          # v50: the 06 frames' Fletcher sums
+        a_ = b_ = 0
+        for x in bs: a_ = (a_ + x) % 127; b_ = (b_ + a_) % 127
+        return a_, b_
+    def text06(fr_list):                                    # v50: the text of numbered frames (seq, sums checked)
+        out_ = []
+        for h_, t_, p_ in fr_list:
+            if t_ == 6 and h_ == b"\x7dOS" and len(p_) >= 3 and fl127(p_[:-2]) == (p_[-2], p_[-1]):
+                out_.append((p_[0], p_[1:-2]))
+        return out_
+    fr_ = frames(bytes(tx)); t6 = text06(fr_); text_ = b"".join(p_ for q_, p_ in t6)
+    check("app: Bluetooth tunnel (v48): a command in a 04 frame is read as a line, its reply goes out in 02 frames",
+          host0 == 0 and host1 == 1 and r_line == 1 and line_ == b"ble log" and text_.startswith(b"ble log: +IND=BLE")
+          and text_.endswith(b"\r\n") and len(t6) == len(fr_) and [q_ for q_, p_ in t6] == list(range(len(t6))),
+          f"{host0} {host1} {r_line} {line_} {text_[:40]} {[q_ for q_, p_ in t6]}")
+    blob = bytes(range(256)) + b"\xff\x80\x7f"
+    ble_feed(os_frame(4, pack7(blob))); ble_all(3000); tx.clear()
+    RB = BUF2 + 0x400
+    n_raw = call("ble_read_raw", RB, 400); drain(); got_raw = bytes(mu.mem_read(RB, n_raw))
+    cr = [p_ for h_, t_, p_ in frames(bytes(tx)) if t_ == 5]
+    # v49b: the module passes only so much: bytes go out as allowed (v50c: 1 per 200,000 cycles), a burst at most
+    BYTE_C = 600000 * 1000 // 3000                        # (v50c: 3000 B/s, was 1500)
+    wr(sym["tx_allow"], 0); wr(sym["pump_c"], (st["cyc"] + 100_000 - 10 * BYTE_C) & 0xFFFFFFFF)
+    call("ble_midi", PKB, 3000); al10 = rd(sym["tx_allow"])
+    wr(sym["pump_c"], (st["cyc"] + 100_000 - 1000 * BYTE_C) & 0xFFFFFFFF)
+    call("ble_midi", PKB, 3000); al_cap = rd(sym["tx_allow"])
+    for _ in range(4): call("ble_send", PKB, 3)
+    tx.clear(); wr(sym["tx_allow"], 5); wr(U5 + 0x18, rd(U5 + 0x18) | 1 << 23); call("LPUART5_IRQHandler")
+    sent5, tie = len(tx), rd(U5 + 0x18) >> 23 & 1
+    drain(); tx.clear()
+    check("app: Bluetooth (v49b): sending paced: 10 bytes' time allows 10, a long wait only the burst (v49d: 16); the interrupt sends "
+          "what is allowed, then stops asking", al10 == 10 and al_cap == 16 and sent5 == 5 and tie == 0,
+          f"{al10} {al_cap} {sent5} {tie}")
+    r0, r1, r2, r3 = call("ble_rate", 0), call("ble_rate", 4000), call("ble_rate", 50), call("ble_rate", 3000)
+    check("app: Bluetooth (v49c): ble rate: 3000 at start (v50c), set, kept within 300..11000", (r0, r1, r2, r3) ==
+          (3000, 4000, 300, 3000), f"{r0} {r1} {r2} {r3}")
+    # v49b: the status line over Bluetooth: whole for a new host, then only what changed, whole again after 20 s
+    SL = BUF2 + 0x500
+    def ble_stat(line, ms_):
+        mu.mem_write(SL, line + b"\0"); tx.clear(); call("ble_status", SL, ms_); drain()
+        return b"".join(p_ for q_, p_ in text06(frames(bytes(tx))))
+    wr(sym["ble_fresh"], 1)
+    st1 = ble_stat(b"t=1.0 dsp=40.0 gate=1.000 nam=Fuzz\r\n", 5000)
+    st2 = ble_stat(b"t=2.0 dsp=40.0 gate=0.000 nam=Fuzz\r\n", 6000)
+    st3 = ble_stat(b"t=3.0 dsp=40.0 gate=0.000 nam=Fuzz\r\n", 26000)
+    # v50: a resend: 07 <seq> from the host sends the kept frames again from there, in order; one no longer kept: 08
+    top = rd(sym["h_top"])
+    ble_feed(os_frame(7, bytes([(top - 2) & 127]))); tx.clear(); ble_all(3000)
+    again = [q_ for q_, p_ in text06(frames(bytes(tx)))]
+    ble_feed(os_frame(7, bytes([(top - 100) & 127]))); tx.clear(); ble_all(3000)
+    gone = [(t_, p_) for h_, t_, p_ in frames(bytes(tx))]
+    check("app: Bluetooth tunnel (v50): 07 sends the last two frames again, in order; asked for one long gone: 08 "
+          "<where to go on>", again == [(top - 2) & 127, (top - 1) & 127] and gone == [(8, bytes([top & 127]))],
+          f"{top} {again} {gone}")
+    # v50c: a long reply keeps the last 40 frames sent for resends (v50: a full queue pushed them all out), and
+    # the UART ring holds at most 256 B of text, so what counts as sent is what is nearly on the air
+    LN2 = BUF2 + 0x600
+    sent_ = {}
+    for i in range(70):
+        mu.mem_write(LN2, b"line %03d\r\n\0" % i); tx.clear(); call("ble_text", LN2); drain()
+        for q_, p_ in text06(frames(bytes(tx))): sent_[q_] = p_
+    top = rd(sym["h_top"])
+    ble_feed(os_frame(7, bytes([(top - 40) & 127]))); tx.clear(); ble_all(3000)
+    re40 = text06(frames(bytes(tx)))
+    # v51: asked for one gone while later ones are still kept: 08 <the oldest kept>, then those, in order
+    ble_feed(os_frame(7, bytes([(top - 70) & 127]))); tx.clear(); ble_all(3000)
+    fr_ = frames(bytes(tx)); lost_ = [(t_, p_) for h_, t_, p_ in fr_ if t_ == 8]; re64 = text06(fr_)
+    check("app: Bluetooth tunnel (v51): asked for one made but gone (70 back): 08 <the oldest kept (64 back)>, then all 64 again",
+          lost_ == [(8, bytes([(top - 64) & 127]))] and [q_ for q_, p_ in re64] == [(top - 64 + i) & 127 for i in range(64)]
+          and all(sent_.get(q_) == p_ for q_, p_ in re64), f"{top} {lost_} {len(re64)}")
+    mu.mem_write(LN2, b"x" * 50 + b"\r\n\0")
+    for i in range(30): call("ble_text", LN2)               # (not drained: the module is slow)
+    pend = (rd(sym["tx_head"]) - rd(sym["tx_tail"])) % 8192; queued = rd(sym["h_top"]) - rd(sym["h_snd"])
+    drain(); ble_all(3000); drain()
+    check("app: Bluetooth tunnel (v50c): 40 frames back resent whole and in order; undrained, the UART ring holds "
+          "<= 256 B of text and the rest waits in the queue (<= 24)",
+          len(re40) == 40 and all(sent_.get(q_) == p_ for q_, p_ in re40) and pend <= 256 and 0 < queued <= 24,
+          f"{len(re40)} {pend} {queued}")
+    # v50c: lines written while the last frame is still waiting join it (up to 200 characters)
+    tx.clear(); f0 = rd(sym["h_top"])
+    for i in range(40):                                     # (not drained: they wait)
+        mu.mem_write(LN2, b"%02d slot name\r\n\0" % i); call("ble_text", LN2)
+    f1 = rd(sym["h_top"]); drain(); ble_all(3000); drain()
+    joined = b"".join(p_ for q_, p_ in text06(frames(bytes(tx))))
+    check("app: Bluetooth tunnel (v50c): 40 short lines written while the module is busy go in a few frames, whole",
+          f1 - f0 <= 16 and joined.endswith(b"".join(b"%02d slot name\r\n" % i for i in range(40))), f"{f1 - f0} {joined[-40:]}")
+    # v50d: after a resend, new text doesn't wait behind it (and isn't dropped), and joins no frame already sent
+    d0 = rd(sym["ble_st"] + 24); top = rd(sym["h_top"])
+    ble_feed(os_frame(7, bytes([(top - 30) & 127]))); tx.clear()
+    while call("ble_midi", PKB, 3000): pass                 # (the 07 read: rewound 30, most not yet sent again)
+    mu.mem_write(LN2, b"after the resend\r\n\0"); r_ = call("ble_text", LN2); drain()
+    got = text06(frames(bytes(tx)))
+    check("app: Bluetooth tunnel (v50d): text written while a resend is pending goes at once, in a new frame after it",
+          r_ == 1 and rd(sym["ble_st"] + 24) == d0 and got and got[-1] == (top & 127, b"after the resend\r\n") and
+          [q_ for q_, p_ in got[:-1]] == [(top - 30 + i) & 127 for i in range(30)], f"{r_} {got[-1:]} {len(got)}")
+    # v51b: the module stuck (nothing drains): the first line waits its 300 ms and is dropped, the rest of the pass
+    # drop at once (v50c: 300 ms each: seconds without a pass, a "hang"); the next pass (ble_midi) waits again
+    mu.mem_write(LN2, b"y" * 150 + b"\r\n\0")
+    for i in range(40): call("ble_text", LN2)               # (not drained: queue full)
+    call("ble_midi", PKB, 3000)                             # (a new pass: the fill above ran out its wait)
+    d0 = rd(sym["ble_st"] + 24); b0 = rd(sym["ble_beat"])
+    c0 = st["cyc"]; r1_ = call("ble_text", LN2); c1 = st["cyc"]; r2_ = call("ble_text", LN2); c2 = st["cyc"]
+    call("ble_midi", PKB, 3000); c3 = st["cyc"]; r3_ = call("ble_text", LN2); c4 = st["cyc"]
+    ms_ = lambda c: c / 600_000
+    check("app: Bluetooth (v51b): stuck, one wait (300 ms) a main-loop pass, then drops at once; the next pass waits "
+          "again; the hang watch sees the waits", (r1_, r2_, r3_) == (0, 0, 0) and 290 < ms_(c1 - c0) < 400
+          and ms_(c2 - c1) < 5 and 290 < ms_(c4 - c3) < 400 and rd(sym["ble_st"] + 24) - d0 == 3 * 152
+          and rd(sym["ble_beat"]) - b0 > 1000, f"{ms_(c1 - c0):.0f} {ms_(c2 - c1):.0f} {ms_(c4 - c3):.0f} "
+          f"{rd(sym['ble_st'] + 24) - d0}")
+    drain(); ble_all(3000); drain()
+    # v50b: sync: 09 -> 0A <the next seq>, after what is already queued
+    ble_feed(os_frame(9, b"")); tx.clear(); ble_all(3000)
+    sy = [(t_, p_) for h_, t_, p_ in frames(bytes(tx))]
+    check("app: Bluetooth tunnel (v50b): 09 is answered 0A <the next seq>", sy == [(0x0A, bytes([rd(sym["h_top"]) & 127]))],
+          f"{sy} {rd(sym['h_top'])}")
+    check("app: Bluetooth status (v49b): whole first, then t= and the changes, whole again after 20 s",
+          st1 == b"t=1.0 dsp=40.0 gate=1.000 nam=Fuzz\r\n" and st2 == b"t=2.0 gate=0.000\r\n" and
+          st3 == b"t=3.0 dsp=40.0 gate=0.000 nam=Fuzz\r\n", f"{st1} {st2} {st3}")
+    check("app: Bluetooth tunnel: binary bytes (all 256 values) come through whole; a credit when 256 are taken",
+          got_raw == blob and len(cr) == 1 and cr[0][0] | cr[0][1] << 7 | cr[0][2] << 14 == 256,
+          f"{n_raw} {got_raw == blob} {cr}")
+    mo2 = []
+    hk = [stub("usb_midi_write", lambda uc: mo2.append(1)), stub("usb_write")]
+    g0 = getf("gate"); call("ctl_feed"); drain(); wf(sym["s_midi_ch"], 0.0); tx.clear()
+    setf("gate", 0.0 if g0 > 0.5 else 1.0); call("ctl_feed"); drain(); sent = list(tx)
+    ble_feed(b"\xf5\xf4+IND=BLEDISCONNECTED\r\n"); ble_all(3100); s3 = call("ble_state")
+    tx.clear(); setf("gate", g0); call("ctl_feed"); drain(); sent2 = list(tx)
+    check("app: Bluetooth: the pedal's changes go out while linked (Gate: CC 80), not after +IND=BLEDISCONNECTED",
+          sent == [0xB0, 80, 0 if g0 > 0.5 else 127] and s3 == 2 and sent2 == [], f"{sent} {s3} {sent2}")
+    LG = BUF2 + 0x300
+    n_lg = call("ble_log", LG, 400); lg_s = bytes(mu.mem_read(LG, 120)).split(b"\0")[0].decode()
+    check("app: Bluetooth: 'ble log' has the module's lines, oldest first", n_lg == len(lg_s) and
+          lg_s == "+IND=BLECONNECTED | OK=MIDI | +IND=BLEDISCONNECTED", repr(lg_s))
+    check("app: Bluetooth tunnel: closed on +IND=BLEDISCONNECTED", call("ble_host") == 0)
+    ble_feed(bytes([0xB0, 80, 0])); pin.clear(); call("ble_power", 0, 3200); got_off = ble_all(3200)
+    s4 = call("ble_state")
+    check("app: Bluetooth off: the module off, what comes is dropped", s4 == 0 and got_off == [] and pin == [0],
+          f"{s4} {got_off} {pin}")
+    tx.clear(); call("ble_power", 1, 5000)                  # v48b: a device (one paired) connects during the set-up
+    ble_feed(b"\xf5\xf4+IND=BLECONNECTED\r\n"); ble_all(5050); s5 = call("ble_state")
+    for t_ in (5400, 5500, 5900, 6000, 6100, 6200): ble_all(t_)
+    s6 = call("ble_state")
+    check("app: Bluetooth (v48b): a device connecting during the set-up doesn't cut it short (all of it sent, then "
+          "linked)", s5 == 1 and bytes(tx) == want and s6 == 3, f"{s5} {bytes(tx)} {s6}")
+    call("ble_power", 0, 6300)
+    for h in hk + [htx, hpin]:
+        mu.hook_del(h)
+
+    # 8l. v58: the free chain (chain.h): a preset's chain is fixed (the eight, each on / off) or free (up to 12 blocks in
+    # any order: one gate, amp and cab; up to 3 OD/FX, EQ, Mod, Delay; 2 Reverb); add / remove / convert; the copies'
+    # keys (delay2, delay2_type, delay2_k0 ...) in presets; Home's Add tile; a block button steps through its copies
+    wf(sym["s_wah_fixed"], 0.0)                         # (v60e: the eight, as before; the Wah: 8h)
+    hk = [stub("usb_write", grab_write)]
+    def reply(c_):
+        out.clear(); cmd(c_); return "".join(out).strip()
+    um = lambda: bytes(mu.mem_read(sym["msg"], 48)).split(b"\0")[0].decode()
+    s32 = lambda v_: (v_ & 0xFFFFFFFF) - (1 << 32) if v_ & 0x80000000 else v_ & 0xFFFFFFFF
+    EIGHT = "gate,drive,amp,cab,eq,mod,delay,rev"
+    # v63: 'version' reports firmware/version.mk's VERSION and BUILD (and the model); the vector table carries them too
+    vmk = (Path(__file__).resolve().parent.parent / "firmware/version.mk").read_text()
+    vv, vb = (re.search(r"^%s\s*=\s*(\S+)" % k_, vmk, re.M).group(1) for k_ in ("VERSION", "BUILD"))
+    vr = reply("version")
+    vmaj, vmin, vpat = (int(x_) for x_ in vv.split("."))
+    check("app (v63): 'version' = version.mk's VERSION and BUILD; vector words 10 / 13 hold them",
+          re.fullmatch(r"ok version %s build %s model=\d" % (re.escape(vv), vb), vr) is not None
+          and rd(40) == vmaj << 16 | vmin << 8 | vpat and rd(52) == int(vb), f"{vr!r} {rd(40):#x} {rd(52)}")
+    # v64: screen mirroring: 'fbsum' = 30 FNV-1a checksums of the 8-line bands, 'fb 3 2' = bands 3..4 as base64 RGB565
+    import base64
+    FBA = 0x80000000
+    saved_fb = bytes(mu.mem_read(FBA, 320 * 240 * 2))
+    pat = bytes((i * 7 + 13) & 0xFF for i in range(2 * 8 * 320 * 2))
+    mu.mem_write(FBA + 3 * 8 * 320 * 2, pat)
+    def fnv(b_):
+        h_ = 2166136261
+        for i_ in range(0, len(b_), 4):
+            h_ = ((h_ ^ struct.unpack_from("<I", b_, i_)[0]) * 16777619) & 0xFFFFFFFF
+        return h_
+    fd_ = [reply("fbsum"), reply("fb 3 2")]                  # (v64b: off by default: Settings > USB > Screen sharing)
+    reply("screen_share 1")
+    fbm_ = bytes(mu.mem_read(FBA, 320 * 240 * 2))
+    want = "fbsum " + " ".join(f"{fnv(fbm_[k_ * 5120:(k_ + 1) * 5120]):08x}" for k_ in range(30))
+    fs = reply("fbsum")
+    fr = reply("fb 3 2").split()
+    fe = [reply("fb 29 2"), reply("fb -1 1"), reply("fb 0 0")]
+    check("app (v64): 'fbsum' = the bands' checksums; 'fb 3 2' = bands 3-4's pixels exactly; bad ranges refused",
+          fs == want and fr[:3] == ["fb", "3", "2"] and len(fr) == 4 and base64.b64decode(fr[3]) == pat
+          and all(e_.startswith("err fb") for e_ in fe), f"{fs[:40]!r} {fr[:3]} {fe}")
+    check("app (v64b): screen sharing is off by default: 'fbsum disabled', 'fb' refused",
+          fd_ == ["fbsum disabled", "err fb: Screen sharing is off"], f"{fd_}")
+    reply("screen_share 0")
+    mu.mem_write(FBA, saved_fb)
+    # v66: read-only flash for the Manager's installer: 'flashread <offset> <length>' (base64, streamed in 2048-character
+    # pieces), 'flashcrc <offset> <length>' (CRC-32); through the flash driver; nothing changes in flash
+    import zlib
+    before_ = bytes(flash)
+    fr_ = reply("flashread 4097 5000").split()
+    fx_ = reply("flashread 16777000 216").split()
+    fc_ = reply("flashcrc 70000 300001")
+    fe_ = [reply(c_) for c_ in ("flashread 16777000 217", "flashread 0 0", "flashread 0 65537", "flashread -5 10",
+                                "flashcrc 0 1048577", "flashread 16777216 1", "flashcrc 4294967295 1")]
+    check("app (v66): 'flashread' = the flash's bytes exactly (to its last byte); 'flashcrc' = zlib's CRC-32; "
+          "bad ranges refused; flash unchanged",
+          fr_[:3] == ["flashread", "4097", "5000"] and base64.b64decode("".join(fr_[3:])) == before_[4097:9097]
+          and base64.b64decode("".join(fx_[3:])) == before_[16777000:]
+          and fc_ == f"flashcrc 70000 300001 {zlib.crc32(before_[70000:370001]):08x}"
+          and all(e_.startswith("err flash") for e_ in fe_) and bytes(flash) == before_,
+          f"{fr_[:3]} {fc_!r} {fe_}")
+    # v67: 'datawrite <offset> <len> <crc32>' + raw bytes puts back the pedal's data: only inside the data areas,
+    # 4 KB aligned, <= 16 KB; every differing sector erased, programmed, read back; unchanged ones left alone; a bad
+    # CRC writes nothing; afterwards the settings aren't saved (data_restored) until a restart
+    upa = sym["up"]                                   # struct { int active; u32 len, got, crc, last_ms; int ble; u32 dw; }
+    def datawrite(off_, data_, crc_=None):
+        r_ = reply(f"datawrite {off_} {len(data_)} {zlib.crc32(data_) if crc_ is None else crc_}")
+        if r_ != "ready":
+            return r_
+        mu.mem_write(sym["rx_buf"], data_); wr(upa + 8, len(data_))
+        e_ = call("accept_datawrite"); wr(upa, 0)
+        return bytes(mu.mem_read(e_, 40)).split(b"\0")[0].decode() if e_ else "ok"
+    wr(sym["data_restored"], 0)
+    blk = bytes((i * 13 + 5) & 0xFF for i in range(0x4000))
+    tail = bytes((i * 7 + 1) & 0xFF for i in range(0x2000))
+    st["ops"].clear()
+    d1 = datawrite(0x200000, blk)
+    dr0 = rd(sym["data_restored"])                     # (not the settings sector: no restart needed)
+    d2 = datawrite(0xF59000 - 0x1000, tail)
+    w1 = len(st["ops"]); dr = rd(sym["data_restored"])
+    st["ops"].clear(); d3 = datawrite(0x200000, blk); same = not st["ops"]
+    before_ = bytes(flash)
+    d4 = datawrite(0x204000, blk, zlib.crc32(blk) ^ 1)
+    refused = [datawrite(o_, (blk * 2)[:n_]) for o_, n_ in ((0x40000, 0x1000), (0x180000, 0x1000), (0x20000, 0x1000), (0x0, 0x1000),
+                                                       (0x200800, 0x1000), (0x200000, 0x5000), (0x68F000, 0x2000))]
+    check("app (v67): 'datawrite' puts data back in both data areas (verified), skips unchanged sectors, refuses a bad "
+          "CRC and anything outside the data areas; settings stop saving afterwards",
+          [d1, d2, d3] == ["ok"] * 3 and bytes(flash[0x200000:0x204000]) == blk and bytes(flash[0xF58000:0xF5A000]) == tail
+          and w1 > 0 and dr0 == 0 and dr == 1 and same and d4 == "err datawrite crc" and bytes(flash) == before_
+          and all(x_ == "err datawrite range" for x_ in refused), f"{d1} {d2} {d3} {d4} {refused} {dr}")
+    wr(sym["data_restored"], 0)
+    # v69: long flash work counts as progress for the hang watch (flash_beat), and a hang / fault record never uses
+    # the flash while the interrupted code is inside the flash driver (flash_busy): its commands would mix with those
+    # in progress (a 1 MB flashcrc tripped the watch and corrupted its own read, 2026-12-10)
+    fb0 = rd(sym["flash_beat"]); call("flash_read", 0x200000, BUF, 4096); fb1 = rd(sym["flash_beat"])
+    busy0 = rd(sym["flash_busy"])
+    wr(sym["flash_busy"], 1); st["ops"].clear()
+    mu.mem_write(BUF2, bytes(64))                                  # (an exception frame: thread mode)
+    call("crash_fill", BUF, 1, BUF2, 0); cb = rd(BUF + 27 * 4)     # (crash_rec: code_bad is word 27)
+    call("crash_save", BUF); quiet = not st["ops"]
+    wr(sym["flash_busy"], 0)
+    call("crash_save", BUF); saved = [o_[:2] for o_ in st["ops"]][:1]
+    call("flash_erase_4k", 0xF5A000)
+    check("app (v69): flash reads count as progress for the hang watch; a record made while the flash is in use reads "
+          "and writes nothing (code 'not checked'), and is saved as before when it isn't",
+          fb1 - fb0 == 32 and busy0 == 0 and cb == 0xFFFFFFFF and quiet and saved == [("erase", 0xF5A000)],
+          f"{fb1 - fb0} {busy0} {cb:#x} {quiet} {saved}")
+    reply("chain fixed"); reply("chain " + EIGHT)
+    for k_ in EIGHT.split(","): setf(k_, 1)
+    setf("mod", 0); setf("delay", 0)
+    c0 = reply("chain"); c1 = reply("chain free")
+    check("app (v58): 'chain free' converts: the blocks that were on stay, in order (Mod, Delay off: out)",
+          c0 == "chain fixed " + EIGHT and c1 == "chain free gate,drive,amp,cab,eq,rev" and getf("chain_free") == 1
+          and getf("pos_mod") == -1 and getf("pos_delay") == -1, f"{c0!r} {c1!r}")
+    ad = [s32(call("chain_add", 6, 0)) for _ in range(4)]; m4 = um()
+    a5 = s32(call("chain_add", 2, 0)); m5 = um()
+    check("app (v58): add Delay x4: Delay, Delay 2, Delay 3 (on, at the end), then '3 already'; a second Amp: refused",
+          ad == [6, 14, 15, -1] and "3 already" in m4 and a5 == -1 and "only one" in m5
+          and getf("delay") == 1 and getf("delay2") == 1 and getf("delay3") == 1
+          and reply("chain") == "chain free gate,drive,amp,cab,eq,rev,delay,delay2,delay3", f"{ad} {m4!r} {a5} {m5!r}")
+    more = [s32(call("chain_add", k_, 0)) for k_ in (1, 1, 4, 5)]; m6 = um()
+    c12 = reply("chain")
+    check("app (v58): 12 blocks at most: 'The chain is full'", more == [8, 9, 10, -1] and "full" in m6
+          and len(c12.split(" ")[2].split(",")) == 12, f"{more} {m6!r} {c12!r}")
+    r_ = [reply("chain amp,amp"), reply("chain fuzz"), reply("chain " + ",".join(["gate", "drive", "drive2", "drive3", "amp", "cab", "eq",
+          "eq2", "eq3", "mod", "mod2", "mod3", "rev"]))]
+    check("app (v58): repeated / unknown / 13 blocks: 'err', nothing changes", all(x_.startswith("err chain") for x_ in r_)
+          and reply("chain") == c12, f"{r_}")
+    r1 = reply("chain delay3,gate,amp,rev2")
+    check("app (v58): 'chain delay3,gate,amp,rev2' sets the list; the rest leave (pos -1)",
+          r1 == "ok chain free delay3,gate,amp,rev2" and getf("pos_drive") == -1 and getf("pos_delay3") == 0
+          and getf("pos_rev2") == 3 and rd(sym["chain_len"]) & 0xFF == 4, r1)
+    call("chain_remove", 15); rm = um()
+    check("app (v58): remove Delay 3", reply("chain") == "chain free gate,amp,rev2" and "removed" in rm, rm)
+    # a copy's type: its knobs go to that type's defaults; presets keep the copies, their types and knobs
+    call("chain_add", 6, 0); call("chain_add", 6, 0)                              # Delay, Delay 2
+    call("chain_poll")
+    setf("delay2_k0", 0.123); setf("delay2_type", 2); call("chain_poll"); k0t = getf("delay2_k0")
+    setf("delay2_k1", 0.321); call("chain_poll"); k1 = getf("delay2_k1")
+    check("app (v58): a copy's new type resets its knobs (to the type's defaults); an edit after stays",
+          abs(k0t - 0.123) > 1e-4 and abs(k1 - 0.321) < 1e-6, f"{k0t} {k1}")
+    saved = reply("chain")
+    reply("preset_save 15 Free"); reply("chain clear"); e0 = reply("chain")
+    reply("preset 15"); call("preset_settled"); call("chain_normalize")
+    back = (reply("chain"), getf("delay2_type"), getf("delay2_k1"), getf("delay2"))
+    check("app (v58): 'chain clear' empties it; a preset brings back its free chain, the copy's type and knobs",
+          e0 == "chain free" and back == (saved, 2.0, f32(0.321)[0], 1.0), f"{e0!r} {saved!r} {back}")
+    body = b"Old".ljust(24, b"\0") + b"drive".ljust(16, b"\0") + struct.pack("<f", 0.5)
+    oimg = b"OSPR" + struct.pack("<II", 1, 1) + struct.pack("<I", zlib.crc32(body) & 0xFFFFFFFF) + body
+    o16 = PBASE + 15 * 0x1000
+    flash[o16:o16 + 0x1000] = oimg + b"\xff" * (0x1000 - len(oimg))
+    call("presets_scan"); reply("preset 16"); call("preset_settled"); call("chain_normalize")
+    co = reply("chain")
+    check("app (v58): an older preset (no chain keys) is fixed, the default order, no copies",
+          co == "chain fixed " + EIGHT and getf("delay2") == 0 and getf("pos_delay2") == -1, co)
+    # free -> fixed: the eight come back (those that weren't in it at the end, off); the copies go
+    reply("chain free"); reply("chain rev,delay2,amp"); setf("rev", 1)
+    cf = reply("chain fixed")
+    check("app (v58): 'chain fixed': Reverb, Amp keep their places, the rest after them, off; Delay 2 gone",
+          cf == "chain fixed rev,amp,gate,drive,cab,eq,mod,delay" and getf("gate") == 0 and getf("delay") == 0
+          and getf("rev") == 1 and getf("pos_delay2") == -1, cf)
+    # the UI: an empty free chain shows only the Add tile; Add > Delay adds it and selects it; the DEL button
+    # steps through Delay, Delay 2
+    reply("chain free"); reply("chain clear")
+    pf9 = bytes(mu.mem_read(sym["PF"] + 9, 1)); mu.mem_write(sym["PF"] + 9, b"\0")   # (a press opens, not switches)
+    call("ui_init", sym["ublk"], 17); call("ui_set_presets", sym["ui_p"]); call("ui_set_chain", sym["chain_pos"])
+    mu.mem_write(sym["chain_seen"], struct.pack("<i", -1)); call("chain_poll")
+    call("ui_input", 0, 0, 1); call("ui_input", 1, 0, 0); hs = ustr(); call("ui_input", 1, 0, 0); h0 = ustr()
+    call("ui_input", 0, 1, 0); pk = ustr()
+    call("ui_input", 6, 0, 0); call("ui_input", 0, 1, 0); call("chain_poll"); h1 = ustr()
+    call("ui_input", 1, 0, 0); h2 = ustr()
+    call("chain_add", 6, 0); call("chain_poll")
+    call("ui_block_button", 6, 0); p1 = ustr(); call("ui_block_button", 6, 0); p2 = ustr(); call("ui_block_button", 6, 0); p3 = ustr()
+    call("ui_block_button", 7, 0); nr = um(); call("ui_input", 0, 0, 1)
+    check("app (v58): Home: an empty free chain has the Add tile; it opens the list; Delay is added and selected; "
+          "the Delay button opens Delay 1, then Delay 2, then Delay 1 again; Reverb: not in the chain",
+          hs == "home:scenes" and h0 == "home:add" and pk.startswith("pick:") and h1 == "home:6" and h2 == "home:add"
+          and p1 == "Delay 1:0" and p2 == "Delay 2:0" and p3 == "Delay 1:0" and "not in the chain" in nr,
+          f"{hs} {h0} {pk} {h1} {h2} {p1} {p2} {p3} {nr!r}")
+    # the overload guard: a block switched on that would pass 92 % stays off, and says so; with it off, it goes on
+    reply("chain delay,delay2"); mu.mem_write(sym["PF"] + 9, pf9); mu.mem_write(sym["ovl_pend"], bytes(8))
+    mu.mem_write(sym["preset_cut"], bytes(4))   # (v59h: an earlier preset load left it set; the DSP clears it)
+    setf("delay2", 0); call("ovl_guard", rd(sym["chain_len"]) & 0xFF)
+    mu.mem_write(sym["ovl_load10"], struct.pack("<I", 915)); setf("delay2", 1)
+    call("ovl_guard", rd(sym["chain_len"]) & 0xFF); g1 = getf("delay2"); call("chain_poll"); gm = um()
+    mu.mem_write(sym["ovl_load10"], struct.pack("<I", 500)); setf("delay2", 1)
+    call("ovl_guard", rd(sym["chain_len"]) & 0xFF); g2 = getf("delay2")
+    setf("delay2", 0); call("ovl_guard", rd(sym["chain_len"]) & 0xFF)
+    mu.mem_write(sym["ovl_load10"], struct.pack("<I", 915)); wf(sym["s_ovl_guard"], 0.0); setf("delay2", 1)
+    call("ovl_guard", rd(sym["chain_len"]) & 0xFF); g3 = getf("delay2"); wf(sym["s_ovl_guard"], 1.0)
+    mu.mem_write(sym["ovl_load10"], struct.pack("<I", 0))
+    check("app (v58): overload guard: at 91.5 % a Delay switched on stays off ('Delay 2: kept off, the DSP would be at "
+          "9x %'); at 50 % it goes on; guard off: on", g1 == 0 and "kept off, the DSP would be at 9" in gm and g2 == 1 and g3 == 1,
+          f"{g1} {gm!r} {g2} {g3}")
+    # overload relief: copies too (a kind's last copy first)
+    setf("amp", 0); setf("cab", 0); setf("rev", 0); setf("mod", 0)
+    call("overload_relief"); r1 = (getf("delay"), getf("delay2"))
+    check("app (v58): overload relief switches off a copy too (Delay 2 before Delay)", r1 == (1.0, 0.0), str(r1))
+    # v59: the Preset page (the gear right of the name): name -> gear -> the chain; it shows this preset's rows (Chain
+    # converts); HOME back on the gear; a block button leaves it, and Settings has its own groups again
+    reply("chain free"); reply("chain amp,cab")
+    mu.mem_write(sym["chain_seen"], struct.pack("<i", -1)); call("chain_poll")
+    call("ui_set_preset_page", sym["preset_page"]); call("ui_input", 0, 0, 1)
+    call("ui_input", -9, 0, 0); q0 = ustr(); call("ui_input", 1, 0, 0); q1 = ustr(); call("ui_input", 1, 0, 0); q2 = ustr()
+    call("ui_input", -1, 0, 0); call("ui_input", 0, 1, 0); q3 = ustr()
+    call("ui_input", 0, 1, 0); q4 = reply("chain")                           # the Chain row: Free -> Fixed
+    call("ui_input", 0, 0, 1); q5 = ustr()
+    call("ui_input", 0, 1, 0); call("ui_block_button", 2, 0); q6 = ustr(); call("ui_input", 0, 0, 1)
+    call("ui_sys_button"); q7 = ustr(); call("ui_sys_button")
+    check("app (v59): Home: the preset name, then the gear, then the scenes; the gear opens the Preset page; its Chain "
+          "row converts; HOME back to the gear; a block button leaves it; then SYS opens Settings' group list",
+          (q0, q1, q2, q3, q5, q6, q7) == ("home:preset", "home:gear", "home:scenes", "preset:0", "home:gear", "Amp:0", "settings:0")
+          and q4.startswith("chain fixed"), f"{(q0, q1, q2, q3, q5, q6, q7)} {q4!r}")
+    # v59b: the small "+" before the chain adds at the start, the one after it at the end
+    reply("chain free"); reply("chain amp,cab"); call("chain_poll"); call("ui_input", 0, 0, 1)
+    call("ui_input", -9, 0, 0); call("ui_input", 3, 0, 0); a0 = ustr()
+    call("ui_input", 0, 1, 0); call("ui_input", 6, 0, 0); call("ui_input", 0, 1, 0); call("chain_poll"); c0 = reply("chain")
+    call("ui_input", 3, 0, 0); a1 = ustr()
+    call("ui_input", 0, 1, 0); call("ui_input", 4, 0, 0); call("ui_input", 0, 1, 0); call("chain_poll"); c1 = reply("chain")
+    check("app (v59b): Home: '+' before the chain (add:start) puts Delay first; '+' after it puts EQ last",
+          a0 == "home:add:start" and c0 == "chain free delay,amp,cab" and a1 == "home:add" and c1 == "chain free delay,amp,cab,eq",
+          f"{a0} {c0!r} {a1} {c1!r}")
+    # v59c: the preset list: an empty slot asks "New preset NN": Free chain (empty) / Fixed chain; HOME goes back to
+    # the list on that slot; a pick makes it (the defaults), saves it as "Preset NN", and it is in use
+    for i_ in (40, 41): call("preset_delete", i_)
+    call("presets_scan"); call("ui_input", 0, 0, 1)
+    call("ui_input", -9, 0, 0); call("ui_input", 0, 1, 0); call("ui_input", -200, 0, 0); call("ui_input", 40, 0, 0)
+    call("ui_input", 0, 1, 0); n0 = ustr(); call("ui_input", 0, 0, 1); n1 = ustr()
+    call("ui_input", 0, 1, 0); call("ui_input", 0, 1, 0); n2 = ustr(); nc = reply("chain"); np_ = rd(sym["preset_cur"])
+    nl = reply("presets")
+    call("ui_input", -9, 0, 0); call("ui_input", 0, 1, 0); call("ui_input", 1, 0, 0)
+    call("ui_input", 0, 1, 0); call("ui_input", 1, 0, 0); call("ui_input", 0, 1, 0); fc = reply("chain"); fp = rd(sym["preset_cur"])
+    check("app (v59c): an empty preset: New preset (Free / Fixed); HOME back to the list on it; Free: an empty free "
+          "chain, saved as 'Preset 41', in use; the next one Fixed: the eight",
+          n0 == "pick:0" and n1 == "presets:40" and n2 == "home:preset" and nc == "chain free" and np_ == 40 and "41 Preset 41" in nl
+          and fc == "chain fixed " + EIGHT and fp == 41, f"{n0} {n1} {n2} {nc!r} {np_} {fc!r} {fp}")
+    # v59h: "Remove from chain" on a long block page (EQ: ~20 rows) left the row number in sel, which Home read as a
+    # block id (past the tables: a crash on the next press); now the tile that took its place is selected
+    reply("chain free"); reply("chain amp,eq,cab"); call("chain_poll"); call("ui_input", 0, 0, 1); call("ui_input", 0, 0, 1)
+    call("ui_input", -9, 0, 0); call("ui_input", 5, 0, 0); r0 = ustr()
+    call("ui_input", 0, 1, 0); call("ui_input", 99, 0, 0); r1 = ustr()
+    call("ui_input", 0, 1, 0); call("chain_poll"); r2 = ustr(); rc = reply("chain")
+    call("ui_input", 0, 1, 0); r3 = ustr(); call("ui_input", 0, 0, 1)
+    check("app (v59h): Remove from chain on the EQ's last row: Home on the Cab (its place), the press opens the Cab",
+          r0 == "home:4" and r1.startswith("EQ:") and int(r1.split(":")[1]) >= 10 and r2 == "home:3"
+          and rc == "chain free amp,cab" and r3.startswith("Cab:"), f"{r0} {r1} {r2} {rc!r} {r3}")
+    # v59h: a free chain made fixed by its setting (not the Preset page): the blocks that were out go last, not first
+    setf("chain_free", 0); call("chain_normalize")
+    check("app (v59h): free -> fixed by the setting: amp, cab first (as they were), the rest after",
+          reply("chain") == "chain fixed amp,cab,gate,drive,eq,mod,delay,rev", reply("chain"))
+    for i_ in (40, 41): call("preset_delete", i_)
+    call("presets_scan")
+    # v59: a footswitch's block (Stomp) out of a free chain is unlit, even when its switch is on
+    fsv = {k_: rd(sym[k_]) for k_ in ("s_fs_mode", "s_fs_l", "s_fs_lights")}
+    reply("chain free"); reply("chain amp,cab"); setf("delay", 1)
+    wf(sym["s_fs_mode"], 2.0); wf(sym["s_fs_l"], 8.0); wf(sym["s_fs_lights"], 1.0)
+    l0 = call("fs_lit", 0, 0) & 0xFF
+    reply("chain amp,cab,delay"); l1 = call("fs_lit", 0, 0) & 0xFF
+    for k_, v_ in fsv.items(): wr(sym[k_], v_)
+    check("app (v59): footswitch on Delay (Stomp): unlit while Delay is out of the free chain, lit once it is in", (l0, l1) == (0, 1), f"{l0} {l1}")
+    call("ui_set_preset_page", 0)
+    reply("chain fixed"); reply("chain " + EIGHT); call("chain_poll")
+    call("ui_init", sym["blocks"], 8); call("ui_set_presets", sym["ui_p"]); call("ui_set_chain", sym["chain_pos"])
+    for h in hk:
+        mu.hook_del(h)
+
+    # 8h. v60: the full Dual Stomp's expression pedal (expr.h): which pedal from the unit config; the pedal (ADC IN3)
+    # through its calibration; slot A a volume pedal, B the wah; the button switching them; mapped like a CC (128 / 129),
+    # learnt by moving it, stored with the settings; Calibrate; off / the Lite: nothing
+    mo.clear(); out.clear()
+    hk = [stub("usb_midi_write", grab_midi), stub("usb_write", grab_write)]
+    mu.mem_map(0x60010000, 0x1000)
+    mdl = []
+    for txt in (b"BOOT JME=1", b"BOOT JME=2", b"BOOT JMX=1"):
+        mu.mem_write(0x60010000, txt); call("model_read"); mdl.append(rd(sym["hw_model"]))
+    check("app (v60): the model from the unit config: 'BOOT JME=1' 1, '=2' 2, anything else 0", mdl == [1, 2, 0], f"{mdl}")
+    EV = sym["ex"]
+    cmd("chain fixed"); wf(sym["s_wah_fixed"], 1.0); call("chain_normalize"); setf("wah", 0.0)   # (v60e: the Wah block)
+    G1 = 0x401B8000
+    g1_0 = rd(G1)
+    def pedal(raw, n=40, btn=None):                        # n polls (100 Hz) with the pedal at raw, the button down / up
+        wr(0x400C4020, 1); wr(0x400C4024, raw)
+        if btn is not None:
+            wr(G1, (rd(G1) & ~(1 << 15)) | (0 if btn else 1 << 15))
+        for _ in range(n):
+            call("exp_poll", 0)
+    wr(sym["hw_model"], 2); wf(sym["s_exp_en"], 0.0); call("groups_order"); ng_lite = rd(sym["ngroups"])
+    pedal(960, 5, btn=False); off_lite = (rf(sym["exp_vol"]), getf("wah"))
+    wr(sym["hw_model"], 1); call("groups_order"); ng_dual = rd(sym["ngroups"])
+    wf(sym["s_exp_en"], 1.0); call("groups_order"); ng_dual_off = rd(sym["ngroups"])   # (v62d: Off: still shown there)
+    wf(sym["s_exp_en"], 0.0); call("groups_order")
+    vc = lambda i: struct.unpack("<f", bytes(mu.mem_read(sym["volume_curve"] + 4 * i, 4)))[0]
+    pedal(960); v_heel = rf(sym["exp_vol"]); pedal(3376); v_toe = rf(sym["exp_vol"]); pedal(2168); v_mid = rf(sym["exp_vol"])
+    pedal(100); v_below = rf(sym["exp_vol"]); wah_a = getf("wah")
+    check("app (v60): Settings > Expression pedal shows only on the full Dual Stomp (Auto; v62d: Off too); on the Lite the pedal does "
+          "nothing; there, A unmapped is a volume pedal over the calibrated travel (heel 0, toe full, middle the curve's "
+          "50 %, past the heel 0), no wah",
+          ng_dual == ng_lite + 1 and ng_dual_off == ng_dual and off_lite == (1.0, 0.0) and v_heel == vc(0) and v_toe == vc(100)
+          and v_mid == vc(50) and v_below == vc(0) and wah_a == 0.0,
+          f"{ng_lite} {ng_dual} {ng_dual_off} {off_lite} {v_heel} {v_toe} {v_mid} {v_below} {vc(50)}")
+    wr(sym["hw_model"], 2); pedal(2168, 1, btn=True); wr(sym["hw_model"], 1)   # (the pedal starts with the pin low)
+    pedal(2168, 5, btn=True); held_ = rf(sym["s_exp_slot"])      # (low since the start: held, not a press)
+    pedal(2168, 5, btn=False); pedal(2168, 2, btn=True); early = rf(sym["s_exp_slot"])
+    pedal(2168, 2, btn=True); sl_b = rf(sym["s_exp_slot"])
+    pedal(3376, 40, btn=False); wb = (rf(sym["exp_vol"]), getf("wah"), getf("wah_pos"))
+    pedal(3376, 5, btn=True); pedal(3376, 5, btn=False); sl_a = rf(sym["s_exp_slot"]); va = rf(sym["exp_vol"]); wa_ = getf("wah")
+    setf("wah", 1.0); pedal(3376, 2); sl_m = rf(sym["s_exp_slot"]); setf("wah", 0.0); pedal(3376, 2)
+    check("app (v60, v60e): the button: held from the start is no press; a press (3 reads) switches the Wah block on: "
+          "slot B (its Position follows the pedal, the volume full); again: Wah off, slot A; the Wah switched on "
+          "elsewhere (a preset, MIDI) is slot B too",
+          held_ == 0.0 and early == 0.0 and sl_b == 1.0 and wb == (1.0, 1.0, 1.0) and sl_a == 0.0 and va == vc(100)
+          and wa_ == 0.0 and sl_m == 1.0, f"{held_} {early} {sl_b} {wb} {sl_a} {va} {wa_} {sl_m}")
+    dm0 = getf("delay_mix")
+    r1_ = ccl("cc set g 129 delay_mix"); r2_ = ccl("cc set g 130 delay_mix")
+    setf("wah", 1.0); wp0 = getf("wah_pos"); pedal(3376); m_toe = getf("delay_mix"); w_m = getf("wah_pos") - wp0
+    pedal(960); m_heel = getf("delay_mix"); pedal(2168); m_mid = getf("delay_mix")
+    feed(); setf("delay_mix", 0.3); mo_, _ = feed()
+    check("app (v60): 'cc set g 129 delay_mix' maps slot B (130: refused); then the pedal sets the delay mix over its "
+          "travel (no wah); a change on the pedal sends no MIDI CC for it",
+          r1_ == "ok cc set" and r2_ != "ok cc set" and m_toe == 1.0 and m_heel == 0.0 and abs(m_mid - 0.5) < 0.01
+          and w_m == 0.0 and mo_ == [], f"{r1_} {r2_!r} {m_toe} {m_heel} {m_mid} {w_m} {mo_}")
+    sres = call("settings_save"); simg = bytes(flash[0x00F59000:0x00F5A000])
+    code = struct.pack("<f", float(1 + (100 << 14) + (1 << 21)))
+    wr(sym["nccg"], 0); call("settings_load"); lst_e = ccl("cc")
+    check("app (v60): stored with the settings as '@delay_mix' = 1 + 100 << 14 + 1 << 21 (v55..v59 drop it) and read back",
+          sres == 0 and b"@delay_mix" in simg and code in simg and lst_e == "cc n=1/0 g,129,delay_mix,0,100", f"{sres} {lst_e!r}")
+    ccl("cc clear g")
+    call("ui_input", 0, 0, 1); call("ui_input", 0, 0, 1); call("ui_block_button", 6, 0); call("ui_input", 2, 0, 0)
+    LB = BUF2 + 0x300
+    call("ui_selected", LB, LB + 8); vp = rd(LB); tgt = [k_ for k_, a_ in keyaddr.items() if a_ == vp]
+    setf("wah", 0.0); pedal(960); ccl("cc learn on"); pedal(1400, 10); l_small = rb("cc_learn_on")
+    pedal(2600, 20); l_done = rb("cc_learn_on"); lst_l = ccl("cc"); call("ui_input", 0, 0, 1)
+    check("app (v60): MIDI learn by the pedal: a small move learns nothing; a quarter of its travel maps slot A (128) "
+          "to the selected control (the Delay page's row 2) and learning ends",
+          l_small == 1 and l_done == 0 and len(tgt) == 1 and lst_l == f"cc n=1/0 g,128,{tgt[0]},0,100", f"{l_small} {l_done} {tgt} {lst_l!r}")
+    ccl("cc clear g")
+    cal = lambda: bytes(mu.mem_read(call("act_exp_cal", 1), 48)).split(b"\0")[0].decode()
+    pedal(1200); c1_ = cal(); c2_ = cal(); pedal(3000); c3_ = cal(); lohi = (rf(sym["s_exp_lo"]), rf(sym["s_exp_hi"]))
+    pedal(1200); cal(); cal(); pedal(1300); c4_ = cal(); lohi2 = (rf(sym["s_exp_lo"]), rf(sym["s_exp_hi"]))
+    pedal(1200); v_cal = rf(sym["exp_vol"])
+    check("app (v60): Calibrate: heel (1200), then toe (3000): those are the ends (1200 is now silent); too little "
+          "travel (100) changes nothing",
+          c3_ == "Expression pedal calibrated" and lohi == (1200.0, 3000.0) and c4_.startswith("Too little")
+          and lohi2 == lohi and v_cal == vc(0), f"{c1_!r} {c2_!r} {c3_!r} {lohi} {c4_!r} {lohi2} {v_cal}")
+    wf(sym["s_exp_en"], 1.0); setf("wah", 1.0); wp_ = getf("wah_pos"); pedal(1200, 3); pedal(3000, 3, btn=True); pedal(3000, 3, btn=False)
+    off_ = (rf(sym["exp_vol"]), getf("wah"), getf("wah_pos") - wp_)
+    check("app (v60): Expression pedal Off: the pedal and its button do nothing (volume full, the Wah left as it is)",
+          off_ == (1.0, 1.0, 0.0), f"{off_}")
+    wf(sym["s_exp_en"], 0.0); setf("wah", 0.0); pedal(960, 5)
+    # v60e: the Wah block: first in a fixed chain (Settings > Chain > Wah in fixed chains; off: the eight, as before);
+    # one in a free chain (Home's Add); moving the pedal is no edit of the preset; Delete preset (the Preset page)
+    ch_on = reply("chain"); wf(sym["s_wah_fixed"], 0.0); call("chain_normalize"); ch_off = reply("chain")
+    wf(sym["s_wah_fixed"], 1.0); call("chain_normalize")
+    check("app (v60e): a fixed chain holds the Wah, first; 'Wah in fixed chains' off: the eight, as before",
+          ch_on == "chain fixed wah,gate,drive,amp,cab,eq,mod,delay,rev" and ch_off == "chain fixed gate,drive,amp,cab,eq,mod,delay,rev",
+          f"{ch_on!r} {ch_off!r}")
+    c1 = reply("chain gate,drive,wah,amp,cab,eq,mod,delay,rev"); c2 = reply("chain rev,gate,drive,amp,cab,eq,mod,delay")
+    c3 = reply("chain wah,gate,drive,amp,cab,eq,mod,delay"); c4 = reply("chain gate,drive,amp,cab,eq,mod,delay,rev,drive2")
+    c5 = reply("chain wah,gate,drive,amp,cab,eq,mod,delay,rev")
+    check("app (v60f): 'chain' in a fixed chain may name the Wah; the eight alone keep the Wah's place; eight without "
+          "one of the eight, or a copy: refused",
+          c1 == "ok chain fixed gate,drive,wah,amp,cab,eq,mod,delay,rev" and c2 == "ok chain fixed rev,gate,wah,drive,amp,cab,eq,mod,delay"
+          and c3.startswith("err chain: all 8") and c4.startswith("err chain") and c5.startswith("ok chain fixed wah,"),
+          f"{c1!r} {c2!r} {c3!r} {c4!r}")
+    setf("wah", 1.0); r_sv = reply("preset_save 9 Wah test"); reply("preset 1"); r_ld = reply("preset 9"); call("preset_settled")
+    pedal(960); pedal(3376); ed_w = call("p_edited"); wpos = getf("wah_pos"); setf("delay_mix", 0.71); ed_d = call("p_edited")
+    check("app (v60e): with the Wah on, the pedal moves its Position; that is no edit of the preset (a knob is)",
+          wpos == 1.0 and ed_w == 0 and ed_d == 1, f"{r_sv!r} {r_ld!r} {wpos} {ed_w} {ed_d}")
+    pu = lambda i: bytes(mu.mem_read(sym["preset_used"] + i, 1))[0]
+    pc_ = rd(sym["preset_cur"]); call("act_pp_delete", 1); one = (rd(sym["pp_del"]), pu(8))
+    call("act_pp_delete", 1); call("pp_delete"); gone = (rd(sym["preset_cur"]), pu(8)); m_del = um()
+    check("app (v60e): Preset page > Delete preset: one press arms it (nothing deleted), the second deletes the preset in "
+          "use (no preset loaded after)",
+          pc_ == 8 and one == (0, 1) and gone == (0xFFFFFFFF, 0) and m_del == "Preset 9 deleted", f"{pc_} {one} {gone} {m_del!r}")
+    setf("wah", 0.0); cmd("chain free"); wa1 = call("chain_add", 8, 0); wa2 = call("chain_add", 8, 0); ch_f = reply("chain")
+    cmd("chain fixed")
+    check("app (v60e): Home's Add has the Wah (one in a chain)", wa1 == 17 and wa2 in (-1, 0xFFFFFFFF) and ch_f.startswith("chain free") and "wah" in ch_f,
+          f"{wa1} {wa2} {ch_f!r}")
+    for k_, v_ in (("s_exp_en", 0.0), ("s_exp_slot", 0.0), ("s_exp_lo", 960.0), ("s_exp_hi", 3376.0)):
+        wf(sym[k_], v_)
+    wr(sym["hw_model"], 0); call("groups_order"); wr(G1, g1_0); setf("delay_mix", dm0); feed()
+    for h in hk:
+        mu.hook_del(h)
+
+    # 9. DSP overload: the heaviest block that is on goes off first (Amp, then Cab, then Reverb ...)
+    setf("amp", 1); setf("cab", 1); setf("rev", 0)
+    call("overload_relief"); a1, c1 = getf("amp"), getf("cab")
+    call("overload_relief"); c2 = getf("cab")
+    check("app: overload switches off the Amp first, then the Cab", a1 == 0 and c1 == 1 and c2 == 0, f"{a1} {c1} {c2}")
+    # 8m. v61: the Tiny Stomp (model 3, tiny_setup): its footswitches (GPIO1_14 left, GPIO1_19 right) and knob press
+    # (GPIO1_20) count presses; the Lite's other buttons, whose pins float low on the Tiny, never do; the knob turns on
+    # GPIO1_21 (A) / GPIO1_17 (B), not the Lite's GPIO1_9 / 10; volume from ADC1 IN12; its outputs made outputs, its
+    # inputs inputs; no expression pedal; then everything back as the Lite
+    G1, G2, G3 = 0x401B8000, 0x401BC000, 0x401C0000
+    t_save = [(a_, rd(a_)) for a_ in (G1, G1 + 4, G2, G2 + 4, G3)]
+    bp0 = bytes(mu.mem_read(sym["bt_pin"], 8 * 7))
+    sv0 = {k_: rd(sym[k_]) for k_ in ("bt_used", "enc_a", "enc_b", "vol_ch", "tiny", "hw_model", "bat_ch")}
+    mu.mem_write(0x60010000, b"BOOT JME=3"); call("model_read"); wr(G1 + 4, 0x00200000)   # (GPIO1_21 an output, as the Lite)
+    call("tiny_setup")
+    gd1, gd2 = rd(G1 + 4), rd(G2 + 4)
+    pres = lambda: list(mu.mem_read(sym["bt_presses"], 7))
+    def tick(g1_, n_=10):
+        wr(G1, g1_)
+        for _ in range(n_):
+            call("input_tick")
+    wr(G2, 0); wr(G3, 0)                                   # (the Lite's button pins: low, as they float on the Tiny)
+    tick(0xFFFFFFFF); p0 = pres()
+    tick(0xFFFFFFFF & ~(1 << 14)); tick(0xFFFFFFFF); p1 = pres()
+    tick(0xFFFFFFFF & ~(1 << 19)); tick(0xFFFFFFFF); p2 = pres()
+    tick(0xFFFFFFFF & ~(1 << 20)); tick(0xFFFFFFFF); p3 = pres()
+    tick(0xFFFFFFFF & ~(1 << 9)); tick(0xFFFFFFFF & ~(1 << 10)); tick(0xFFFFFFFF); p4 = pres()   # (the Lite's knob pins)
+    d_ = lambda a_, b_: [(b_[i] - a_[i]) & 0xFF for i in range(7)]
+    wr(sym["enc_steps"], 0)
+    A_, B_ = 1 << 21, 1 << 17
+    for g_ in (A_ | B_, B_, 0, A_):                        # A low (B high recorded), B low, A high: a step clockwise
+        tick(0xFFFFFFFF & ~(A_ | B_) | g_, 1)
+    cw = rd(sym["enc_steps"])
+    for g_ in (A_, 0, B_, A_ | B_):                        # A low (B low recorded), B high, A high: counter-clockwise
+        tick(0xFFFFFFFF & ~(A_ | B_) | g_, 1)
+    ccw = (rd(sym["enc_steps"]) - cw) & 0xFFFFFFFF
+    wr(sym["enc_steps"], 0)
+    for g_ in (0xFFFFFFFF, 0xFFFFFFFF & ~(1 << 9), 0xFFFFFFFF & ~((1 << 9) | (1 << 10)), 0xFFFFFFFF & ~(1 << 10), 0xFFFFFFFF):
+        tick(g_, 1)                                         # (the Lite's knob pins turning: nothing)
+    lite_knob = rd(sym["enc_steps"])
+    wf(sym["s_exp_en"], 2.0); ex_on = call("exp_here"); wf(sym["s_exp_en"], 0.0)
+    check("app (v61): the Tiny Stomp (model 3): left / right footswitch and knob press count (GPIO1_14 / 19 / 20), the "
+          "Lite's other buttons never (pins low), nor its knob pins; the knob turns on GPIO1_21 / 17; volume ADC1 IN12, "
+          "the battery IN7 (v61b); "
+          "outputs GPIO1_10 / 15 / 16, GPIO2_25; inputs 14 / 17 / 19 / 20 / 21 / 23; no expression pedal even if forced on",
+          rd(sym["tiny"]) == 1 and d_(p0, p1) == [1, 0, 0, 0, 0, 0, 0] and d_(p1, p2) == [0, 1, 0, 0, 0, 0, 0]
+          and d_(p2, p3) == [0, 0, 1, 0, 0, 0, 0] and d_(p3, p4) == [0] * 7
+          and cw == 1 and ccw == 0xFFFFFFFF and lite_knob == 0 and rd(sym["vol_ch"]) == 12 and rd(sym["bat_ch"]) == 7
+          and gd1 & 0x00018400 == 0x00018400 and gd1 & 0x00BA4000 == 0 and gd2 >> 25 & 1 and ex_on == 0,
+          f"{d_(p0, p1)} {d_(p1, p2)} {d_(p2, p3)} {d_(p3, p4)} cw {cw} ccw {ccw:#x} lite {lite_knob} gdir {gd1:#x} {gd2:#x} exp {ex_on}")
+    # 8n. v62: knob only (the Tiny): Settings shows Menu after Footswitches, not Buttons / Footswitch lights; Home's
+    # menu icon (after the preset name) opens the menu; a row picked closes it, then does it; a hold is Back (Home: the
+    # menu; a block tile: still moves it); the Name page's hold: Store / Delete letter / Back to the list (on its slot);
+    # Settings > Menu > Footswitches in menus: as on Home (default), left Back / right Home, left Back / right a press
+    call("groups_order"); tgn = [b6gname(g_) for g_ in range(rd(sym["ngroups"]))]
+    call("prefs_apply"); call("ui_set_menu", sym["menu_page"]); call("ui_home_button")
+    call("ui_input", -30, 0, 0); k1 = ustr()               # (v62b: the menu icon first, left of the name)
+    call("ui_input", 0, 1, 0); k2 = ustr()
+    call("ui_input", 1, 0, 0); call("ui_input", 0, 1, 0); kgo = rd(sym["menu_go"])
+    wr(sym["menu_go"], 0); call("ui_home_button"); k3 = ustr()
+    call("menu_do", 1); k4 = ustr()
+    call("ui_input", 0, 1, 0); k5 = ustr()                  # a slot -> the Name page
+    kw = call("ui_wants_hold"); call("ui_hold"); k6 = ustr()
+    call("ui_input", 2, 0, 0); call("ui_input", 0, 1, 0); k7 = ustr()
+    call("ui_hold"); k8 = ustr()                            # the save list: Back -> Home
+    call("ui_hold"); k9 = ustr(); call("ui_hold"); k10 = ustr()   # Home (on the icon): the menu; again: Back
+    call("ui_input", 5, 0, 0); kt = ustr(); call("ui_hold"); k11 = ustr(); call("ui_input", 0, 0, 1); k11b = ustr()
+    call("ui_home_button"); call("menu_do", 0); k12 = ustr()
+    kfs0 = rd(sym["s_ko_fs"]); kfm0 = call("fs_menus", 0)
+    wf(sym["s_ko_fs"], 1.0); fsi(1, 0, 1, 50000); fsi(0, 0, 0, 50100); k13 = ustr()
+    call("menu_do", 0); call("ui_input", 0, 1, 0); fsi(0, 1, 2, 50200); fsi(0, 0, 0, 50300); k14 = ustr()
+    wf(sym["s_ko_fs"], 2.0); call("menu_do", 0); fsi(0, 1, 2, 50400); fsi(0, 0, 0, 50500); k15 = ustr()
+    kfh = call("fs_menus", 0); k16 = ustr()
+    wf(sym["s_ko_fs"], 0.0); call("ui_home_button")
+    # v62b: the Back button: a knob stop above the first row (lists, Settings, the menu, a picker, a block page)
+    call("menu_do", 0); call("ui_input", -1, 0, 0); kb1 = ustr(); call("ui_input", 0, 1, 0); kb2 = ustr()
+    lh0 = rf(sym["s_list_hold"]); wf(sym["s_list_hold"], 0.0); call("prefs_apply")   # (a press opens a list)
+    call("menu_do", 0); call("ui_input", 0, 1, 0); call("ui_input", 0, 1, 0); call("ui_input", -9, 0, 0); kb3 = ustr()
+    call("ui_input", 0, 1, 0); kb4 = ustr(); call("ui_home_button"); wf(sym["s_list_hold"], lh0); call("prefs_apply")
+    call("ui_block_button", 4, 0); call("ui_input", -3, 0, 0); kb5 = ustr(); call("ui_input", 0, 1, 0); kb6 = ustr()
+    call("ui_home_button"); call("ui_input", -30, 0, 0); call("ui_input", 0, 1, 0); call("ui_input", -1, 0, 0)
+    kb7 = ustr(); call("ui_input", 0, 1, 0); kb8 = ustr()
+    call("menu_do", 1); call("ui_input", -9, 0, 0); kb9 = ustr(); call("ui_input", 0, 1, 0); kb10 = ustr()
+    check("app (v62b): knob only: Back, a knob stop above the first row: Settings, a picker, a block page, the menu, the "
+          "save list; pressed: back",
+          kb1 == "settings:back" and kb2 == kt and kb3 == "pick:back" and kb4 == "settings:0.0" and kb5.endswith(":back")
+          and kb6 == "home:4" and kb7 == "menu:back" and kb8 == "home:menu" and kb9 == "save:back" and kb10 == "home:menu",
+          f"{kb1} {kb2} {kb3} {kb4} {kb5} {kb6} {kb7} {kb8} {kb9} {kb10}")
+    call("ui_home_button")
+    check("app (v62): knob only (the Tiny): Settings: Menu after Footswitches, no Buttons / Footswitch lights; Home's menu "
+          "icon opens the menu, a row closes it and does it (Save: the save list); a hold is Back (the Name page: Store / "
+          "Delete letter / Back to the list, on its slot; Home: the menu; a block tile: moves it); Footswitches in "
+          "menus: as on Home by default, left Back / right Home, right a press",
+          tgn[:2] == ["Footswitches", "Menu"] and "Buttons" not in tgn and "Footswitch lights" not in tgn
+          and k1 == "home:menu" and k2 == "menu:0" and kgo == 3 and k3 == "home:menu" and k4.startswith("save:")
+          and k5 == "name:0" and kw == 1 and k6 == "pick:0" and k7 == k4 and k8 == "home:menu" and k9 == "menu:0"
+          and k10 == "home:menu" and kt.startswith("home:") and kt[5:].isdigit() and k11.startswith("move:")
+          and k11b == kt and k12 == "settings:0" and kfs0 == 0 and kfm0 == 0 and k13 == kt
+          and k14 == kt and k15 == "settings:0.0" and kfh == 1 and k16 == "settings:0",
+          f"{tgn[:3]} {k1} {k2} {kgo} {k3} {k4} {k5} {kw} {k6} {k7} {k8} {k9} {k10} {kt} {k11} {k11b} {k12} {kfs0} {kfm0} "
+          f"{k13} {k14} {k15} {kfh} {k16}")
+    mu.mem_write(sym["bt_pin"], bp0)
+    for k_, v_ in sv0.items():
+        wr(sym[k_], v_)
+    for a_, v_ in t_save:
+        wr(a_, v_)
+    call("ble_set_power_pin", G2, 10)
+    tick(rd(G1), 10)
+    call("groups_order"); call("prefs_apply"); call("ui_set_menu", 0); call("ui_home_button")   # (v62: the Lite again)
+    call("ui_input", -30, 0, 0); call("ui_input", 1, 0, 0); kl = ustr(); klh = call("ui_wants_hold")
+    call("ui_sys_button"); klb = [b6gname(g_) for g_ in range(rd(sym["ngroups"]))]; call("ui_input", -1, 0, 0)
+    klbk = ustr(); call("ui_sys_button")
+    check("app (v62): the Lite: no menu icon (the gear or the scenes after the name), no hold on Home's gear, Settings as before "
+          "(Buttons, no Menu), no Back stop", klbk == "settings:0" and kl in ("home:gear", "home:scenes") and klh == 0 and "Buttons" in klb and "Menu" not in klb,
+          f"{kl} {klh} {klb[:4]} {klbk}")
+
+    diff = [i for i in range(0, 0x1000000, 0x1000) if flash[i:i + 0x1000] != FLASH0[i:i + 0x1000]]
+    check("app: presets: nothing outside the writable ranges changed", all(inside(i) for i in diff))
+    check("display (v35): the framebuffer works and the DMA passed its start-up check", fb_on == 1 and rd(sym["lcd_st"]) == 1)
+    check(f"display (v35): after each of {panel['checks']} UI calls the panel equals the framebuffer (only changes "
+          f"sent, by DMA: {panel['dma'][0]} transfers, {panel['dma'][1]} pixels)", panel["checks"] > 100 and not panel["bad"],
+          "; ".join(panel["bad"]))
+    sys.exit(0 if ok else 1)

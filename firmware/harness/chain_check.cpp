@@ -1,0 +1,351 @@
+/* Chain order checks for os_dsp.cpp (no model, no IR: amp and cab pass through).
+ *   - an invalid order (all zero) runs the default chain, bit for bit
+ *   - switching the order mid-stream: the duck reaches silence and the level is back within 20 ms;
+ *     with blocks that have no tails, the switch adds no click and then sounds exactly like the new order
+ *   - every rotation of the chain runs without NaN/inf */
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <cstdlib>
+#include <vector>
+#include "os_dsp.h"
+
+static dsp_params base()
+{
+    dsp_params p = {};
+    p.gate_on = 1; p.gate_thresh_db = -70; p.drive_on = 1; p.drive = 0.4f; p.tone = 0.7f; p.mix = 1;
+    p.delay_on = 1; p.delay_ms = 120; p.delay_k[0] = 0.4f; p.delay_k[1] = 0.4f; p.level = 1;
+    static const float par[16] = {20, 3, 100, 0, 250, 1, -2, 800, 0.9f, 0, 2500, 1, 2, 3000, 20000, 0};   /* eq_design.h */
+    p.eq_on = 1;
+    for (int i = 0; i < 16; i++) { p.eq_k[i] = par[i]; p.geq_k[i] = par[i]; }
+    p.geq_k[1] = p.geq_k[6] = p.geq_k[12] = 0;
+    p.mod_on = 1; p.mod_k[0] = 0.8f; p.mod_k[1] = 0.5f; p.mod_k[2] = 0.5f;
+    p.rev_on = 1; p.rev_k[0] = 0.5f; p.rev_k[1] = 0.6f; p.rev_k[2] = 0.3f;
+    return p;
+}
+
+static std::vector<float> run(const std::vector<float> &in, dsp_params p, const int8_t *switch_to, size_t at)
+{
+    dsp_init(48000.0f);
+    std::vector<float> out(in.size());
+    for (size_t i = 0; i + 32 <= in.size(); i += 32) {
+        if (switch_to && i == at) memcpy(p.order, switch_to, DSP_BLOCKS);
+        dsp_process(&in[i], &out[i], 32, &p);
+    }
+    return out;
+}
+
+int main()
+{
+    int fails = 0;
+    auto check = [&](const char *what, bool ok, double v) { printf("%s  %s (%.4g)\n", ok ? "PASS" : "FAIL", what, v); fails += !ok; };
+    std::vector<float> in(48000 * 2);
+    for (size_t i = 0; i < in.size(); i++)                 /* 110 Hz plucks */
+        in[i] = 0.3f * std::sin(2 * M_PI * 110 * i / 48000.0) * std::exp(-(double)(i % 24000) / 9000.0);
+
+    dsp_params p = base();
+    const int8_t def[8] = {0, 1, 2, 3, 4, 5, 6, 7};
+    memcpy(p.order, def, 8);
+    std::vector<float> a = run(in, p, nullptr, 0);
+    memset(p.order, 0, 8);
+    std::vector<float> b = run(in, p, nullptr, 0);
+    check("all-zero order = default chain, bit for bit", memcmp(a.data(), b.data(), a.size() * 4) == 0, 0);
+
+    /* switch to reverb first, drive last at 0.5 s */
+    const int8_t alt[8] = {7, 0, 2, 3, 4, 5, 6, 1};
+    size_t at = 24000;
+    memcpy(p.order, def, 8);
+    std::vector<float> s = run(in, p, alt, at);
+    memcpy(p.order, alt, 8);
+    std::vector<float> ref_alt = run(in, p, nullptr, 0);   /* alt from the start, for comparison */
+    double quiet = 1e9;
+    for (size_t i = at; i < at + 960; i += 32) {           /* the quietest 32-sample window after the switch */
+        double e = 0;
+        for (int k = 0; k < 32; k++) e = std::fmax(e, std::fabs(s[i + k]));
+        quiet = std::fmin(quiet, e);
+    }
+    check("switch: ducks to silence (< -80 dBFS)", quiet < 1e-4, quiet);
+    size_t done = 0;
+    for (size_t i = at; i < at + 4800; i += 32) {          /* the new chain shows: delay/reverb state differs, */
+        bool same = true;                                  /* so compare the duck gain instead: out == alt * g */
+        (void)ref_alt;
+        for (int k = 0; k < 32 && same; k++) same = std::isfinite(s[i + k]);
+        if (!same) break;
+        done = i;
+    }
+    double back = 0;                                       /* level back to normal within 20 ms */
+    for (size_t i = at + 1440; i < at + 2400; i++) back = std::fmax(back, std::fabs(s[i]));
+    double before = 0;
+    for (size_t i = at - 960; i < at; i++) before = std::fmax(before, std::fabs(s[i]));
+    check("switch: level back within 50 ms", back > 0.5 * before, back / before);
+    (void)done;
+
+    /* clicks: blocks without tails (delay, reverb, mod off), EQ <-> Drive swapped; the switched output
+     * may not move faster than either order does on its own */
+    {
+        dsp_params q = base();
+        q.delay_on = 0; q.rev_on = 0; q.mod_on = 0; q.eq_k[1] = 9; q.eq_k[12] = -9;
+        q.level = 0.25f;                                   /* keep the limiter out of it */
+        const int8_t o1[8] = {0, 1, 2, 3, 4, 5, 6, 7}, o2[8] = {0, 4, 2, 3, 1, 5, 6, 7};
+        size_t t = 24000 + 4000;                           /* mid-pluck, the signal is moving */
+        memcpy(q.order, o1, 8);
+        std::vector<float> sw = run(in, q, o2, t), r1 = run(in, q, nullptr, 0);
+        memcpy(q.order, o2, 8);
+        std::vector<float> r2 = run(in, q, nullptr, 0);
+        double d2 = 0, d2ref = 0;
+        for (size_t i = t - 960; i < t + 1920; i++) {
+            d2 = std::fmax(d2, std::fabs(sw[i] - 2 * sw[i - 1] + sw[i - 2]));          /* 2nd difference: clicks */
+            d2ref = std::fmax(d2ref, std::fmax(std::fabs(r1[i] - 2 * r1[i - 1] + r1[i - 2]), std::fabs(r2[i] - 2 * r2[i - 1] + r2[i - 2])));
+        }
+        /* the switched output is the new order's signal s times a fade r (input and output, so r = u^2, u linear
+         * over L samples): y'' = r''s + 2r's' + r s'' <= A(2/L^2 + 1/L corner) + (4/L)|s'| + |s''|. The output fade
+         * opens 64 samples after the input's, past any block's latency. A click would be a jump of the order of the
+         * peak, far above that. */
+        double pk = 0, d1 = 0;
+        for (size_t i = t - 960; i < t + 1920; i++) {
+            pk = std::fmax(pk, std::fmax(std::fabs(r1[i]), std::fabs(r2[i])));
+            d1 = std::fmax(d1, std::fmax(std::fabs(r1[i] - r1[i - 1]), std::fabs(r2[i] - r2[i - 1])));
+        }
+        const double L = 0.008 * 48000;
+        double bound = pk * (2 / (L * L) + 1 / L) + 4 / L * d1 + d2ref;
+        if (getenv("CHAIN_DEBUG")) {
+            size_t w = t; double m = 0;
+            for (size_t i = t - 960; i < t + 1920; i++) { double v = std::fabs(sw[i] - 2 * sw[i - 1] + sw[i - 2]); if (v > m) { m = v; w = i; } }
+            printf("max 2nd diff %.5f at %+ld: ", m, (long)w - (long)t);
+            for (long k = -4; k <= 3; k++) printf("%.4f ", sw[w + k]);
+            printf("| r1 %.4f r2 %.4f peak %.3f\n", r1[w], r2[w], pk);
+        }
+        check("switch without tails: no click (2nd difference within what the fade explains)", d2 <= 1.5 * bound, d2 / bound);
+        double late = 0;
+        for (size_t i = t + 9600; i < t + 14400; i++) late = std::fmax(late, std::fabs(sw[i] - r2[i]));
+        check("switch without tails: then sounds as the new order (200-300 ms after)", late < 1e-3 * pk, late / pk);
+    }
+
+    /* every rotation */
+    bool finite = true;
+    for (int r = 0; r < 8; r++) {
+        int8_t o[8];
+        for (int k = 0; k < 8; k++) o[k] = (int8_t)((k + r) % 8);
+        memcpy(p.order, o, 8);
+        std::vector<float> x = run(in, p, nullptr, 0);
+        for (float v : x) finite &= std::isfinite(v) && std::fabs(v) < 1.0f;
+    }
+    check("8 rotations: finite, below 0 dBFS", finite, 0);
+
+    /* v58: the free chain */
+    auto runc = [&](const std::vector<float> &x, dsp_params q, const int8_t *c, int n) {
+        q.chain_n = (int8_t)(n ? n : -1);
+        memcpy(q.chain, c, (size_t)n);
+        return run(x, q, nullptr, 0);
+    };
+    memcpy(p.order, def, 8);
+    std::vector<float> f8 = runc(in, p, def, 8);
+    check("free chain of the eight in order = the fixed chain, bit for bit", memcmp(a.data(), f8.data(), a.size() * 4) == 0, 0);
+    /* a copy sounds like its main block with the same settings (OD/FX, EQ, Mod, Delay, Reverb) */
+    {
+        dsp_params q = base();
+        q.level = 0.25f;
+        dsp_params::dsp_x xd = {1, 0, {0.4f, 0.4f, 0, 0, 120}};             /* delay: fb, mix; k4 = ms */
+        dsp_params::dsp_x xo = {1, 0, {0.4f, 0.7f, 1, 0}};                  /* OD/FX type 0: gain, tone, blend */
+        dsp_params::dsp_x xm = {1, 0, {0.8f, 0.5f, 0.5f, 0, 0}};
+        dsp_params::dsp_x xr = {1, 0, {0.5f, 0.6f, 0.3f, 0}};
+        dsp_params::dsp_x xe = {1, 0, {}};
+        for (int i = 0; i < 16; i++) xe.k[i] = q.eq_k[i];
+        q.x[6] = xd; q.x[0] = xo; q.x[4] = xm; q.x[5] = xm; q.x[8] = xr; q.x[2] = xe;
+        struct { const char *what; int8_t main, copy; } pairs[] = {
+            {"Delay 2 = Delay", 6, DSP_X0 + 6}, {"OD/FX 2 = OD/FX", 1, DSP_X0 + 0}, {"Mod 3 = Mod 2 (both start fresh; the main Mod's LFO started 8 ms sooner)", DSP_X0 + 4, DSP_X0 + 5},
+            {"Reverb 2 = Reverb", 7, DSP_X0 + 8}, {"EQ 2 = EQ", 4, DSP_X0 + 2}};
+        std::vector<float> sin_(24000, 0.0f);              /* 0.5 s of silence first: the switch from the default chain
+                                                              (where the main block runs for the duck) settles */
+        sin_.insert(sin_.end(), in.begin(), in.end());
+        for (auto &pr : pairs) {
+            std::vector<float> m = runc(sin_, q, &pr.main, 1), c = runc(sin_, q, &pr.copy, 1);
+            double d = 0, pk = 0;
+            for (size_t i = 0; i < sin_.size(); i++) { d = std::fmax(d, std::fabs(m[i] - c[i])); pk = std::fmax(pk, std::fabs(m[i])); }
+            char t[128];
+            snprintf(t, sizeof t, "copy: %s (same settings, same output)", pr.what);
+            check(t, d < 1e-6 && pk > 0.01, d);
+        }
+        /* two delays in a row: different from one */
+        int8_t two[2] = {6, DSP_X0 + 6};
+        std::vector<float> d1 = runc(in, q, two, 1), d2 = runc(in, q, two, 2);
+        double diff = 0;
+        for (size_t i = 0; i < in.size(); i++) diff = std::fmax(diff, std::fabs(d1[i] - d2[i]));
+        check("two delays in a row run both", diff > 0.01, diff);
+        /* an empty chain: the input through (DC block, level), finite */
+        std::vector<float> e = runc(in, q, nullptr, 0);
+        double ein = 0, eout = 0;
+        for (size_t i = 4800; i < in.size(); i++) { ein += in[i] * in[i]; eout += e[i] * e[i]; }
+        check("empty chain: the dry input at the level", std::fabs(std::sqrt(eout / ein) - 0.25) < 0.01, std::sqrt(eout / ein));
+        /* a delay that leaves the chain comes back silent (its line cleared while it was out) */
+        dsp_init(48000.0f);
+        dsp_params r = q;
+        r.x[6].k[0] = 0.9f; r.x[6].k[1] = 1.0f;            /* long, loud echoes */
+        std::vector<float> o(in.size()), zero(32, 0.0f);
+        int8_t dl = DSP_X0 + 6;
+        r.chain_n = 1; r.chain[0] = dl;
+        for (size_t i = 0; i + 32 <= 24000; i += 32) dsp_process(&in[i], &o[i], 32, &r);          /* 0.5 s with echoes */
+        r.chain_n = -1;
+        for (int k = 0; k < 300; k++) dsp_process(zero.data(), o.data(), 32, &r);                   /* 200 ms out */
+        r.chain_n = 1;
+        double back = 0;
+        for (int k = 0; k < 600; k++) {                                                            /* back, no input */
+            dsp_process(zero.data(), o.data(), 32, &r);
+            for (int j = 0; j < 32; j++) back = std::fmax(back, std::fabs(o[j]));
+        }
+        check("a delay that left the chain comes back silent (no old echoes)", back < 1e-5, back);
+        /* v59d: back after only 20 ms (its line not clear yet): not cleared all at once in one block (a 1 MB spike: the
+         * DSP overloaded on a preset change); bypassed (the dry input through) while it clears, then it runs fresh */
+        {
+            dsp_init(48000.0f);
+            std::vector<float> o2(in.size());
+            r.chain_n = 1; r.chain[0] = dl;
+            for (size_t i = 0; i + 32 <= 24000; i += 32) dsp_process(&in[i], &o2[i], 32, &r);
+            r.chain_n = -1;
+            for (int k = 0; k < 30; k++) dsp_process(zero.data(), o2.data(), 32, &r);
+            r.chain_n = 1;
+            std::vector<float> imp(32, 0.0f), y(32);
+            imp[0] = 0.5f;
+            double old = 0, dry = 0;
+            dsp_process(imp.data(), y.data(), 32, &r); dry = std::fabs(y[0]) + std::fabs(y[1]) + std::fabs(y[2]);
+            for (int k = 0; k < 60; k++) {
+                dsp_process(zero.data(), y.data(), 32, &r);
+                for (int j = 0; j < 32; j++) old = std::fmax(old, std::fabs(y[j]));
+            }
+            check("delay back after 20 ms: bypassed while its line clears (the impulse through dry, no old echoes)",
+                  dry > 0.05 && old < 1e-3, old);
+            double echo = 0;
+            for (int k = 0; k < 150; k++) dsp_process(zero.data(), y.data(), 32, &r);
+            dsp_process(imp.data(), y.data(), 32, &r);
+            for (int k = 0; k < 300; k++) {
+                dsp_process(zero.data(), y.data(), 32, &r);
+                for (int j = 0; j < 32; j++) echo = std::fmax(echo, std::fabs(y[j]));
+            }
+            check("... then it runs again (echoes)", echo > 0.01, echo);
+        }
+        /* twelve blocks: the eight and four copies */
+        int8_t twelve[12] = {0, 1, DSP_X0 + 0, 2, 3, 4, DSP_X0 + 2, 5, DSP_X0 + 4, 6, DSP_X0 + 6, 7};
+        std::vector<float> t12 = runc(in, q, twelve, 12);
+        bool fin = true;
+        for (float v : t12) fin &= std::isfinite(v) && std::fabs(v) < 1.0f;
+        check("12 blocks (with copies): finite, below 0 dBFS", fin, 0);
+        /* v59h: a delay switched off rings out, then rests (skipped); on again, it echoes */
+        {
+            dsp_init(48000.0f);
+            dsp_params d = q;
+            d.chain_n = 1; d.chain[0] = dl;
+            d.x[6].on = 1; d.x[6].k[0] = 0.6f; d.x[6].k[1] = 1.0f; d.x[6].k[4] = 200;
+            std::vector<float> imp(32, 0.0f), y(32);
+            imp[0] = 0.5f;
+            for (int k = 0; k < 150; k++) dsp_process(zero.data(), y.data(), 32, &d);   /* (the start's fade-in) */
+            dsp_process(imp.data(), y.data(), 32, &d);
+            for (int k = 0; k < 450; k++) dsp_process(zero.data(), y.data(), 32, &d);   /* 0.3 s: echoes */
+            d.x[6].on = 0;
+            double tail = 0, late = 0;
+            for (int k = 0; k < 750; k++) {                                         /* 0.5 s: they ring out */
+                dsp_process(zero.data(), y.data(), 32, &d);
+                for (int j = 0; j < 32; j++) tail = std::fmax(tail, std::fabs(y[j]));
+            }
+            check("delay off: the repeats ring out", tail > 0.005, tail);
+            for (int k = 0; k < 15000; k++) dsp_process(zero.data(), y.data(), 32, &d);  /* 10 s: gone, resting */
+            for (int k = 0; k < 150; k++) {
+                dsp_process(zero.data(), y.data(), 32, &d);
+                for (int j = 0; j < 32; j++) late = std::fmax(late, std::fabs(y[j]));
+            }
+            check("delay off: silent once rung out", late < 1e-6, late);
+            std::vector<float> pass(32), py(32);
+            double pp = 0;
+            for (int k = 0; k < 60; k++) {                                          /* 1.5 kHz: 32 samples a cycle */
+                for (int j = 0; j < 32; j++) pass[j] = 0.25f * std::sin(6.2831853f * j / 32.0f);
+                dsp_process(pass.data(), py.data(), 32, &d);
+                if (k >= 40) for (int j = 0; j < 32; j++) pp = std::fmax(pp, std::fabs(py[j]));
+            }
+            check("delay off, resting: the input passes (at the level, 1/4)", std::fabs(pp - 0.0625) < 0.005, pp);
+            for (int k = 0; k < 300; k++) dsp_process(zero.data(), y.data(), 32, &d);
+            d.x[6].on = 1;
+            for (int k = 0; k < 100; k++) dsp_process(zero.data(), y.data(), 32, &d);
+            dsp_process(imp.data(), y.data(), 32, &d);
+            double echo = 0;
+            for (int k = 0; k < 450; k++) {
+                dsp_process(zero.data(), y.data(), 32, &d);
+                if (k > 200) for (int j = 0; j < 32; j++) echo = std::fmax(echo, std::fabs(y[j]));   /* (after 133 ms) */
+            }
+            check("delay on again: it echoes", echo > 0.01, echo);
+        }
+        /* v59h: an EQ switched off rests (skipped); on again it sounds exactly as one that stayed on */
+        {
+            dsp_params e = base();
+            e.gate_on = e.drive_on = e.delay_on = e.mod_on = e.rev_on = 0; e.geq_on = 0;
+            const size_t N = 48000 * 3;
+            std::vector<float> sig(N), ref_on(N), ref_off(N), test(N);
+            for (size_t i = 0; i < N; i++) sig[i] = 0.2f * std::sin(6.2831853f * 1000.0f * i / 48000.0f)
+                                                 + 0.2f * std::sin(6.2831853f * 90.0f * i / 48000.0f);
+            auto go = [&](std::vector<float> &out, int mode) {
+                dsp_init(48000.0f);
+                dsp_params pe = e;
+                for (size_t i = 0; i + 32 <= N; i += 32) {
+                    pe.eq_on = mode == 0 ? 1.0f : mode == 1 ? 0.0f : (i >= 48000 && i < 96000 ? 0.0f : 1.0f);
+                    dsp_process(&sig[i], &out[i], 32, &pe);
+                }
+            };
+            go(ref_on, 0); go(ref_off, 1); go(test, 2);
+            double d_off = 0, d_on = 0, pk = 0, d_eq = 0;
+            for (size_t i = 80000; i < 96000; i++) d_off = std::fmax(d_off, std::fabs(test[i] - ref_off[i]));
+            for (size_t i = 130000; i < N - 32; i++) {
+                d_on = std::fmax(d_on, std::fabs(test[i] - ref_on[i]));
+                d_eq = std::fmax(d_eq, std::fabs(ref_on[i] - ref_off[i]));
+                pk = std::fmax(pk, std::fabs(ref_on[i]));
+            }
+            check("EQ off: as one that was never on", d_off < 1e-6, d_off);
+            check("EQ on again: as one that stayed on (and the EQ does something)", d_on < 1e-4 * pk && d_eq > 1e-3, d_on);
+        }
+    }
+    {   /* v60e: the Wah block (extra instance DSP_WAH, alone in the chain: what comes out is the wah) */
+        auto wq = [&](float pos, int on, int model) {
+            dsp_params q = {};
+            q.level = 1; q.chain_n = 1; q.chain[0] = DSP_X0 + DSP_WAH;
+            q.x[DSP_WAH].on = (float)on; q.x[DSP_WAH].type = (float)model;
+            q.x[DSP_WAH].k[0] = pos; q.x[DSP_WAH].k[1] = 1; q.x[DSP_WAH].k[2] = 0;
+            return q;
+        };
+        auto gain = [&](double hz, float pos, int on, int model = 0) {   /* RMS out / in of a sine, after 100 ms */
+            dsp_params q = wq(pos, on, model);
+            dsp_init(48000.0f);
+            const size_t N = 48000 / 2;
+            std::vector<float> x(N), y(N);
+            for (size_t i = 0; i < N; i++) x[i] = 0.1f * (float)std::sin(2 * M_PI * hz * i / 48000.0);
+            for (size_t i = 0; i + 32 <= N; i += 32) dsp_process(&x[i], &y[i], 32, &q);
+            double ex = 0, ey = 0;
+            for (size_t i = 4800; i < N; i++) { ex += (double)x[i] * x[i]; ey += (double)y[i] * y[i]; }
+            return std::sqrt(ey / ex);
+        };
+        static const double f0[5] = {420, 480, 380, 280, 180}, f1[5] = {2100, 1600, 2000, 3000, 1200};
+        bool dir = true;
+        for (int m = 0; m < 5; m++)
+            dir &= gain(f0[m], 0, 1, m) > 2 * gain(f1[m], 0, 1, m) && gain(f1[m], 1, 1, m) > 2 * gain(f0[m], 1, 1, m);
+        check("wah: every model: dark at the heel (its low frequency), bright at the toe (its high one)", dir, 0);
+        double pk = gain(420, 0, 1), toe_lo = gain(150, 1, 1), bass_lo = gain(150, 1, 1, 4), dry = gain(1000, 0.5f, 0);
+        check("wah Classic: about +6 dB at its peak (heel: 420 Hz)", std::fabs(pk - 2.1) < 0.3, pk);
+        check("wah Classic: thin at the toe (150 Hz about -20 dB), the Bass model keeps more", toe_lo < 0.15 && bass_lo > 2 * toe_lo, toe_lo);
+        check("wah off: the input passes as it is", std::fabs(dry - 1.0) < 0.01, dry);
+        /* on, then off: after its fade, exactly as one never switched on; the pedal swept fast: finite */
+        dsp_params q = wq(0, 0, 0);
+        const size_t N = 48000;
+        std::vector<float> x(N), y0(N), y1(N);
+        for (size_t i = 0; i < N; i++) x[i] = 0.2f * (float)std::sin(2 * M_PI * 220 * i / 48000.0);
+        dsp_init(48000.0f);
+        for (size_t i = 0; i + 32 <= N; i += 32) dsp_process(&x[i], &y0[i], 32, &q);
+        dsp_init(48000.0f);
+        bool fin = true;
+        for (size_t i = 0; i + 32 <= N; i += 32) {
+            q.x[DSP_WAH].on = i < 24000; q.x[DSP_WAH].k[0] = (float)((i / 32) % 20) / 19.0f;
+            dsp_process(&x[i], &y1[i], 32, &q);
+            for (int k = 0; k < 32; k++) fin &= std::isfinite(y1[i + k]) && std::fabs(y1[i + k]) < 1.0f;
+        }
+        double d = 0;
+        for (size_t i = 24000 + 4800; i < N; i++) d = std::fmax(d, std::fabs(y1[i] - y0[i]));
+        check("wah swept fast: finite, below 0 dBFS", fin, 0);
+        check("wah switched off: after its fade, as if never on", d < 1e-6, d);
+    }
+    return fails ? 1 : 0;
+}

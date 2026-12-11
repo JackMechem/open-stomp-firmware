@@ -1,0 +1,107 @@
+/* Open Stomp DSP chain: hardware-independent, shared by the firmware and the desktop harness.
+ * Mono in, mono out, float samples in -1..1, any block size up to DSP_MAX_BLOCK
+ * (the cab only runs on multiples of 32).
+ *
+ * Chain: DC block -> the eight blocks in `order` (default Gate, Drive, Amp, Cab, EQ, Mod, Delay, Reverb)
+ *        -> Output level -> global EQ -> safety limiter. The app loads the NAM model (nam_load) before audio starts.
+ * Every field is read once per block and smoothed inside, so the UI may write them at any time.
+ * On/off flags are floats (0 = off, 1 = on) so the UI treats every control the same way. */
+#pragma once
+#include <stdint.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define DSP_MAX_BLOCK 64
+#define DSP_DELAY_MAX_MS 2000.0f
+#define DSP_BLOCKS 8           /* 0 gate, 1 drive, 2 amp, 3 cab, 4 eq, 5 mod, 6 delay, 7 reverb */
+#define DSP_NX     10          /* v58: extra instances: 2 OD/FX, 2 EQ, 2 Mod, 2 Delay, 1 Reverb; v60e: + the Wah */
+#define DSP_X0     DSP_BLOCKS  /* the first extra instance's id in a chain */
+#define DSP_INST   (DSP_BLOCKS + DSP_NX)
+#define DSP_CHAIN  12          /* the longest free chain */
+#define DSP_XK     16          /* knobs per extra instance (the Parametric EQ's 16) */
+#define DSP_XKIND(i) ((i) < 2 ? 1 : (i) < 4 ? 4 : (i) < 6 ? 5 : (i) < 8 ? 6 : (i) < 9 ? 7 : 8)
+/* v60e: kind 8, the Wah (extra instance 9 only; no main block): type = its model, k[0] position (0 heel .. 1 toe),
+ * k[1] mix, k[2] level (dB) */
+#define DSP_WAH    9
+#define DSP_WAH_MODELS 5
+/* the kind (0..7) of a chain instance */
+#define DSP_KIND(inst) ((inst) < DSP_BLOCKS ? (inst) : DSP_XKIND((inst) - DSP_BLOCKS))
+
+struct dsp_params {
+    float gate_on;           /* 0/1 */
+    float gate_thresh_db;    /* -80..-20 dBFS: closes below this (6 dB hysteresis) */
+    float drive_on;          /* 0/1: off = clean signal (crossfaded) */
+    float drive;             /* 0..1 -> 0..40 dB into the 4x oversampled clipper */
+    float tone;              /* 0..1 -> low-pass 800 Hz .. 16 kHz */
+    float mix;               /* 0..1 dry/driven blend */
+    float amp_on;            /* 0/1: NAM amp (crossfaded); without a loaded model it passes through */
+    float amp_in_db;         /* -24..+24 dB into the model */
+    float amp_out_db;        /* -36..+12 dB after it */
+    float delay_on;          /* 0/1: off stops feeding the delay; the tail rings out */
+    float delay_ms;          /* 20..DSP_DELAY_MAX_MS */
+    float delay_fb;          /* 0..0.9 feedback */
+    float delay_mix;         /* 0..1 echo level */
+    float level;             /* 0..1 output gain (the master volume curve) */
+    /* appended, so older positional initializers leave the cab off */
+    float cab_on;            /* 0/1: cabinet IR after the amp (crossfaded); without an IR it passes through */
+    float cab_level_db;      /* -24..+12 dB after it */
+    float eq_on;             /* 0/1: off = flat (everything glides to flat); the EQ's type and knobs: eq_type, eq_k */
+    float eq_unused[4];      /* (v28's bass / mid / mid Hz / treble; now eq_k) */
+    float mod_on;            /* 0/1: chorus (its mix glides to 0 when off) */
+    float mod_rate_hz;       /* 0.1..5 Hz */
+    float mod_depth;         /* 0..1 */
+    float mod_mix;           /* 0..1 */
+    float rev_on;            /* 0/1: off stops feeding the reverb; the tail rings out */
+    float rev_decay;         /* 0..1 */
+    float rev_tone;          /* 0..1 dark..bright */
+    float rev_mix;           /* 0..1 */
+    int8_t order[DSP_BLOCKS]; /* chain order (block ids); not a permutation of 0..7 (e.g. all 0) = default */
+    float *tap;              /* optional (NULL: none): n samples of the chain's output before the level, through
+                                their own peak limiter (USB recording, independent of the master knob) */
+    float od_type;           /* OD/FX type (od_fx.h): 0 = the drive above (drive/tone/mix), 1..9 stock-style types */
+    float od_k[4];           /* that type's knobs, 0..1, in the UI's order; a type change glides through clean (8 ms) */
+    float eq_type;           /* EQ type (eq_design.h): 0 Parametric, 1 6-band, 2 10-band; a change glides through flat */
+    float eq_k[16];          /* that type's knobs in natural units (eq_design.h, EQ_K) */
+    float geq_on;            /* global EQ (Parametric) after the output level, on the outputs only (not tap) */
+    float geq_k[16];
+    /* v34: the mod / delay / reverb types (fx_types.h) and their knobs in natural units, in the UI's order. The
+     * fields above for them are unused now (mod_rate_hz .. mod_mix, delay_fb, delay_mix, rev_decay .. rev_mix),
+     * except delay_on, delay_ms, mod_on and rev_on. */
+    float mod_type;          /* 0 Chorus, 1 Vibrato, 2 Flanger, 3 Phaser, 4 Uni-Vibe, 5 Tremolo, 6 Rotary, 7 Env filter, 8 Detune */
+    float mod_k[5];
+    float delay_type;        /* 0 Digital, 1 Analog, 2 Tape, 3 Mod, 4 Reverse: k = feedback, mix, then the type's own */
+    float delay_k[4];
+    float rev_type;          /* 0 Room, 1 Hall, 2 Plate, 3 Spring, 4 Shimmer */
+    float rev_k[4];
+    /* v39: the cab's own low and high cut (12 dB/oct, on the IR's output; the EQ engine's cuts, gliding). Off at or
+     * below EQ_LCUT_OFF / at or above EQ_HCUT_OFF; 0 (older callers' zero-filled params) is off too. */
+    float cab_lcut;          /* Hz */
+    float cab_hcut;          /* Hz */
+    /* v58: the free chain. chain_n > 0: the chain is chain[0..chain_n) (block instances: 0..7 the eight blocks above,
+     * DSP_X0 + i the extra instance i; a block not listed doesn't run), instead of order. Extra instances (x[i]):
+     * DSP_XKIND(i) is their kind (1 OD/FX, 4 EQ, 5 Mod, 6 Delay, 7 Reverb), each with its own state; k: the type's
+     * knobs in natural units in the order the main block gets them (OD/FX type 0: gain, tone, blend; a delay: feedback,
+     * mix, its own; then k[4] = the time in ms). A delay, mod or reverb that leaves the chain is cleared while it is
+     * out (a slice per block), so it comes back silent. chain_n -1: an empty chain (0: order, as before v58). */
+    int8_t chain_n;
+    int8_t chain[DSP_CHAIN];
+    struct dsp_x { float on, type; float k[DSP_XK]; } x[DSP_NX];
+    /* v59e: 1 on the first block after the app paused the DSP (silent) to change presets: the new chain at once (no
+     * duck running the old chain with the new values), fading in from silence */
+    int8_t cut;
+};
+
+void dsp_init(float fs);
+/* Clear every block's history and tails (gate, drive, the amp model's history, cab, EQ, mod, delay, reverb) and start
+ * the smoothed controls from silence, keeping the chain order: the next blocks fade in from nothing. Only while
+ * dsp_process is not running (the tuner calls it while the chain is idle). */
+void dsp_reset(void);
+void dsp_process(const float *in, float *out, int n, const struct dsp_params *p);
+/* v59e: the dearest block since the last reset: its cycles (returned) and each instance's (each[0..DSP_INST); each[DSP_INST]:
+ * the rest of dsp_process). Zero on the desktop. */
+uint32_t dsp_prof(uint32_t *each, int reset);
+
+#ifdef __cplusplus
+}
+#endif

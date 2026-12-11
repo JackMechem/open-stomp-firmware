@@ -1,0 +1,23 @@
+[package]
+name = "open-stomp-flash"
+version = "0.1.0"
+edition = "2024"
+description = "Safety-checked flasher for Open Stomp firmware on SORAN Dual Stomp / Dual Stomp Lite / Tiny Stomp pedals"
+license = "MIT OR Apache-2.0"   # (as the Manager and open-stomp-lib, which use it; the rest of this repository is GPL-3.0-only)
+publish = false
+
+[features]
+default = ["backup"]
+# Reading the pedal's flash through its stock firmware (MIDI framing from open-stomp-lib, encode/decode only).
+backup = ["dep:open-stomp"]
+
+[dependencies]
+# (to build against a local checkout instead: [patch."https://github.com/JackMechem/open-stomp-lib"] in the
+# workspace that uses this crate, as the Manager does)
+open-stomp = { git = "https://github.com/JackMechem/open-stomp-lib", branch = "main", default-features = false, optional = true }
+
+[profile.dev]
+opt-level = 2          # the update-loader model replays 16 MB of flash: unoptimised it takes seconds per check
+
+[profile.release]
+debug = false

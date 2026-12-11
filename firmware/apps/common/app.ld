@@ -1,0 +1,41 @@
+/* Custom app (custom-only layout, v32): stored at flash 0x60040000 in place of the stock app; the boot program copies
+ * 0x3F000 bytes from there to ITCM 0 and calls the reset vector (analysis/boot/README.md "App contract"). */
+MEMORY
+{
+    ITCM (rwx) : ORIGIN = 0x00000000, LENGTH = 0x3F000
+    DTCM (rw)  : ORIGIN = 0x20000000, LENGTH = 0x40000
+    OCRAM (rw) : ORIGIN = 0x20200000, LENGTH = 0x40000
+    SDRAM (rw) : ORIGIN = 0x80100000, LENGTH = 0x01F00000  /* 32 MB at 0x80000000 (BR0); the first 1 MB: framebuffer */
+    RES (r)    : ORIGIN = 0x600C0000, LENGTH = 0x40000     /* v48: read in place (XIP). v68: after both app slots (the
+                                                             one file for every model holds the app at 0x60040000 and
+                                                             again at 0x60080000, mkupdate solo); stock tables there */
+}
+ENTRY(reset_handler)
+SECTIONS
+{
+    .vectors : { KEEP(*(.vectors)) } > ITCM
+    .text : { *(.text*) *(.rodata*) . = ALIGN(4); } > ITCM
+    .res : { KEEP(*(.res.hdr)) *(.res*) . = ALIGN(4); } > RES     /* v48: the fonts' pixels (lcd_text.c) */
+    .init_array : {
+        __init_array_start = .;
+        KEEP(*(SORT(.init_array.*))) KEEP(*(.init_array))
+        __init_array_end = .;
+    } > ITCM
+    .data : { __data_start = .; *(.data*) . = ALIGN(4); __data_end = .; } > DTCM AT > ITCM
+    __data_load = LOADADDR(.data);
+    .bss (NOLOAD) : { __bss_start = .; *(.bss*) *(COMMON) . = ALIGN(4); __bss_end = .; } > DTCM
+    /* (the controller's queue heads first: they need 2 KB alignment, which after the others left a 1 KB hole) */
+    .usbram (NOLOAD) : { __usbram_start = .; *dcd_ci_hs.o(.usbram*) *(.usbram*) . = ALIGN(4); __usbram_end = .; } > OCRAM
+    .ocram (NOLOAD) : { . = ALIGN(8); *(.ocram*) . = ALIGN(4); } > OCRAM
+    .sdram (NOLOAD) : { . = ALIGN(8); *(.sdram*) . = ALIGN(4); } > SDRAM     /* not zeroed: users clear what they use */
+    .tuner 0x80200000 (NOLOAD) : { *(.tuner*) . = ALIGN(4); } > SDRAM     /* v39: its own 1 MB (MPU region 11, write-back) */
+    .looper 0x80400000 (NOLOAD) : { *(.looper*) } > SDRAM     /* v45: 28 MB to the end (MPU regions 12..14, write-back) */
+    __image_end = LOADADDR(.data) + SIZEOF(.data);
+    /DISCARD/ : { *(.ARM.exidx*) *(.ARM.attributes) *(.comment) }
+    __stack_top = ORIGIN(DTCM) + LENGTH(DTCM);
+    ASSERT(__bss_end + 0x6000 <= __stack_top, "DTCM: less than 24 KB left for the stack (stack margin)")
+    ASSERT(ADDR(.sdram) + SIZEOF(.sdram) <= 0x80200000, ".sdram: past its 1 MB (MPU region 9)")
+    ASSERT(SIZEOF(.tuner) <= 0x100000, ".tuner: past its 1 MB (MPU region 11)")
+    ASSERT(SIZEOF(.looper) <= 0x1C00000, ".looper: past the SDRAM's end")
+    ASSERT(__usbram_start == 0x20200000 && __usbram_end <= 0x20202000, "USB DMA buffers: the first 8 KB of OCRAM (uncached, main.c perf_apply)")
+}

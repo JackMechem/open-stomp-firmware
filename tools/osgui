@@ -1,0 +1,4 @@
+#!/bin/sh
+# Launch the Open Stomp test GUI with a Python that has Tk (NixOS).
+exec nix shell --impure --expr 'with import <nixpkgs> {}; python3.withPackages (p: [p.tkinter])' \
+  --command python3 -I "$(dirname "$(readlink -f "$0")")/osgui.py" "$@"
