@@ -351,8 +351,13 @@ Every type has **Time** (20 to 2000 ms), **Feedback**, **Mix** and **Tap note**.
 | **Mod** | **Rate** (0.1 to 3 Hz, default 0.8 Hz), **Depth** (50 %) | The repeats are chorused. |
 | **Reverse** | (none) | The repeats play backwards. Time is the length of each reversed piece; two read heads cross-fade so the pieces join smoothly. |
 
-**Trails.** Switched off, the delay stops taking in new sound but lets the repeats it has ring out. Changing scene
-or switching it back on doesn't cut them.
+**Trails.** Switched off, the delay stops taking in new sound but lets the repeats it has ring out. Switching it back
+on doesn't cut them.
+
+- **Changing scene** loads nothing, so the repeats always ring on, even when the new scene switches the delay off.
+- **Changing preset** goes silent for a moment while the new preset loads. After that, the old repeats carry on if
+  the new preset's chain has that Delay, whether it is on or off there; they are gone if its chain doesn't have it.
+  A Fixed chain always has the Delay, so you can hear the last preset's repeats for a moment after the gap.
 
 **Changing the time** (the knob, a tap, a scene) glides to the new time instead of jumping, so there are no
 clicks; on Tape it glides slowly and bends the pitch. Changing the type fades the old repeats out over 10 ms.
@@ -393,8 +398,13 @@ signal stays at full level.
 
 **Pre-delay** (Hall and Plate, 0 to 99 ms) is a gap before the reverb starts, so your notes stay clear in front of it.
 
-**Trails.** Switched off, the reverb stops taking in new sound and lets its tail ring out. **Changing the type**
-fades the old one out (10 ms) and starts the new one empty.
+**Trails.** Switched off, the reverb stops taking in new sound and lets its tail ring out.
+
+- **Changing scene** loads nothing, so the tail always rings on, even when the new scene switches the reverb off.
+- **Changing preset** goes silent for a moment while the new preset loads. After that, the tail carries on only if
+  the new preset has that Reverb switched on; if it's off or not in the chain, the tail is gone.
+
+**Changing the type** fades the old one out (10 ms) and starts the new one empty.
 
 **In the chain.** Up to 2 Reverbs in a Free chain. A Fixed chain starts with the Reverb last. Off in a new preset. MIDI CC
 87 switches the first one.

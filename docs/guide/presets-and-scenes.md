@@ -15,6 +15,10 @@ through presets with the footswitches in Presets mode, and with MIDI.
 
 Unsaved changes are lost when you load another preset. The **\*** after the name warns you.
 
+Loading a preset goes silent for a moment while it loads, then the new sound fades in. Delay repeats and reverb
+tails from the last preset may carry on after the gap, depending on the new preset's chain: see the trails in
+[Delay](blocks.md#delay) and [Reverb](blocks.md#reverb) (under **More about**). Scenes switch without any gap.
+
 **Saving and renaming.**
 
 1. Press SAVE (or **Save / rename** on the Preset page). The **Save to** list opens on the current slot.
