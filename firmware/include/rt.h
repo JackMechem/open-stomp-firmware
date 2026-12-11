@@ -2,7 +2,25 @@
 #pragma once
 #include <stdint.h>
 
+#ifdef OS_SIM                     /* the browser demo (sim/): the registers are the simulator's */
+volatile uint32_t *sim_reg(uint32_t a);
+const volatile char *sim_xip(uint32_t a);
+#define REG32(a) (*sim_reg((uint32_t)(a)))
+#define FLASH_XIP(a) sim_xip((uint32_t)(a))
+static inline void irq_off(void) {}
+static inline void irq_on(void) {}
+static inline void irq_start(void) {}
+static inline uint32_t irq_save(void) { return 0; }
+static inline void irq_restore(uint32_t pm) { (void)pm; }
+#else
 #define REG32(a) (*(volatile uint32_t *)(a))
+#define FLASH_XIP(a) ((const volatile char *)(a))           /* flash, read in place */
+static inline void irq_off(void) { __asm volatile("cpsid i" ::: "memory"); }
+static inline void irq_on(void) { __asm volatile("cpsie i" ::: "memory"); }
+static inline void irq_start(void) { __asm volatile("cpsie i"); }   /* (interrupts on, once, at start) */
+static inline uint32_t irq_save(void) { uint32_t pm; __asm volatile("mrs %0, primask\n cpsid i" : "=r"(pm) :: "memory"); return pm; }
+static inline void irq_restore(uint32_t pm) { __asm volatile("msr primask, %0" :: "r"(pm) : "memory"); }
+#endif
 
 /* GPIO (DR reads the pin level for inputs; DR_SET/DR_CLEAR change only the given bits). */
 #define GPIO1_BASE 0x401B8000u

@@ -25,7 +25,7 @@ static struct {
 
 __attribute__((noipa)) static void model_read(void)   /* (noipa: tests) */
 {
-    const volatile char *p = (const volatile char *)0x60010000u;   /* (flash, read in place) */
+    const volatile char *p = FLASH_XIP(0x60010000u);         /* (flash, read in place) */
     static const char k[] = "BOOT JME=";
     hw_model = 0;
     for (int i = 0; i < 9; i++) if (p[i] != k[i]) return;

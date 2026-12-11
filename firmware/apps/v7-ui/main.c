@@ -909,10 +909,10 @@ __attribute__((noipa)) static int chain_normalize(void)
         changed |= k >= chain_len || chain_list[k] != o[k];
     }
     if (changed) {
-        __asm volatile("cpsid i" ::: "memory");
+        irq_off();
         for (int k = 0; k < n; k++) chain_list[k] = o[k];
         chain_len = n;
-        __asm volatile("cpsie i" ::: "memory");
+        irq_on();
     }
     return changed;
 }
@@ -2878,10 +2878,9 @@ static uint32_t fs_lhold_at;
 __attribute__((noipa)) static int loop_do(int cmd)         /* a looper command (noipa: tests call it) */
 {
     while (looper_poll(&LP, 0)) { }                      /* (a dropped overdub to put back; stopped, a layer to finish) */
-    uint32_t pm;
-    __asm volatile("mrs %0, primask\n cpsid i" : "=r"(pm) :: "memory");
+    uint32_t pm = irq_save();
     int r = looper_cmd(&LP, cmd);
-    __asm volatile("msr primask, %0" :: "r"(pm) : "memory");
+    irq_restore(pm);
     return r;
 }
 static void loop_hold(int a)                               /* a looper footswitch held */
@@ -3210,7 +3209,7 @@ int main(void)
     audio_start_block(BLOCK);
     usb_init();
     ble_init();
-    __asm volatile("cpsie i");
+    irq_start();
     uint32_t t0 = DWT_CYCCNT;
     while ((uint32_t)(DWT_CYCCNT - t0) < 1000u * CYCLES_PER_MS) { main_beat++; usb_task(); }   /* codecs settle, outputs off */
     if (!tiny) GPIO_DR_SET(OUT_EN_PORT) = OUT_EN_BITS;     /* (the Tiny Stomp's outputs: tiny_setup) */
@@ -3274,9 +3273,9 @@ int main(void)
         if (ms - last_in >= 10) {                                   /* inputs, 100 Hz */
             last_in = ms;
             if (bt_ticks == bt_ticks_seen) {                        /* the audio interrupt isn't sampling: here */
-                __asm volatile("cpsid i" ::: "memory");
+                irq_off();
                 bt_sample();
-                __asm volatile("cpsie i" ::: "memory");
+                irq_on();
             }
             bt_ticks_seen = bt_ticks;
             int k = adc_read(vol_ch) >> 4;
@@ -3301,9 +3300,9 @@ int main(void)
                 lit &= !tun_on;
                 if (!tiny) led(mod_btn[i].lport, mod_btn[i].lbit, mod_btn[i].lhigh ? lit : !lit);
             }
-            __asm volatile("cpsid i" ::: "memory");
+            irq_off();
             int turn = enc_steps; enc_steps = 0;
-            __asm volatile("cpsie i" ::: "memory");
+            irq_on();
             if (s_knob_rev > 0.5f) turn = -turn;                         /* Settings > Controls > Knob direction */
             /* edit knob press: on Home a hold picks up a block, so there the press counts on release */
             int press = 0;
@@ -3435,9 +3434,9 @@ int main(void)
             for (int c = 0; c < AUDIO_CH; c++) if (s.peak[c] > pk4[c]) pk4[c] = s.peak[c];
             if (s.dsp_cycles_max > dmax) dmax = s.dsp_cycles_max;
             ovl_load10 = (uint32_t)((uint64_t)s.dsp_cycles_max * 1000u / period);   /* v58: the overload guard's */
-            __asm volatile("cpsid i" ::: "memory");          /* (v59h: the guard adds to ovl_pend[1] in the interrupt) */
+            irq_off();          /* (v59h: the guard adds to ovl_pend[1] in the interrupt) */
             ovl_pend[0] = ovl_pend[1]; ovl_pend[1] = 0.0f;
-            __asm volatile("cpsie i" ::: "memory");
+            irq_on();
             ui_footer(db10(s.peak[0]), (int)((uint64_t)s.dsp_cycles * 1000u / period));
             info_dsp = (int)((uint64_t)s.dsp_cycles * 1000u / period);
             if (info_dsp > info_dsp_max) info_dsp_max = info_dsp;
