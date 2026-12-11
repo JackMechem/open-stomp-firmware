@@ -34,6 +34,10 @@ FX = 0x402A8000                  # FlexSPI
 FBA = 0x80000000                 # the framebuffer the UI draws into (RGB565)
 STOP = 0x3FF00
 BUF, SCR = 0x20230000, 0x20238000
+# The slots ("Model | Variant" makes a pack, as Open Stomp Manager names them): made-up names, not real gear's.
+NAM_NAMES = ("Brit Crunch | Edge", "Brit Crunch | Drive", "US Clean", "Bass Stack | Clean", "Bass Stack | Grit",
+             "High Gain")
+IR_NAMES = ("4x12 Vintage | Close", "4x12 Vintage | Room", "2x12 Open Back", "8x10 Bass")
 
 
 class Pedal:
@@ -67,6 +71,12 @@ class Pedal:
         mu.hook_add(UC_HOOK_MEM_READ, self._read, begin=FX, end=FX + 0x17F)
         mu.hook_add(UC_HOOK_MEM_WRITE, self._write, begin=FX, end=FX + 0x400)
         mu.hook_add(UC_HOOK_CODE, lambda uc, a, s, d: uc.emu_stop(), begin=STOP, end=STOP)
+        self.usb_host = False
+        self.usb_biggest = 0                                  # the longest single write (the reply buffer's use)
+        self.usb_out = bytearray()                            # what the firmware writes to USB (tools/pedal_pty.py)
+        for name, fn in (("usb_write", self._usb_write), ("usb_connected", self._usb_connected)):
+            at = self.sym[name] & ~1                          # (hooks first: later ones miss code already translated)
+            mu.hook_add(UC_HOOK_CODE, fn, begin=at, end=at)
         import thumb_it  # (Unicorn's IT-block bug: tests/thumb_it.py)
         thumb_it.install(mu, elf, default=False)
         for i in range((self.sym["__init_array_end"] - self.sym["__init_array_start"]) // 4):
@@ -109,6 +119,16 @@ class Pedal:
         if name not in self.sym:
             sys.exit(f"the firmware has no {name}() any more: update tools/guide_screens.py")
         return self.call_addr(self.sym[name], *args)
+
+    def _usb_write(self, uc, a, size, d):                  # usb_write(s): kept, and returned from
+        raw = bytes(uc.mem_read(uc.reg_read(UC_ARM_REG_R0), 4096))
+        self.usb_out += raw[:raw.index(0)]
+        self.usb_biggest = max(self.usb_biggest, raw.index(0))
+        uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
+
+    def _usb_connected(self, uc, a, size, d):              # usb_connected(): only for tools/pedal_pty.py
+        uc.reg_write(UC_ARM_REG_R0, int(self.usb_host))
+        uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
 
     def _read(self, uc, acc, a, size, v, d):
         st = self.st
@@ -198,6 +218,7 @@ class Pedal:
         self.call("bind_init")
         self.call("settings_defaults")
         self.call("presets_scan")
+        self.call("settings_load")
         self.call("groups_order")
         self.call("cc_rows_build")
         self.call("ublk_build")
@@ -218,12 +239,10 @@ class Pedal:
     def slots(self, nam_path):
         """Amp models and cab IRs, as Open Stomp Manager saves them ("Model | Variant" makes a pack)."""
         o = json.loads(Path(nam_path).read_text())
-        for i, name in enumerate(("Brit Crunch | Edge", "Brit Crunch | Drive", "US Clean", "Bass Stack | Clean",
-                                  "Bass Stack | Grit", "High Gain")):
+        for i, name in enumerate(NAM_NAMES):
             blob, _, loud, _ = nam2os.build_blob(o, name)
             self.save_slot(nam2os.SLOT_KIND_NAM, i, nam2os.slot_image(nam2os.SLOT_KIND_NAM, blob, name, loud))
-        for i, (name, tone) in enumerate((("4x12 Vintage | Close", 0.86), ("4x12 Vintage | Room", 0.9),
-                                          ("2x12 Open Back", 0.8), ("8x10 Bass", 0.84))):
+        for i, (name, tone) in enumerate(zip(IR_NAMES, (0.86, 0.9, 0.8, 0.84))):
             n = 2048                                          # a decaying, filtered click: enough to load and show
             h = [(tone ** (k / 8)) * math.cos(k * 0.7) for k in range(n)]
             blob = b"OSIR" + struct.pack("<IIf", 1, n, 48000.0) + struct.pack(f"<{n}f", *h)
