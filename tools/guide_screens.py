@@ -1,86 +1,293 @@
 #!/usr/bin/env python3
-"""Pictures of the pedal's screen for the user guide (docs/guide/images), drawn by the real UI code.
+"""Pictures of the pedal's screen for the user guide (docs/guide/images), from the real firmware.
 
-    cd firmware && nix develop -c python3 -I ../tools/guide_screens.py           # write the images
-    cd firmware && nix develop -c python3 -I ../tools/guide_screens.py --check   # CI: are they up to date?
+    cd firmware && nix develop -c sh -c 'make OUT=build build/v7-ui.bin && python3 -I ../tools/guide_screens.py'
+    ... python3 -I ../tools/guide_screens.py --check     # CI: are they up to date?
 
-It builds the screen preview (firmware/harness/ui_preview: ui/ui.c drawing into a framebuffer, driven by scripted
-knob and button events), runs it, and saves the states listed in SCREENS as PNGs at twice the screen's 320 x 240.
-The PNGs are written by this script (zlib, no metadata), so the same code always gives the same bytes. The preview's
-presets, models and IRs are made up, and so is its Settings group list: don't take a picture of that one.
+It runs the firmware itself (firmware/build/v7-ui.elf, the ARM build) in the emulator the tests use (Unicorn, with
+the flash chip modelled), starts it the way main() does, so every setting is at its default, and then uses the pedal
+as a player would: presets made with the USB commands, the knob and the buttons through the UI's own input calls.
+After each step it reads the framebuffer the UI draws into and saves it as a PNG at twice the screen's 320 x 240.
+The PNGs are written by this script (zlib, no metadata), so the same firmware always gives the same bytes. The NAM
+model in the slots is open-stomp-lib's test model (tests/test_nam.sh), under made-up names; the IRs are made up.
 """
-import os
+import json
+import math
 import struct
 import subprocess
 import sys
-import tempfile
 import zlib
+from pathlib import Path
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-FW = os.path.join(ROOT, "firmware")
-OUT = os.path.join(ROOT, "docs", "guide", "images")
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(ROOT / "tests"))
+import nam2os  # noqa: E402
+import nuxdfu  # noqa: E402
 
-# the guide's name <- the preview's state (harness/ui_preview.c)
-SCREENS = {
-    "home": "01-home",
-    "home-block-selected": "02-home-od-selected",
-    "home-name-selected": "07-home-name-selected",
-    "home-moving": "13-move",
-    "home-scene-3": "s2-home-scene-3-lit",
-    "home-free-6": "h5-free-6",
-    "home-free-12": "h8-free-12-selected",
-    "home-free-empty": "h1-free-empty",
-    "add-block-list": "h3-free-add-list",
-    "odfx-page": "03-odfx-page",
-    "odfx-editing": "04-odfx-editing-gain",
-    "amp-page": "06-amp-page",
-    "cab-page": "g1-cab-cuts",
-    "eq-parametric": "e1-eq-parametric",
-    "eq-graphic10": "e5-eq-graphic10",
-    "mod-detune": "f2-mod-envelope-filter",
-    "delay-tape": "f3-delay-tape",
-    "reverb-shimmer": "f4-reverb-shimmer",
-    "global-eq": "e8-global-eq",
-    "presets": "08-presets",
-    "save-list": "09-save",
-    "name-page": "10-name",
-    "preset-page": "p2-preset-page",
-    "mode-presets": "t1-home-mode-presets",
-    "mode-stomp": "t4-home-mode-stomp",
-    "tuner": "u2-tuner-E1-in-tune",
-    "tuner-flat": "u3-tuner-A1-flat",
-    "looper-recording": "x2-looper-recording",
-    "looper-playing": "x3-looper-playing",
-    "drums": "y1-drums-page-rock",
-    "drums-blues": "y3-drums-blues-12-8",
-    "tiny-home": "k1-menu-icon-selected",
-    "tiny-menu": "k2-menu",
-    "theme-midnight": "t0-Midnight",
-    "theme-graphite": "t1-Graphite",
-    "theme-ocean": "t2-Ocean",
-    "theme-forest": "t3-Forest",
-    "theme-ember": "t4-Ember",
-    "theme-violet": "t5-Violet",
-    "theme-amber-terminal": "t6-Amber-Terminal",
-    "theme-slate": "t7-Slate",
-}
+from elftools.elf.elffile import ELFFile  # noqa: E402
+from unicorn import UC_ARCH_ARM, UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE, UC_MODE_MCLASS, UC_MODE_THUMB, Uc, UcError  # noqa: E402
+from unicorn.arm_const import UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_R0, UC_ARM_REG_SP, UC_CPU_ARM_CORTEX_M7  # noqa: E402
+
+OUT = ROOT / "docs" / "guide" / "images"
+FX = 0x402A8000                  # FlexSPI
+FBA = 0x80000000                 # the framebuffer the UI draws into (RGB565)
+STOP = 0x3FF00
+BUF, SCR = 0x20230000, 0x20238000
 
 
-def read_ppm(path):
-    with open(path, "rb") as f:
-        data = f.read()
-    parts = data.split(maxsplit=4)
-    if parts[0] != b"P6" or parts[3] != b"255":
-        raise SystemExit(f"{path}: not an 8-bit P6 PPM")
-    w, h = int(parts[1]), int(parts[2])
-    return w, h, parts[4][: w * h * 3]
+class Pedal:
+    """The firmware in the emulator, started as main() starts it (no audio, no USB: the UI, the presets, the flash)."""
+
+    def __init__(self, elf_path, nam_path, tiny=False):
+        elf = ELFFile(open(elf_path, "rb"))
+        tab = elf.get_section_by_name(".symtab")
+        self.sym = {s.name: s["st_value"] for s in tab.iter_symbols()}
+        self.size = {s.name: s["st_size"] for s in tab.iter_symbols()}
+        self.flash = bytearray(nuxdfu.stand_in())
+        mu = self.mu = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
+        mu.ctl_set_cpu_model(UC_CPU_ARM_CORTEX_M7)
+        for base, size in ((0, 0x40000), (0x20000000, 0x40000), (0x20200000, 0x80000), (0x40000000, 0x10000000),
+                           (0xE0000000, 0x100000), (0x9C000000, 0x100000), (0x80000000, 0x200000),
+                           (0x80400000, 0x1C00000), (0x600C0000, 0x40000), (0x80200000, 0x100000)):
+            mu.mem_map(base, size)
+        for seg in elf.iter_segments():
+            if seg["p_type"] == "PT_LOAD" and seg["p_filesz"]:
+                mu.mem_write(seg["p_paddr"], seg.data())
+        for sec in elf.iter_sections():
+            if sec.name == ".data":
+                mu.mem_write(sec["sh_addr"], sec.data())
+            if sec.name in (".bss", ".usbram"):
+                mu.mem_write(sec["sh_addr"], bytes(sec["sh_size"]))
+        mu.mem_write(0xE000ED88, struct.pack("<I", 0xF << 20))
+        self.st = {"lut": list(struct.unpack_from("<64I", self.flash, 0x80)), "unlocked": False, "key": False,
+                   "wel": False, "rx": bytearray(), "need": 0, "tx": bytearray(), "prog": None, "cyc": 0}
+        mu.mem_write(STOP, b"\x00\xbf\x00\xbf")
+        mu.hook_add(UC_HOOK_MEM_READ, self._read, begin=0xE0001004, end=0xE0001007)
+        mu.hook_add(UC_HOOK_MEM_READ, self._read, begin=FX, end=FX + 0x17F)
+        mu.hook_add(UC_HOOK_MEM_WRITE, self._write, begin=FX, end=FX + 0x400)
+        mu.hook_add(UC_HOOK_CODE, lambda uc, a, s, d: uc.emu_stop(), begin=STOP, end=STOP)
+        import thumb_it  # (Unicorn's IT-block bug: tests/thumb_it.py)
+        thumb_it.install(mu, elf, default=False)
+        for i in range((self.sym["__init_array_end"] - self.sym["__init_array_start"]) // 4):
+            self.call_addr(self.rd(self.sym["__init_array_start"] + 4 * i))
+        self.looper = (0, 0, 0, 0, 140, 0)
+        self.dsp = None
+        self.drums = (0, 0, 100, 1, 16, 4, 0)
+        self.boot(nam_path, tiny)
+
+    # ---- the emulator ----
+    def rd(self, a):
+        return struct.unpack("<I", self.mu.mem_read(a, 4))[0]
+
+    def wr(self, a, v):
+        self.mu.mem_write(a, struct.pack("<I", v & 0xFFFFFFFF))
+
+    def setf(self, name, v):
+        self.mu.mem_write(self.sym[name], struct.pack("<f", v))
+
+    def getf(self, name):
+        return struct.unpack("<f", self.mu.mem_read(self.sym[name], 4))[0]
+
+    def call_addr(self, addr, *args):
+        mu = self.mu
+        for i, v in enumerate(args):
+            mu.reg_write(UC_ARM_REG_R0 + i, v & 0xFFFFFFFF)
+        mu.reg_write(UC_ARM_REG_SP, 0x2003F000)
+        mu.reg_write(UC_ARM_REG_LR, STOP | 1)
+        try:
+            mu.emu_start(addr | 1, STOP, timeout=60_000_000)
+        except UcError as e:
+            sys.exit(f"{addr:#x}: {e} at pc {mu.reg_read(UC_ARM_REG_PC):#x}")
+        if mu.reg_read(UC_ARM_REG_PC) != STOP:
+            sys.exit(f"{addr:#x}: did not return")
+        r = mu.reg_read(UC_ARM_REG_R0)
+        return r - (1 << 32) if r & 0x80000000 else r
+
+    def call(self, name, *args):
+        assert len(args) <= 4, name
+        if name not in self.sym:
+            sys.exit(f"the firmware has no {name}() any more: update tools/guide_screens.py")
+        return self.call_addr(self.sym[name], *args)
+
+    def _read(self, uc, acc, a, size, v, d):
+        st = self.st
+        if a == 0xE0001004:
+            st["cyc"] += 100_000
+            self.wr(a, st["cyc"])
+        elif a == FX + 0xE0:
+            self.wr(a, 3)
+        elif a == FX:
+            self.wr(a, self.rd(a) & ~1)
+        elif a == FX + 0x14:
+            self.wr(a, (1 << 6 if st["prog"] is not None else 0) | (1 << 5 if len(st["rx"]) >= 8 else 0))
+        elif a == FX + 0xF0:
+            self.wr(a, (len(st["rx"]) + 7) // 8)
+        elif FX + 0x100 <= a < FX + 0x180:
+            i = a - (FX + 0x100)
+            self.wr(a, int.from_bytes(bytes(st["rx"][i:i + 4]).ljust(4, b"\0"), "little"))
+
+    def _write(self, uc, acc, a, size, v, d):
+        st = self.st
+        if a == FX + 0x18:
+            st["key"] = v == 0x5AF05AF0
+        elif a == FX + 0x1C:
+            if st["key"]:
+                st["unlocked"] = v == 2
+            st["key"] = False
+        elif FX + 0x200 <= a < FX + 0x300 and st["unlocked"]:
+            st["lut"][(a - FX - 0x200) // 4] = v
+        elif a == FX + 0xB0 and v & 1:
+            self._execute()
+        elif a == FX + 0x14:
+            if v & (1 << 6) and st["prog"] is not None:
+                st["tx"] += bytes(self.mu.mem_read(FX + 0x180, 8))
+                if len(st["tx"]) >= st["need"]:
+                    addr, wel = st["prog"]
+                    if wel:
+                        page = addr & ~0xFF
+                        for i, b in enumerate(st["tx"][:st["need"]]):
+                            self.flash[page + ((addr - page + i) & 0xFF)] &= b
+                    st["wel"], st["prog"] = False, None
+            if v & (1 << 5):
+                del st["rx"][:8]
+        elif a == FX + 0xB8 and v & 1:
+            st["rx"] = bytearray()
+
+    def _execute(self):
+        st = self.st
+        addr, ipcr1 = self.rd(FX + 0xA0), self.rd(FX + 0xA4)
+        seq, size = (ipcr1 >> 16) & 0xF, ipcr1 & 0xFFFF
+        cmd = st["lut"][seq * 4] & 0xFF
+        if cmd == 0x06:
+            st["wel"] = True
+        elif cmd == 0x05:
+            st["rx"] += bytes([2 if st["wel"] else 0] * max(size, 1))
+        elif cmd == 0x35:
+            st["rx"] += bytes([2] * max(size, 1))
+        elif cmd == 0x9F:
+            st["rx"] += bytes([0x5E, 0x40, 0x18, 0x00])[:size]
+        elif cmd == 0x0B:
+            st["rx"] += self.flash[addr:addr + size]
+        elif cmd == 0x20:
+            if st["wel"]:
+                self.flash[addr & ~0xFFF:(addr & ~0xFFF) + 0x1000] = b"\xff" * 0x1000
+            st["wel"] = False
+        elif cmd == 0x02:
+            st["need"], st["tx"], st["prog"] = size, bytearray(), (addr, st["wel"])
+
+    # ---- the pedal ----
+    def boot(self, nam_path, tiny):
+        s = self.sym
+        if tiny:
+            self.wr(s["hw_model"], 3)
+            self.wr(s["tiny"], 1)
+        assert self.call("lcd_framebuffer_on")                # main(): draw off-screen; find the fonts
+        assert self.call("res_ok"), "the fonts aren't where the firmware looks for them"
+        assert self.call("flash_init") == 0
+        self.wr(s["flash_ok"], 1)
+        self.slots(nam_path)
+        self.call("scan_slots", s["pk_nam"])
+        self.call("scan_slots", s["pk_ir"])
+        self.call("x_init")                                   # main(): the copies, then the keys' defaults
+        for k in range(self.size["keys"] // 20):              # keys[]: {key, v, lo, hi, od}: 20 bytes
+            v = self.rd(s["keys"] + 20 * k + 4)
+            self.mu.mem_write(s["key_default"] + 4 * k, bytes(self.mu.mem_read(v, 4)))
+        self.wr(s["keys_ready"], 1)
+        self.call("scenes_reset")
+        self.call("bind_init")
+        self.call("settings_defaults")
+        self.call("presets_scan")
+        self.call("groups_order")
+        self.call("cc_rows_build")
+        self.call("ublk_build")
+        self.call("ui_init", s["ublk"], self.size["ublk"] // (self.size["blocks"] // 8))
+        self.call("ui_set_presets", s["ui_p"])
+        self.call("ui_set_scene_go", s["scene_dial"])
+        self.call("ui_set_chain", s["chain_pos"])
+        self.call("ui_set_settings", s["groups"], self.rd(s["ngroups"]))
+        self.call("ui_set_preset_page", s["preset_page"])
+        if tiny:
+            self.call("ui_set_menu", s["menu_page"])
+        self.call("ui_set_info", s["info_line"])
+        self.call("prefs_apply")
+        self.call("theme_apply")
+        self.call("ui_input", 0, 0, 0)
+        self.tick()
+
+    def slots(self, nam_path):
+        """Amp models and cab IRs, as Open Stomp Manager saves them ("Model | Variant" makes a pack)."""
+        o = json.loads(Path(nam_path).read_text())
+        for i, name in enumerate(("Brit Crunch | Edge", "Brit Crunch | Drive", "US Clean", "Bass Stack | Clean",
+                                  "Bass Stack | Grit", "High Gain")):
+            blob, _, loud, _ = nam2os.build_blob(o, name)
+            self.save_slot(nam2os.SLOT_KIND_NAM, i, nam2os.slot_image(nam2os.SLOT_KIND_NAM, blob, name, loud))
+        for i, (name, tone) in enumerate((("4x12 Vintage | Close", 0.86), ("4x12 Vintage | Room", 0.9),
+                                          ("2x12 Open Back", 0.8), ("8x10 Bass", 0.84))):
+            n = 2048                                          # a decaying, filtered click: enough to load and show
+            h = [(tone ** (k / 8)) * math.cos(k * 0.7) for k in range(n)]
+            blob = b"OSIR" + struct.pack("<IIf", 1, n, 48000.0) + struct.pack(f"<{n}f", *h)
+            self.save_slot(nam2os.SLOT_KIND_IR, i, nam2os.slot_image(nam2os.SLOT_KIND_IR, blob, name, -20.0))
+
+    def save_slot(self, kind, i, img):
+        self.mu.mem_write(BUF, img)
+        r = self.call("slot_save", kind, i, BUF, len(img))
+        assert r == 0, f"slot_save({kind}, {i}): {r}"
+
+    def cmd(self, text):
+        """A USB command, as Open Stomp Manager sends it (the reply is ignored)."""
+        self.mu.mem_write(BUF, text.encode() + b"\0")
+        self.call("command", BUF)
+        self.tick()
+
+    def tick(self):
+        """What the main loop does for the screen between inputs."""
+        s = self.sym
+        self.call("chain_normalize")                          # (the main loop: positions -> the chain; the
+        self.call("chain_poll")                               # screen told a Free chain's, adding blocks)
+        if self.rd(s["preset_settle"]):
+            self.call("preset_settled")
+        for pk in ("pk_nam", "pk_ir"):
+            self.call("pk_groups", s[pk])
+            self.call("pk_rows_in", s[pk])
+            self.call("pk_rows_out", s[pk])
+        self.mu.mem_write(SCR, struct.pack("<BBBxHHH", *self.looper))
+        self.call("ui_set_looper", SCR)
+        run, beat, bpm, pat, steps, per_beat, now = self.drums
+        self.mu.mem_write(SCR + 64, struct.pack("<BBHBBBBI", run, beat, bpm, pat, steps, per_beat, now, s["drums_mark"] | 1))
+        self.call("ui_set_drums", SCR + 64)
+        self.call("theme_apply")
+        self.call("prefs_apply")
+        self.mu.mem_write(SCR + 128, struct.pack("<iiBBBBBBxx", 78, 3950, 0, 0, 0, 0, 0, 0))   # on battery, 78 %
+        self.call("ui_power", SCR + 128)
+        self.call("ui_refresh")
+        self.call("ui_footer", -180, self.dsp_load())
+
+    def dsp_load(self):
+        """A DSP load to show: about what the pedal shows for these blocks (Amp ~50 %, Cab ~20 %, the rest little)."""
+        if self.dsp is not None:
+            return self.dsp
+        on = lambda k: k in self.sym and self.getf(k) > 0.5
+        return 40 + 480 * on("amp_on") + 180 * on("cab_on") + 60 * on("rev_on") + 30 * on("drive_on")
+
+    def ui(self, turn=0, press=0, back=0, n=1):
+        for _ in range(n):
+            self.call("ui_input", turn, press, back)
+            self.tick()
+
+    def png(self):
+        fb = bytes(self.mu.mem_read(FBA, 320 * 240 * 2))
+        rgb = bytearray()
+        for (p,) in struct.iter_unpack("<H", fb):
+            rgb += bytes((((p >> 11) & 31) * 255 // 31, ((p >> 5) & 63) * 255 // 63, (p & 31) * 255 // 31))
+        return png(320, 240, bytes(rgb))
 
 
 def png(w, h, rgb, scale=2):
     rows = []
     for y in range(h):
-        line = rgb[y * w * 3 : (y + 1) * w * 3]
-        wide = b"".join(line[x * 3 : x * 3 + 3] * scale for x in range(w))
+        line = rgb[y * w * 3:(y + 1) * w * 3]
+        wide = b"".join(line[x * 3:x * 3 + 3] * scale for x in range(w))
         rows.extend([b"\0" + wide] * scale)
 
     def chunk(kind, body):
@@ -90,40 +297,187 @@ def png(w, h, rgb, scale=2):
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", head) + chunk(b"IDAT", zlib.compress(b"".join(rows), 9)) + chunk(b"IEND", b"")
 
 
+# Instances (main.c chain_name): the eight, then the copies, then the Wah.
+GATE, DRIVE, AMP, CAB, EQ, MOD, DELAY, REV, DRIVE2, DRIVE3, EQ2, EQ3, MOD2, MOD3, DELAY2, DELAY3, REV2, WAH = range(18)
+THEMES = ("midnight", "graphite", "ocean", "forest", "ember", "violet", "amber-terminal", "slate")
+
+
+def presets(p):
+    """The presets in the pictures, made as a player would: a new preset in an empty slot, its blocks set, saved."""
+    def make(slot, name, free, chain, keys):
+        assert p.call("p_create", slot - 1, free) == 0, f"p_create {slot}"
+        if chain:
+            p.cmd("chain " + ",".join(chain))
+        for k, v in keys.items():
+            p.cmd(f"{k} {v}")
+        p.cmd(f"preset_save {slot} {name}")
+
+    # od_type: Drive, Red Comp, RS Comp, Yellow Dist, Boost RC, Boost AC, Red Drive, Cruncher, Face Fuzz, ST Drive;
+    # mod_type: Chorus .. Detune (8); delay_type: Digital, Analog, Tape, Mod, Reverse; rev_type: Room, Hall, Plate,
+    # Spring, Shimmer; eq_type: Parametric, Graphic 6, Graphic 10; amp_model / cab_ir: the slot (0 = the first)
+    make(1, "Clean Sparkle", 0, None, {"amp_model": 2, "cab_ir": 2, "drive": 0, "eq": 1, "eq_treble": 3, "mod": 1,
+                                        "mod_type": 0, "delay": 1, "delay_ms": 420, "rev": 1, "rev_type": 2})
+    make(2, "Bass Grit", 0, None, {"amp_model": 4, "cab_ir": 3, "od_type": 9, "eq": 1, "eq_type": 1, "eq6_500": -3,
+                                    "eq6_2.5k": 2})
+    make(3, "Crunch Rhythm", 0, None, {"amp_model": 0, "cab_ir": 0, "od_type": 4, "rev": 1, "rev_type": 0})
+    make(4, "Big Lead", 1, ["wah", "gate", "drive", "drive2", "amp", "cab", "eq", "mod", "delay", "delay2", "rev"],
+         {"wah": 0, "drive2": 1, "eq": 1, "mod": 1, "delay": 1, "rev": 1, "od_type": 6, "drive2_type": 4, "amp_model": 1, "cab_ir": 0, "eq_mid": 3, "eq_mid_hz": 900,
+          "eq_lcut": 80, "eq_hcut": 7500, "mod_type": 8, "delay_type": 2, "delay_ms": 380, "delay2": 0,
+          "delay2_type": 0, "rev_type": 1})
+    make(7, "Ambient Swell", 1, ["gate", "amp", "cab", "mod", "delay", "rev"],
+         {"mod": 1, "delay": 1, "rev": 1, "amp_model": 2, "cab_ir": 2, "mod_type": 0, "delay_type": 3, "delay_ms": 520, "rev_type": 4})
+    make(8, "Fuzz Lead", 0, None, {"amp_model": 5, "cab_ir": 1, "od_type": 8, "delay": 1, "delay_type": 1})
+
+
+def screens(elf, nam):
+    """Every picture: name -> PNG bytes."""
+    out = {}
+    p = Pedal(elf, nam)
+
+    def shot(name):
+        p.tick()
+        out[name] = p.png()
+
+    def load(n):
+        p.cmd(f"preset {n}")
+        p.call("ui_home_button")
+        p.ui(turn=-30)                                      # (the preset's name selected, as after loading it)
+
+    def page(b):                                            # a block's page, as pressing it on Home opens it
+        p.call("ui_home_button")
+        p.call("ui_select", b)
+        p.ui(press=1)
+
+    def home():
+        p.call("ui_home_button")
+        p.tick()
+
+    presets(p)
+
+    # Home: a free chain, a fixed one, and moving around
+    load(4)
+    shot("home")
+    p.call("ui_select", AMP); shot("home-block-selected")
+    p.call("ui_hold"); p.ui(turn=-1); shot("home-moving"); p.ui(back=1)
+    load(1)
+    shot("home-fixed")
+    load(7)
+    shot("home-free-6")
+
+    # a block's page
+    load(4)
+    page(DRIVE); shot("odfx-page")
+    p.ui(turn=2); p.ui(press=1); p.ui(turn=6); shot("odfx-editing"); p.ui(press=1)
+    page(AMP); shot("amp-page")
+    page(CAB); shot("cab-page")
+    page(EQ); shot("eq-parametric")
+    page(MOD); shot("mod-detune")
+    page(DELAY); shot("delay-tape")
+    load(7)
+    page(REV); shot("reverb-shimmer")
+    load(2)
+    p.cmd("eq_type 2")
+    for k, v in (("eq10_62", 3), ("eq10_125", 2), ("eq10_500", -2), ("eq10_2k", 2), ("eq10_4k", 3), ("eq10_8k", 4)):
+        p.cmd(f"{k} {v}")
+    page(EQ); shot("eq-graphic10")
+    home()
+    p.call("ui_page_button", p.sym["geq_block"]); shot("global-eq")
+
+    # presets and scenes
+    load(4)
+    home(); p.ui(turn=-30); p.ui(press=1); shot("presets"); p.ui(back=1)
+    home(); p.call("ui_save_button"); p.tick(); p.ui(turn=1); shot("save-list")
+    p.call("ui_save_button"); p.tick(); shot("name-page"); p.ui(back=1); p.ui(back=1)
+    home(); p.ui(turn=-30); p.ui(turn=1); p.ui(press=1); shot("preset-page"); home()
+    p.cmd("scene 3"); p.cmd("delay2 1"); p.cmd("mod 0")
+    home(); shot("home-scene-3")
+    p.cmd("scene 1")
+
+    # footswitch modes
+    load(1)
+    for mode, name in ((0, "mode-presets"), (2, "mode-stomp")):
+        p.setf("s_fs_mode", mode); home(); shot(name)
+    p.setf("s_fs_mode", 0)
+
+    # the tuner, the looper, the drums
+    p.call("tuner_set", 1)
+    p.call("ui_tuner_open")
+    for name, note, cents, hz in (("tuner", 28, -0.6, 41.19), ("tuner-flat", 33, -7.4, 54.76)):
+        p.mu.mem_write(SCR + 192, struct.pack("<BBhfffB3x", 1, 1, note, cents, hz, 440.0, 0))
+        p.call("ui_tuner_draw", SCR + 192, 1000)
+        out[name] = p.png()
+    p.call("tuner_set", 0)
+    load(4)
+    p.call("chord_fire", 1)
+    p.setf("s_loop_on", 1)
+    p.looper = (1, 0, 160, 7, 140, 74); shot("looper-recording")
+    p.looper = (2, 0, 96, 7, 140, 74); shot("looper-playing")
+    home()
+    p.looper = (0, 0, 0, 0, 140, 0); p.setf("s_loop_on", 0)
+    p.call("chord_fire", 0)
+    p.setf("s_dr_run", 1)
+    p.drums = (1, 2, 100, 1, 16, 4, 4); p.setf("s_dr_pat", 1); shot("drums")
+    p.drums = (1, 2, 100, 10, 12, 3, 3); p.setf("s_dr_pat", 10); shot("drums-blues")
+    p.drums = (0, 0, 100, 1, 16, 4, 0); p.setf("s_dr_pat", 1); p.setf("s_dr_run", 0)
+    home()
+
+    # the themes
+    load(4)
+    for i, name in enumerate(THEMES):
+        p.setf("set_theme", i); home(); shot(f"theme-{name}")
+    p.setf("set_theme", 0)
+
+    # last (its slot would show in the other pictures' footers): a new, empty Free chain
+    assert p.call("p_create", 9, 1) == 0
+    p.dsp = 40
+    home(); p.ui(turn=-30); shot("home-free-empty")
+    p.ui(turn=30); p.ui(press=1); p.ui(turn=5); shot("add-block-list")
+
+    # the Tiny Stomp: its menu instead of the buttons
+    t = Pedal(elf, nam, tiny=True)
+    presets(t)
+    t.cmd("preset 4"); t.call("ui_home_button"); t.ui(turn=-30)
+    t.tick(); out["tiny-home"] = t.png()
+    t.ui(press=1)
+    t.tick(); out["tiny-menu"] = t.png()
+    return out
+
+
 def main():
     check = "--check" in sys.argv[1:]
-    made = subprocess.run(["make", "-s", "-C", os.path.join(FW, "harness"), "build/ui_preview"], capture_output=True, text=True)
-    if made.returncode:
-        sys.exit(made.stdout + made.stderr + "could not build the screen preview")
-    with tempfile.TemporaryDirectory() as tmp:
-        subprocess.run([os.path.join(FW, "harness", "build", "ui_preview"), tmp], check=True, stdout=subprocess.DEVNULL)
-        os.makedirs(OUT, exist_ok=True)
-        stale = []
-        for name, state in SCREENS.items():
-            src = os.path.join(tmp, state + ".ppm")
-            if not os.path.exists(src):
-                raise SystemExit(f"the preview no longer draws {state} (for {name}.png): update SCREENS")
-            img = png(*read_ppm(src))
-            dst = os.path.join(OUT, name + ".png")
-            old = open(dst, "rb").read() if os.path.exists(dst) else None
-            if old == img:
-                continue
-            stale.append(name)
-            if not check:
-                with open(dst, "wb") as f:
-                    f.write(img)
-        extra = sorted(f for f in os.listdir(OUT) if f.endswith(".png") and f[:-4] not in SCREENS)
+    elf = ROOT / "firmware" / "build" / "v7-ui.elf"
+    if not elf.exists():
+        sys.exit(f"no {elf}: build the firmware first (cd firmware && make OUT=build build/v7-ui.bin)")
+    nam = subprocess.run([str(ROOT / "tests" / "test_nam.sh")], capture_output=True, text=True, check=True).stdout.strip()
+    pics = screens(elf, nam)
+    if "--to" in sys.argv:                                   # (trying it out: write them somewhere else)
+        to = Path(sys.argv[sys.argv.index("--to") + 1])
+        to.mkdir(parents=True, exist_ok=True)
+        for name, img in pics.items():
+            (to / f"{name}.png").write_bytes(img)
+        print(f"{len(pics)} pictures in {to}")
+        return
+    OUT.mkdir(parents=True, exist_ok=True)
+    stale = []
+    for name, img in pics.items():
+        dst = OUT / f"{name}.png"
+        if dst.exists() and dst.read_bytes() == img:
+            continue
+        stale.append(name)
+        if not check:
+            dst.write_bytes(img)
+    extra = sorted(f.name for f in OUT.glob("*.png") if f.stem not in pics)
     if check:
         if stale or extra:
             print("docs/guide/images is out of date: run tools/guide_screens.py", file=sys.stderr)
             for n in stale:
                 print(f"  changed or missing: {n}.png", file=sys.stderr)
             for f in extra:
-                print(f"  not in SCREENS: {f}", file=sys.stderr)
+                print(f"  not drawn any more: {f}", file=sys.stderr)
             sys.exit(1)
-        print(f"docs/guide/images: all {len(SCREENS)} screens up to date")
+        print(f"docs/guide/images: all {len(pics)} pictures up to date")
     else:
-        print(f"docs/guide/images: {len(stale)} of {len(SCREENS)} written" + (f"; not in SCREENS: {', '.join(extra)}" if extra else ""))
+        print(f"docs/guide/images: {len(stale)} of {len(pics)} written" + (f"; not drawn any more: {', '.join(extra)}" if extra else ""))
 
 
 if __name__ == "__main__":
