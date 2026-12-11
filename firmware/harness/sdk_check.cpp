@@ -23,6 +23,7 @@
 #include "../sdk/effects/detune.h"
 #include "../sdk/effects/reverse_delay.h"
 #include "../sdk/effects/hall.h"
+#include "../sdk/effects/rodent.h"
 #include "../sdk/os/slot.h"
 
 static const float FS = 48000.0f;
@@ -522,8 +523,60 @@ static void block_checks2()
     check(drop < -55 && drop > -65, "Fdn: decay(1 s) falls 60 dB in a second", drop);
 }
 
+/* circuit.h, reset(), and the Rodent example */
+static void circuit_checks()
+{
+    double worst = 0;
+    static os::DiodeClipper d;
+    d.set(1000.0f, os::diode::Si);
+    for (int i = -1200; i <= 1200; i++) {                            /* the table against the exact answer */
+        float v = (float)i * 0.01f;
+        worst = std::fmax(worst, std::fabs(d.tick(v) - os::diode_pair_solve(v, 1000.0f, os::diode::Si, os::diode::Si)));
+    }
+    check(worst < 2e-3, "DiodeClipper: the table within 2 mV of the diode equation, -12..12 V", worst);
+    float v1 = os::diode_pair_solve(10.0f, 1000.0f, os::diode::Si, os::diode::Si);
+    float i1 = (10.0f - v1) / 1000.0f, id = os::diode::Si.is * (std::exp(v1 / (os::diode::Si.n * os::Diode::VT)) - 1.0f);
+    check(std::fabs(i1 - id) / i1 < 1e-3f && v1 > 0.6f && v1 < 0.75f, "diode_pair_solve: 10 V through 1 k, the currents agree", v1);
+    float va = os::diode_pair_solve(-3.0f, 1000.0f, os::diode::Si, os::diode::LedRed);
+    float vb = os::diode_pair_solve(3.0f, 1000.0f, os::diode::Si, os::diode::LedRed);
+    check(vb > 0.55f && vb < 0.7f && va < -1.4f && va > -1.9f, "diode_pair_solve: Si one way, an LED the other", va);
+    os::Slew sl;
+    sl.set(0.3f, 192000.0f);
+    float y = 0;
+    for (int i = 0; i < 3; i++) y = sl.tick(5.0f);
+    float y2 = sl.tick(5.0f);
+    check(std::fabs(y - 3 * 0.3e6f / 192000.0f) < 1e-4f && y2 == 5.0f, "Slew: 0.3 V/us at 192 kHz (1.56 V a sample)", y);
+
+    /* switched on again with reset(): the same as made afresh (the Slot uses reset() when there is one) */
+    alignas(16) static unsigned char o1[sizeof(Rodent)], o2[sizeof(Rodent)];
+    os::Host h1 = host();
+    os::Instance *a = Rodent::make(o1, h1);
+    float kn[3] = {0.8f, 0.3f, 0.6f};
+    std::vector<float> ya, yb;
+    for (int blk = 0; blk < 300; blk++) { float x[N]; for (int i = 0; i < N; i++) x[i] = sig(blk * N + i); a->render(x, x, N, kn, KC); }
+    check(a->restart(), "Rodent: has reset()", 0);
+    os::Host h2 = host();
+    os::Instance *b = Rodent::make(o2, h2);
+    float kn2[3] = {0.3f, 0.9f, 0.4f};
+    for (int blk = 0; blk < 1500; blk++) {
+        float x[N], z[N];
+        for (int i = 0; i < N; i++) z[i] = x[i] = sig(blk * N + i + 777);
+        a->render(x, x, N, kn2, KC);
+        b->render(z, z, N, kn2, KC);
+        ya.insert(ya.end(), x, x + N);
+        yb.insert(yb.end(), z, z + N);
+    }
+    check(!memcmp(ya.data(), yb.data(), ya.size() * 4), "reset(): the same output as made afresh", 0);
+    double mx = 0;
+    bool fin = true;
+    for (float v : ya) { mx = std::fmax(mx, std::fabs(v)); fin = fin && std::isfinite(v); }
+    check(fin && mx > 0.01 && mx < 2.0, "Rodent: finite, and within the circuit's swing", mx);
+    check(!Chorus::make(o2, h2)->restart(), "Chorus: no reset(), so the Slot makes it afresh", 0);
+}
+
 int main()
 {
+    circuit_checks();
     core_checks();
     block_checks();
     block_checks2();

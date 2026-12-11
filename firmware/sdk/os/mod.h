@@ -55,6 +55,7 @@ struct Smooth {
     explicit Smooth(float start) : cur(start), prev(start), target(start), started(true) {}   /* glides from start */
     void to(float t) { target = t; if (!started) { cur = prev = t; started = true; } }
     void glide(float k) { prev = cur; cur += (target - cur) * k; }  /* once per block: glide(glide_k()) */
+    void reset() { started = false; }                              /* the next to() jumps there, as when new */
     float at(float f) const { return prev + (cur - prev) * f; }    /* f = frac(i) */
     operator float() const { return cur; }
 };

@@ -36,6 +36,10 @@ COMMON  = apps/common/startup.c apps/common/mini_libc.c
 
 all: $(OUT)/selector.bin $(foreach a,$(APPS),$(OUT)/$(a).bin)
 
+# make print-CXXFLAGS: a variable's value (tools/osfx.py builds effects with the firmware's flags)
+print-%:
+	@echo '$($*)'
+
 # The SDK effects next to the firmware's own, for tests/sdk_cost.py (not part of the firmware)
 $(OUT)/sdk_bench.elf: sdk/bench/sdk_bench.cpp sdk/bench/sdk_bench.ld $(wildcard sdk/os/*.h sdk/effects/*.h) dsp/fx_types.h dsp/od_fx.h \
                       $(patsubst $(TP)/CMSIS-DSP/Source/FilteringFunctions/%.c,$(OUT)/dsp/%.o,$(CMSIS_SRC))

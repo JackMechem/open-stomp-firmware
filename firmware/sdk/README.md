@@ -2,8 +2,9 @@
 
 A small C++ library for writing pedal effects: one struct per effect, knobs as members, building blocks for the
 DSP. Header-only, no heap, no libm. The same source is meant to build into the firmware, into a loadable module
-for the pedal, into a desktop tool and into the browser demo. So far it builds into the firmware's test harness and
-for the pedal's processor (status below).
+for the pedal, into a desktop tool and into the browser demo. So far it builds into the firmware's test harness, into
+the desktop tool (`tools/osfx.py`) and for the pedal's processor (status below). Loading effects onto the pedal comes
+next.
 
 ```cpp
 #include "os/osfx.h"
@@ -20,6 +21,33 @@ struct Tremolo : os::Effect<Tremolo> {
 OS_EFFECT(Tremolo)
 ```
 
+## Trying it on a computer
+
+`tools/osfx.py` builds an effect from its header and plays recordings through it, as the pedal would. It needs
+`g++`, Python with numpy and soundfile, and for `bench` the firmware's toolchain (`nix develop` in `firmware/`).
+
+```sh
+tools/osfx.py new "Fuzz Box" --kind drive          # fuzz_box.h, a starting point (drive, mod, delay or reverb)
+tools/osfx.py info fuzz_box.h                      # its knobs, size and memory
+tools/osfx.py run fuzz_box.h di.wav out.wav gain=0.8 tone=30%
+tools/osfx.py run fuzz_box.h di.wav out.wav gain=0:1    # sweeps Gain across the file
+tools/osfx.py compare fuzz_box.h di.wav pedal.wav --fit gain tone
+tools/osfx.py bench fuzz_box.h gain=0.8
+```
+
+- **run** plays a 48 kHz recording through the effect, switched on and settled, with the pedal's knob glide.
+  `--tail 3` adds three seconds of silence to hear a delay or reverb ring out.
+- **compare** plays the same recording and measures how far the result is from `REF`: say, a real pedal recorded
+  playing that recording. It lines up the timing and level first, then gives what's left in dB and the difference
+  by octave. `--fit` searches the named knobs for the settings that come closest.
+- **bench** builds the effect with the firmware's flags and runs it in the emulator of the pedal's processor. It
+  gives instructions per block, code size and memory, with a rough share of the pedal's DSP. That share is only a
+  guide: the firmware's own effects, measured on the pedal, take between 1,650 and 3,750 instructions per 1 %, so
+  the true figure can be up to twice or half of it.
+
+Knobs go by name, ignoring case and spaces. Percent knobs take `30%` or `0.3`; list knobs take a label
+(`mode=vibrato`).
+
 ## Writing an effect
 
 | You write | When it runs |
@@ -29,6 +57,7 @@ OS_EFFECT(Tremolo)
 | `void block()` | At every block's start (LFOs, per-block values) |
 | `float sample(float x)` | Per sample. Or instead: |
 | `void run(const float *x, float *y, int n)` | The whole block (n ≤ 64, `y` may be `x`). Use it for oversampling or hand-tuned loops |
+| `void reset()` | When switched on again: back to silence, keeping what `init()` worked out. Without it the host makes the effect afresh, `init()` included. Write it when `init()` does heavy work, such as a diode table |
 
 - **Knobs.** Declare them in the order the pedal shows them, up to 8. Each has a name, range, default and unit, a
   taper, and optionally `os::Glide::None` (a time knob the effect glides itself). For a switch, give a list of
@@ -61,6 +90,7 @@ OS_EFFECT(Tremolo)
 | `os/pitch.h` | `Heads` (two crossfading read heads: reverse delays), `Shifter` (pitch by a ratio: detune and small intervals; at an octave its pitch wavers, see the header) |
 | `os/reverb.h` | `Fdn<N>` (feedback delay network: Hadamard mixing, damping, decay time, wobbling lines), `hadamard<N>`, `decay_gain` |
 | `os/oversample.h` | `Oversample4`: 4x around a shaper, with the firmware's anti-alias filter |
+| `os/circuit.h` | Parts for effects written from a schematic, in volts: `DiodeClipper` (a resistor into a diode pair, solved exactly from the diode equation into a table), diode models (`diode::Si`, `Ge`, `LedRed`, or your own), `Curve<N>` (any curve, tabulated), `Slew` (an op-amp's slew rate) |
 | `os/slot.h` | The host's side (the firmware uses it; effects don't) |
 
 ## Status
@@ -88,8 +118,15 @@ one per block. Two checks compare them with the firmware's own code, and both ar
 
   The check fails above +5 %. Each effect compiles to 1.2 to 4.5 KB of code.
 
+Besides the rewrites, `effects/rodent.h` is an example written from a circuit instead: the classic LM308
+op-amp distortion, built part by part. That means a gain stage whose two RC legs and gain-bandwidth set the tone,
+the op-amp's slew, silicon diodes to ground, and the passive filter. It costs about 34,000 instructions a block. It
+isn't a measured model of any real pedal; `osfx compare --fit` is how to bring it closer to one.
+
+`tests/osfx_check.py` tests the desktop tool. It checks that every template builds and plays, and that `compare
+--fit` finds the knob settings behind a known recording.
+
 Next:
-- desktop tools (`osfx run / compare / bench`), the docs page and more examples (the rest of phase 2);
 - the module file and loader on the pedal (phase 3);
 - the Manager (phase 4).
 

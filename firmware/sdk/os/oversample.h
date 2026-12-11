@@ -27,6 +27,7 @@ public:
         arm_fir_interpolate_init_f32(&up_, R, TAPS, detail::os4_up, up_state_, MAX_BLOCK);
         arm_fir_decimate_init_f32(&down_, TAPS, R, os4_fir, down_state_, R * MAX_BLOCK);
     }
+    void reset() { init(); }                                       /* (CMSIS's init clears the filters' history) */
     template <class F> void run(float *w, int n, F f)
     {
         if (n < 1) return;

@@ -46,6 +46,7 @@ struct DelayLine {
     float *b = nullptr;
     int n = 1, i = 0;
     bool init(Host &h, int len) { b = h.alloc((uint32_t)len); n = len; i = 0; return b != nullptr; }
+    void clear() { for (int j = 0; j < n; j++) b[j] = 0.0f; }
     float out() const { return b[i]; }                            /* written n samples ago */
     void in(float x) { b[i] = x; if (++i >= n) i = 0; }
     float tap(int k) const { int j = i - k; if (j < 0) j += n; return b[j]; }   /* written k samples ago, 1..n */
@@ -63,6 +64,7 @@ struct Comb {
     DelayLine d;
     float filt = 0.0f;
     bool init(Host &h, int len) { return d.init(h, len); }
+    void clear() { d.clear(); filt = 0.0f; }
     float tick(float x, float feedback, float damp)
     {
         float y = d.out();

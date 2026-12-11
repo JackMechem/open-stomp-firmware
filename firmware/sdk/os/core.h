@@ -12,6 +12,9 @@
  *
  * What the author may write (all optional except one of sample / run):
  *   void init(os::Host &h)      once, before the first block: take memory (h.alloc), set fixed filters
+ *   void reset()                when switched on again: back to silence (clear lines and states), keeping what
+ *                               init() worked out. Without it the host makes the effect afresh, init() included,
+ *                               inside the audio: write reset() when init() does heavy work (tables)
  *   void knobs_changed()        at a block's start, when a knob has moved more than 0.2 % of its range since the
  *                               last call (and before the first block): work out coefficients here
  *   void block()                at every block's start, after knobs_changed
@@ -151,6 +154,8 @@ public:
     virtual int knob_count() const = 0;
     virtual const Knob *knob(int i) const = 0;
     virtual const Info &info() const = 0;
+    /* switched on again: true when the effect reset itself (its reset()); false: the host makes it afresh */
+    virtual bool restart() = 0;
 protected:
     ~Instance() = default;
 };
@@ -159,6 +164,8 @@ namespace detail {
 
 template <class T, class = void> struct has_init : std::false_type {};
 template <class T> struct has_init<T, std::void_t<decltype(std::declval<T &>().init(std::declval<Host &>()))>> : std::true_type {};
+template <class T, class = void> struct has_reset : std::false_type {};
+template <class T> struct has_reset<T, std::void_t<decltype(std::declval<T &>().reset())>> : std::true_type {};
 template <class T, class = void> struct has_changed : std::false_type {};
 template <class T> struct has_changed<T, std::void_t<decltype(std::declval<T &>().knobs_changed())>> : std::true_type {};
 template <class T, class = void> struct has_block : std::false_type {};
@@ -227,6 +234,11 @@ template <class T>
 class Effect : public detail::Base {
 public:
     const Info &info() const override { return T::info; }
+    bool restart() override
+    {
+        if constexpr (detail::has_reset<T>::value) { static_cast<T &>(*this).reset(); first_ = true; return true; }
+        else return false;
+    }
     using Instance::render;
     __attribute__((flatten)) void render(const float *x, float *y, int n, const float *kn, float k_ctl, Frame &m) override
     {

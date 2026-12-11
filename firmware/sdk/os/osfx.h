@@ -9,3 +9,4 @@
 #include "dynamics.h"
 #include "pitch.h"
 #include "reverb.h"
+#include "circuit.h"

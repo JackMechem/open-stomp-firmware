@@ -52,7 +52,7 @@ private:
         if (amt_ == 0.0f && target == 0.0f && warm_ == 0) { stale_ = true; return; }   /* off: nothing to run */
         if (stale_) {                                              /* on again: from the start */
             stale_ = false;
-            if (!make()) return;
+            if (!e_->restart() && !make()) return;               /* (its own reset(), else made afresh) */
             warm_ = (int)((float)d_->info->warm_ms * 0.001f * fs_ / (float)n + 0.999f);
         }
         if (warm_ > 0) { warm_--; target = 0.0f; }

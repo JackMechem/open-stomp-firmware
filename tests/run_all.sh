@@ -31,6 +31,7 @@ for t in emu_flash emu_usb emu_usb_audio emu_overload emu_mpu emu_tuner; do
     CMD[$t]="python3 -I tests/$t.py $ELF"
 done
 CMD[sdk_cost]="(cd firmware && python3 -I ../tests/sdk_cost.py $OUT)"   # the effect SDK within 5 % of the firmware's own cost
+CMD[osfx_check]="python3 -I tests/osfx_check.py"                # tools/osfx.py: new, run, info, compare (--fit), bench
 CMD[res_check]="python3 -I tests/res_check.py $ELF"       # v74: interrupt code reads nothing from the resource area
 CMD[test_gate]="python3 -I tools/mkupdate.py solo $BIN -o $LOGS/gate-solo.bin >/dev/null && python3 -I tests/test_gate.py $LOGS/gate-solo.bin"
 CMD[emu_solo]="python3 -I tools/mkupdate.py solo $BIN -o $LOGS/solo.bin >/dev/null && python3 -I tests/emu_solo.py $LOGS/solo.bin $BIN"
