@@ -98,9 +98,9 @@ Knobs go by name, ignoring case and spaces. Percent knobs take `30%` or `0.3`; l
 
 ### Stereo
 
-The pedal's chain starts mono (the guitar). With Settings > Audio > Output on Stereo, a stereo effect makes it
+The pedal's chain starts mono (the guitar). With Settings > Audio > Output on Stereo (the default since build 81), a stereo effect makes it
 stereo from there on, and a mono block after it plays the two sides' mix, `(L + R) / 2`, to both sides. With
-Output on Mono (the default), every effect runs as a mono block.
+Output on Mono, every effect runs as a mono block.
 
 A stereo effect says `.stereo()` in its Info and writes `sample(float &l, float &r)` (or the stereo `run`). It gets:
 
