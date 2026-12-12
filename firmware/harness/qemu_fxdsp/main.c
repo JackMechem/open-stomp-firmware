@@ -6,7 +6,9 @@
  * A scripted session (every type of every block, on / off, knobs moving, the extra instances in a free chain, a
  * preset change's cut, instances leaving the chain) through both; tests/fxdsp_check.py compares the outputs, which
  * each writes to out.f32 and outr.f32 (the right side; semihosting), and reads what the run reports on the UART.
- * -DSTEREO: the session with the stereo output (dsp_params.out_stereo; build 77). */
+ * -DSTEREO: the session with the stereo output (dsp_params.out_stereo; build 77).
+ * Build 80, -DMODULES: then a module hidden and shown again (fxstore_del, fxstore_restore): only the slots playing it
+ * load again (fxmods_reload); "reload ok" on the UART, else "FAIL reload ...". */
 #include <stdint.h>
 #include "rt.h"
 #include "os_dsp.h"
@@ -16,10 +18,35 @@
 #include "../../drivers/modfx.h"
 #include "../../drivers/fxstore.h"
 #include "../../drivers/flash.h"
-/* v77: no flash here: the store reads as empty (the registry: the pack alone) */
-int flash_read(uint32_t off, void *buf, uint32_t len) { (void)off; (void)buf; (void)len; return -1; }
-int flash_erase_4k(uint32_t off) { (void)off; return -1; }
-int flash_program(uint32_t off, const void *data, uint32_t len) { (void)off; (void)data; (void)len; return -1; }
+/* v77: no flash here: the store reads as empty (the registry: the pack alone). Build 80: its first sector (place 0:
+ * the hidden list) in RAM, so a factory module can be hidden and shown again; the rest reads erased */
+static uint8_t fl0[4096];
+static int fl0_set;
+static uint8_t *fl0_at(uint32_t off, uint32_t len)
+{
+    if (!fl0_set) { for (uint32_t i = 0; i < sizeof fl0; i++) fl0[i] = 0xFFu; fl0_set = 1; }
+    return off >= FXSTORE_BASE && off + len <= FXSTORE_BASE + sizeof fl0 ? fl0 + (off - FXSTORE_BASE) : 0;
+}
+int flash_read(uint32_t off, void *buf, uint32_t len)
+{
+    const uint8_t *f = fl0_at(off, len);
+    for (uint32_t i = 0; i < len; i++) ((uint8_t *)buf)[i] = f ? f[i] : 0xFFu;
+    return 0;
+}
+int flash_erase_4k(uint32_t off)
+{
+    uint8_t *f = fl0_at(off, 4096u);
+    if (f) for (uint32_t i = 0; i < 4096u; i++) f[i] = 0xFFu;
+    return 0;
+}
+int flash_program(uint32_t off, const void *data, uint32_t len)
+{
+    uint8_t *f = fl0_at(off, len);
+    if (!f) return -1;
+    for (uint32_t i = 0; i < len; i++) f[i] &= ((const uint8_t *)data)[i];
+    return 0;
+}
+
 #endif
 
 extern uint32_t __stack_top, __data_start, __data_end, __data_load, __bss_start, __bss_end;
@@ -184,6 +211,43 @@ static void mpu_like_the_pedal(void)
     __asm volatile("dsb\n isb");
 }
 
+#ifdef MODULES
+/* build 80: hide the module slot s plays, then show it again; after each, only the slots playing it load again */
+static int same_str(const char *a, const char *b) { while (*a && *a == *b) { a++; b++; } return *a == *b; }
+static void reload_check(void)
+{
+    struct fxmods_info fi, before[FXH_SLOTS];
+    int s0 = -1;
+    for (int s = 0; s < FXH_SLOTS; s++) { fxmods_slot(s, &before[s]); if (s0 < 0 && before[s].state == FXH_READY) s0 = s; }
+    if (s0 < 0) { out_s("FAIL reload: no slot playing\n"); return; }
+    uint32_t num = 0;
+    for (int i = 0; i < fxreg_count(); i++)
+        if (same_str(fxreg_at(i)->name, before[s0].name) && fxreg_at(i)->where == FXR_FACTORY) num = fxreg_at(i)->num;
+    fxmods_reload();                                       /* nothing changed: nothing loads */
+    int n = 0;
+    while (fxmods_poll()) n++;
+    if (n) { out_s("FAIL reload: nothing changed, "); out_u((uint32_t)n); out_s(" loaded\n"); return; }
+    for (int step = 0; step < 2; step++) {
+        const char *e = step ? fxstore_restore(num) : fxstore_del(num);
+        if (!num || e) { out_s("FAIL reload: "); out_s(step ? "restore " : "del "); out_s(e ? e : "no number"); out_s("\n"); return; }
+        fxmods_reload();
+        while (fxmods_poll()) { }
+        for (int s = 0; s < FXH_SLOTS; s++) {
+            fxmods_slot(s, &fi);
+            int its = before[s].state == FXH_READY && same_str(before[s].name, before[s0].name);
+            int want = !its ? before[s].state : step ? FXH_READY : FXH_FAILED;
+            uint32_t loads = before[s].loads + (its ? (uint32_t)step : 0u);   /* (hidden: Missing, no load) */
+            if (fi.state != want || fi.loads != loads || (its && !step && fi.why != FXH_WHY_MISSING)) {
+                out_s("FAIL reload: step "); out_u((uint32_t)step); out_s(" slot "); out_u((uint32_t)s);
+                out_s(" state "); out_u((uint32_t)fi.state); out_s(" loads "); out_u(fi.loads); out_s("\n");
+                return;
+            }
+        }
+    }
+    out_s("reload ok ("); out_s(before[s0].name); out_s(")\n");
+}
+#endif
+
 int main(void)
 {
     UART_BAUD = 16u; UART_CTRL = 1u;
@@ -221,6 +285,7 @@ int main(void)
         out_s("slot "); out_u((uint32_t)s); out_s(" state "); out_u((uint32_t)fi.state); out_s(" why "); out_u((uint32_t)fi.why);
         out_s(" loads "); out_u(fi.loads); out_s(" "); out_s(fi.name); out_s("\n");
     }
+    reload_check();
 #endif
     static const char *const name[2] = {"out.f32", "outr.f32"};
     for (int f = 0; f < 2; f++) {

@@ -6,6 +6,7 @@ moving, a free chain's extra instances, a preset change's cut) run once with the
 match sample for sample, every module must load and none may fail. Build 77: the same session again with the stereo
 output (both sides: modules = built in), and Mono as it was before stereo, bit for bit (MONO_SHA256), its right side
 the left.
+Build 80: then one module hidden and shown again: only the slots playing it load again (the harness's reload_check).
 
 Run from the repository's top, in firmware/'s nix shell (needs qemu-system-arm)."""
 import hashlib, os, re, shutil, struct, subprocess, sys, tempfile
@@ -116,6 +117,8 @@ for out in ("mono", "stereo"):
     m = re.search(r"loads (\d+) fails (\d+)", logs[("modules", out)])
     check(bool(m) and int(m.group(1)) >= 29, f"modules, {out}: every type loaded ({m.group(1) if m else '?'} loads)")
     check(bool(m) and int(m.group(2)) == 0, f"modules, {out}: none failed ({m.group(2) if m else '?'})")
+    r = re.search(r"reload ok \(([^)]*)\)", logs[("modules", out)])
+    check(bool(r), f"modules, {out}: a module hidden and shown again reloads only its own slots ({r.group(1) if r else 'no'})")
     for side, i in (("left", 0), ("right", 1)):
         same(outs[("modules", out)][i], outs[("built in", out)][i], f"{out}, the {side}: modules = built in")
 ml, mr = outs[("built in", "mono")]

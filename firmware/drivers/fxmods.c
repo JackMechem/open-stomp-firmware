@@ -29,6 +29,8 @@ struct slot {
     uint32_t code_off, code_len;                           /* its code, in the pool (len 0: none) */
     uint32_t loads;
     const struct fxreg *reg;                               /* v77: what it plays (the registry's entry) */
+    uint32_t reg_num;                                      /* build 80: which module that was (fxmods_reload): its */
+    uint8_t reg_where, reg_at;                             /* number, factory or installed, and its place */
 };
 static struct slot S[FXH_SLOTS];
 static uint32_t seq;
@@ -131,7 +133,7 @@ static void carry_out(int s, uint32_t r, int kind, int32_t type)
         else if (size > STAGE || size < sizeof(struct osfx_header)) why = FXH_WHY_BAD;
         else if (!f && flash_read(fo, stage, size)) why = FXH_WHY_BAD;
         else {
-            p->reg = g;
+            p->reg = g; p->reg_num = g->num; p->reg_where = g->where; p->reg_at = g->at;
             if (f) for (uint32_t i = 0; i < size; i++) stage[i] = f[i];
             const struct osfx_header *h = (const struct osfx_header *)stage;
             if (code_alloc(s, h->code_size, &off)) why = FXH_WHY_ROOM;
@@ -175,14 +177,27 @@ int fxmods_poll(void)
     return 0;
 }
 
-/* v77: a module changed (installed again, deleted): the slots playing it load again */
+/* v77: the modules changed (one installed, deleted, hidden, shown again): a slot whose type value now means another
+ * module, or none, or one where there was none, loads again. Build 80: only those; the rest play on (every slot
+ * reloaded before: a short silence in each). An install always goes to a new place, so the same id installed again
+ * is another module here. The registry was built again: each slot's entry is looked up afresh. */
 void fxmods_reload(void)
 {
-    for (int s = 0; s < FXH_SLOTS; s++)
-        if (S[s].done == S[s].req && S[s].req_type >= 0 && S[s].state != FXH_EMPTY) {
-            S[s].state = FXH_LOADING;                      /* (the DSP: dry until it's back) */
-            S[s].done = S[s].req - 1u;
+    for (int s = 0; s < FXH_SLOTS; s++) {
+        struct slot *p = &S[s];
+        if (p->done != p->req || p->req_type < 0 || p->state == FXH_EMPTY) continue;   /* (one asked for: loads anyway) */
+        const uint8_t *f;
+        uint32_t fo;
+        const struct fxreg *g = fxreg_play(p->req_kind, p->req_type, &f, &fo);
+        if (g && p->reg && g->num == p->reg_num && g->where == p->reg_where && g->at == p->reg_at) {
+            p->reg = g;                                    /* the same module: it plays on */
+            continue;
         }
+        if (!g && p->state == FXH_FAILED && p->why == FXH_WHY_MISSING) continue;   /* (still none) */
+        p->reg = 0;
+        p->state = FXH_LOADING;                            /* (the DSP: dry until it's back) */
+        p->done = p->req - 1u;
+    }
 }
 
 uint32_t fxmods_ram_room(int kind)
