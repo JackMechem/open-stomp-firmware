@@ -7,7 +7,8 @@
 #pragma once
 #include <stdint.h>
 
-enum ui_fmt { UI_TENTH, UI_PCT, UI_DB, UI_MS, UI_LIST, UI_HZ, UI_ONOFF, UI_ACTION, UI_Q, UI_LCUT, UI_HCUT, UI_CENT };
+enum ui_fmt { UI_TENTH, UI_PCT, UI_DB, UI_MS, UI_LIST, UI_HZ, UI_ONOFF, UI_ACTION, UI_Q, UI_LCUT, UI_HCUT, UI_CENT,
+              UI_NUM, UI_SEMI };   /* v77: a number (3 figures), semitones */
 /* 0..1 as 0.0-10.0 | % | dB | ms | label(i) | Hz | On/Off | a button | a filter Q | Hz, "Off" at min | Hz, "Off" at max |
  * cents */
 /* UI_ONOFF: a switch (0 / 1): a press flips it, no edit mode */

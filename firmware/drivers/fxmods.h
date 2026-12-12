@@ -18,6 +18,7 @@
 
 int fxmods_init(void);                                     /* the sandbox (the MPU set up first): 0 if it worked */
 int fxmods_poll(void);                                     /* the main loop: 1 if it loaded something */
+void fxmods_reload(void);                                  /* v77: the modules changed: what plays loads again */
 
 struct fxmods_info {
     int state, type, why;                                  /* fx_host.h FXH_*, FXH_WHY_* */

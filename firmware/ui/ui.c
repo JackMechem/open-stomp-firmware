@@ -164,6 +164,16 @@ static void fmt_value(char *o, const struct ui_param *p, float v)
         break;
     case UI_ONOFF: put(o, v > 0.5f ? "On" : "Off"); break;
     case UI_CENT:  o = put_u(o, (uint32_t)iround(v < 0 ? 0 : v)); put(o, " cents"); break;
+    case UI_SEMI:  o = put_i(o, iround(v)); put(o, " st"); break;
+    case UI_NUM: {                                         /* v77: 0.25, 2.50, 12.5, 440 */
+        float a = v < 0 ? -v : v;
+        int d = a < 9.995f ? 2 : a < 99.95f ? 1 : 0, sc = d == 2 ? 100 : d == 1 ? 10 : 1, t = iround(a * (float)sc);
+        if (v < 0 && t) *o++ = '-';
+        o = put_u(o, (uint32_t)(t / sc));
+        if (d) { *o++ = '.'; if (d == 2 && t % sc < 10) *o++ = '0'; o = put_u(o, (uint32_t)(t % sc)); }
+        *o = 0;
+        break;
+    }
     case UI_Q: {                                           /* 0.71, 1.4, 12.0 */
         int t = iround(v * 100.0f);
         if (t < 100) { *o++ = '0'; *o++ = '.'; two(o, t); }

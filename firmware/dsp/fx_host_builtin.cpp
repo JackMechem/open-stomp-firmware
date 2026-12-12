@@ -71,14 +71,14 @@ extern "C" void fxh_init(float fs)
 }
 
 extern "C" int fxh_state(int s) { Slot *p = at(s); return p ? p->state : FXH_EMPTY; }
-extern "C" int fxh_type(int s) { Slot *p = at(s); return p ? p->type : -1; }
+extern "C" int32_t fxh_type(int s) { Slot *p = at(s); return p ? p->type : -1; }
 
 extern "C" void fxh_drop(int s)
 {
     if (Slot *p = at(s)) { p->state = FXH_EMPTY; p->ops = nullptr; }
 }
 
-extern "C" void fxh_want(int s, int kind, int type)
+extern "C" void fxh_want(int s, int kind, int32_t type)
 {
     Slot *p = at(s);
     if (!p) return;
