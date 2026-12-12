@@ -892,6 +892,11 @@ static int hw_model;                                       /* the unit config's 
                                                               3 Tiny Stomp */
 static int tiny;                                           /* v61: model 3, the Tiny Stomp (tiny_setup) */
 static int preset_cur = -1, preset_settle;
+/* v76: a preset load keeps the DSP resting until the main loop's next model / IR pickers have run (pk_update), so a
+ * preset change is one silence. Before, the DSP ran again between the values (the footswitch, at the end of a pass)
+ * and the model / IR load (the next pass): with a USB reply in between (Open Stomp Manager polls "settings"), that
+ * was heard as two or three dropouts. */
+static int preset_hold;
 static unsigned preset_gen;
 
 static void presets_scan(void)
@@ -1037,7 +1042,7 @@ static int p_load_(int i, int record)                     /* record: remember it
     amp_sync();                                            /* v73: (Native warmed while silent, if it was idle) */
     preset_cut = 1;
     preset_ms = main_ms;
-    audio_dsp_pause(0);
+    preset_hold = 1;                                       /* v76: (the main loop resumes the DSP after the pickers) */
     preset_settle = 1;                                     /* snapshot after the pickers follow */
     if (record) preset_set_last(i);
     return 0;
@@ -2722,7 +2727,7 @@ __attribute__((noipa)) static void pk_update(struct picker *pk)   /* (noipa: tes
             audio_dsp_pause(1);
             if (nam) nam_unload(); else ir_unload();
             pk->loaded = -1; pk->err = 0; pk->name[0] = 0;
-            audio_dsp_pause(0);
+            if (!preset_hold) audio_dsp_pause(0);
         }
         return;
     }
@@ -2753,7 +2758,7 @@ __attribute__((noipa)) static void pk_update(struct picker *pk)   /* (noipa: tes
     for (; k < 47 && name[k]; k++) pk->name[k] = name[k];
     pk->name[k] = 0;
     pk->loaded = want;
-    audio_dsp_pause(0);
+    if (!preset_hold) audio_dsp_pause(0);                 /* (v76: a preset load's rest goes on: the main loop ends it) */
 }
 
 /* ---- crash and hang records ----------------------------------------------------------------------
@@ -3510,6 +3515,7 @@ int main(void)
         pk_update(&pk_nam);
         pk_update(&pk_ir);
         amp_sync();                                        /* v73: the Engine and Length (presets, scenes, USB, UI) */
+        if (preset_hold) { preset_hold = 0; audio_dsp_pause(0); }   /* v76: a preset load: the model / IR are in */
         cab_len_rows();
         pk_rows_out(&pk_nam); pk_rows_out(&pk_ir);
         if (preset_settle && !up.active) {                 /* the pickers have followed the preset */
