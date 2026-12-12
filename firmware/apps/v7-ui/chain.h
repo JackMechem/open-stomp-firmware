@@ -37,12 +37,19 @@ static const struct ui_param *split_var(uint8_t *n) { *n = (uint8_t)(sizeof spli
 LABELS2(path_label, "Main", "Row A", "Row B")
 LABELS2(stm_label, "Stereo", "Mono")
 static SDRAM_KEYS struct ui_param xtra[2];
+static int st_capable(int b)                               /* Mod, Delay, Reverb; OD/FX only with an installed module */
+{
+    if (!mono_ok(b)) return 0;
+    if (DSP_KIND(b) != 1) return 1;
+    int tv = b < DSP_BLOCKS ? 0 : tv_of_x(b - DSP_BLOCKS);  /* (fxtypes.h: the main OD/FX is 0) */
+    return tv >= 0 && tv_val(tv) >= (int32_t)OSFX_NUM_BASE;
+}
 static const struct ui_param *chain_extra(int b, uint8_t *n)
 {
     int k = 0;
     if (b >= 0 && b < NINST && inst_in(b) && chain_free > 0.5f && inst_in(SPLIT_I) && row_ok(b))
         xtra[k++] = (struct ui_param){"Path", &chain_row[b], 0, 2, 1, UI_LIST, 0, path_label};
-    if (b >= 0 && b < NINST && mono_ok(b) && s_out_stereo > 0.5f)
+    if (b >= 0 && b < NINST && st_capable(b) && s_out_stereo > 0.5f)
         xtra[k++] = (struct ui_param){"Output", &st_mono[b], 0, 1, 1, UI_LIST, 0, stm_label};
     *n = (uint8_t)k;
     return xtra;

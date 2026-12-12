@@ -2554,10 +2554,12 @@ if "command" in sym and "accept_upload" in sym:
           and u5 == "split:head" and u6 == "split:add:a" and u7 == "split:add:b" and u8.startswith("pick:") and u9 == "home:18",
           f"{u0} {u1} {u2} {u3} {u4} {u5} {u6} {u7} {u8} {u9}")
     call("chain_extra", 3, BUF); nx3 = bytes(mu.mem_read(BUF, 1))[0]
+    call("chain_extra", 6, BUF); nx6 = bytes(mu.mem_read(BUF, 1))[0]
     xp_ = call("chain_extra", 1, BUF); nx1 = bytes(mu.mem_read(BUF, 1))[0]
     nm_ = bytes(mu.mem_read(rd(xp_ & 0xFFFFFFFF), 8)).split(b"\0")[0].decode()      # (ui_param.name: the first word)
-    check("app (build 83): a row block's page ends with Path and Output (OD/FX can play stereo); the Cab: neither",
-          nx1 == 2 and nx3 == 0 and nm_ == "Path", f"{nx1} {nx3} {nm_!r}")
+    check("app (build 83): a row block's page ends with Path, and Output where it can play stereo (Delay; not a "
+          "factory OD/FX); the Cab: neither",
+          nx1 == 1 and nx6 == 2 and nx3 == 0 and nm_ == "Path", f"{nx1} {nx6} {nx3} {nm_!r}")
     call("ui_select", 1); call("ui_hold"); mv0 = ustr()
     call("ui_input", 3, 0, 0); call("ui_input", 0, 1, 0); call("chain_normalize"); c_mv = reply("chain")
     check("app (build 83): Split view: hold moves a block; turning past row A's end puts it first in row B",
