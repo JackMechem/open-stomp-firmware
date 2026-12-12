@@ -728,8 +728,10 @@ static void draw_sv_head(void)                             /* build 83: the Spli
     int b = SP(), s = sel == b && mode == 0 && page < 0, on = b >= 0 && is_on(b);
     int y = NAME_Y + (NAME_H - F_BIG->height) / 2, tw = text(12, y, "Split", on ? TEXT : OFF, BG, F_BIG) - 12;
     if (s) rbox(12, NAME_Y + NAME_H + 2, tw, 3, 1, ACCENT, BG);
-    text_right(LCD_W - 12, NAME_Y + 8, on ? "Row A above" : "Off: the rows wait", DIM, BG, F_SMALL);
-    if (on) text_right(LCD_W - 12, NAME_Y + 8 + F_SMALL->height + 2, "Row B below", DIM, BG, F_SMALL);
+    /* (the knob on the title: what a press opens, so the Split's page (and its Remove) can be found) */
+    const char *l1 = s ? "Press: levels, pans," : on ? "Row A above" : "Off: the rows wait", *l2 = s ? "on / off, remove" : on ? "Row B below" : 0;
+    text_right(LCD_W - 12, NAME_Y + 8, l1, s ? ACCENT : DIM, BG, F_SMALL);
+    if (l2) text_right(LCD_W - 12, NAME_Y + 8 + F_SMALL->height + 2, l2, s ? ACCENT : DIM, BG, F_SMALL);
 }
 static void draw_pname(void)
 {
