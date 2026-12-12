@@ -31,6 +31,7 @@
 enum { OSFX_OP_START = 1, OSFX_OP_PROCESS = 2 };
 enum { OSFX_FLAG_RING_OUT = 1u };
 
+#define OSFX_F_CUT      1u              /* a silent preset change: an effect that is off is off at once (no fade) */
 struct osfx_call {                      /* in the module's RAM: the pedal fills it, entry() reads and answers */
     uint32_t op;
     int32_t result;                     /* START: 1 started, 0 refused (memory, knobs) */
@@ -38,7 +39,8 @@ struct osfx_call {                      /* in the module's RAM: the pedal fills 
     float k_ctl, bpm, fs;               /* the knobs' glide this block; tempo; START: the sample rate */
     uint32_t arena_floats;              /* START: the arena (Host::alloc's memory) */
     float *arena;
-    uint32_t reserved[3];
+    uint32_t flags;                     /* PROCESS: OSFX_F_* (SDK effects ignore them) */
+    uint32_t reserved[2];
     float kn[OSFX_MAX_KNOBS];           /* PROCESS: the knobs, in the effect's order */
     float x[OSFX_MAX_BLOCK];            /* PROCESS: the block, processed in place */
 };

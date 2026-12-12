@@ -34,10 +34,12 @@ struct modfx {
 /* The MPU for the sandbox, once at start (interrupts off, MPU on):
  *   every region but code_region loses unprivileged access (privileged code sees no change); code_region (the
  *   ITCM, read-only) stays readable and runnable by all: module code runs from it;
- *   ram_region = the module RAM, ram_base / 2^ram_log2 bytes: read / write for all, never run, write-back;
+ *   ram_region = the module RAM, ram_base / 2^ram_log2 bytes: read / write for all, never run, write-back; ram_srd:
+ *   eighths of it left out (MPU subregions: bit i = the i-th eighth is not module RAM; 0: all of it);
  *   the SVC priority just above dsp_prio (the DSP interrupt's): modules called by the DSP run with BASEPRI at
  *   dsp_prio, so the DSP can't re-enter. Returns -1 if the MPU lacks the regions. */
-int modfx_sandbox_init(int code_region, int ram_region, uint32_t ram_base, int ram_log2, uint32_t dsp_prio);
+int modfx_sandbox_init(int code_region, int ram_region, uint32_t ram_base, int ram_log2, uint32_t ram_srd,
+                       uint32_t dsp_prio);
 
 /* file[0..size): check it (format, CRC, layout) and place it: code at code_at (8-aligned, code_room bytes, in
  * the code region's ITCM), RAM at ram_at (64-aligned, ram_room bytes, in the module RAM). 0 or MODFX_E_*.

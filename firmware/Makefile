@@ -126,7 +126,7 @@ $(OUT)/libdsp.a: $(DSP_OBJ)
 USB_REQ = -Wl,--require-defined=tud_descriptor_device_cb -Wl,--require-defined=tud_descriptor_configuration_cb \
           -Wl,--require-defined=tud_descriptor_string_cb
 .SECONDEXPANSION:
-$(OUT)/%.elf: $$(wildcard apps/$$*/*.c apps/$$*/*.h) ui/ui.h dsp/eq_design.h dsp/os_dsp.h dsp/tuner.h dsp/drums.h dsp/looper.h drivers/presets.h drivers/slots.h drivers/flash.h $(COMMON) apps/common/app.ld include/rt.h version.mk $(OUT)/libdrivers.a $(OUT)/libdsp.a $(OUT)/libusb.a
+$(OUT)/%.elf: $$(if $$(filter v7-ui,$$*),$(OUT)/fxpack.o) $$(wildcard apps/$$*/*.c apps/$$*/*.h) ui/ui.h dsp/eq_design.h dsp/os_dsp.h dsp/tuner.h dsp/drums.h dsp/looper.h drivers/presets.h drivers/slots.h drivers/flash.h $(COMMON) apps/common/app.ld include/rt.h version.mk $(OUT)/libdrivers.a $(OUT)/libdsp.a $(OUT)/libusb.a
 	@mkdir -p $(OUT)
 	@mkdir -p $(OUT)/apps/$*
 	@# (v74: the app's own sources as objects, so app.ld can find apps/v7-ui/main.o's read-only data by name)
@@ -135,9 +135,18 @@ $(OUT)/%.elf: $$(wildcard apps/$$*/*.c apps/$$*/*.h) ui/ui.h dsp/eq_design.h dsp
 	done
 	$(CC) $(CFLAGS) $(VERFLAGS) -Idsp -Iusb -Iui -I$(TUSB) -I$(TP)/CMSIS-Core/Include $(LDFLAGS) -T apps/common/app.ld -Wl,-Map=$(OUT)/$*.map \
 	    $(if $(wildcard apps/$*/usb_descriptors.c),$(USB_REQ)) \
-	    $(COMMON) $(patsubst apps/$*/%.c,$(OUT)/apps/$*/%.o,$(wildcard apps/$*/*.c)) \
+	    $(COMMON) $(patsubst apps/$*/%.c,$(OUT)/apps/$*/%.o,$(wildcard apps/$*/*.c)) $(if $(filter v7-ui,$*),$(OUT)/fxpack.o) \
 	    $(OUT)/libusb.a $(OUT)/libdsp.a $(OUT)/libdrivers.a -lgcc -o $@
 	$(SIZE) $@
+
+# v75: the firmware's own effect types as modules, packed into the resource area (tools/fxmods.py; drivers/fxmods.c)
+FXMOD_DEPS = ../tools/fxmods.py ../tools/osfx.py dsp/modules/engine.cpp dsp/fx_engine.h dsp/fx_types.h dsp/od_fx.h \
+             dsp/os_fx.h dsp/os_math.h dsp/os4_fir.h dsp/eq_design.h sdk/os/osfx_abi.h sdk/module/module.ld
+$(OUT)/fxpack.S: $(FXMOD_DEPS)
+	@mkdir -p $(OUT)
+	env -u CXX -u CC python3 -I ../tools/fxmods.py $(OUT)   # (its measuring program is for this computer)
+$(OUT)/fxpack.o: $(OUT)/fxpack.S
+	$(CC) $(CPU) -c $< -o $@
 
 $(OUT)/%.bin: $(OUT)/%.elf
 	$(OBJCOPY) -O binary -R .res $< $@

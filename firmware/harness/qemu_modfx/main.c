@@ -151,7 +151,7 @@ int main(void)
     for (int i = 0; i < 256; i++) sentinel[i] = PATTERN(i);
     out_s("modfx sandbox test, MPU regions "); out_u((MPU_TYPE_ >> 8) & 0xFFu); out_s("\n");
     mpu_like_the_pedal();
-    check(modfx_sandbox_init(7, 15, 0x60100000u, 20, 0xC0u) == 0, "sandbox_init", 0);
+    check(modfx_sandbox_init(7, 15, 0x60100000u, 20, 0, 0xC0u) == 0, "sandbox_init", 0);
     NVIC_IPR0 = 0xC0u;                                             /* (byte 0: IRQ 0) */
     SCB_SHPR3 = (SCB_SHPR3 & 0x00FFFFFFu) | (0x40u << 24);         /* SysTick above the DSP */
     NVIC_ISER0 = 1u;

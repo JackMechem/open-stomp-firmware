@@ -5,7 +5,7 @@ SECTIONS
 {
     .text 0 : { KEEP(*(.text.osfx_entry)) *(.text*) *(.rodata*) . = ALIGN(8); }
     .data 0x10000000 : { *(.data*) . = ALIGN(8); }
-    .bss : { *(.bss*) *(COMMON) . = ALIGN(8); }
+    .bss ALIGN(ADDR(.data) + SIZEOF(.data), 64) : { *(.bss*) *(COMMON) . = ALIGN(8); }   /* (after .data, even an empty one) */
     .init_array : { KEEP(*(.init_array*)) }           /* must be empty: build refuses a module with one */
     /DISCARD/ : { *(.ARM.exidx*) *(.ARM.extab*) *(.ARM.attributes) *(.comment) *(.fini_array*) }
 }

@@ -216,10 +216,10 @@ static int call(struct modfx *m, uint32_t limit)
 static void off(struct modfx *m, int why) { m->why = why; m->state = MODFX_OFF; }
 
 /* ---- MPU ----------------------------------------------------------------------------------------------------- */
-int modfx_sandbox_init(int code_reg, int ram_reg, uint32_t ram_base, int ram_log2, uint32_t dsp_prio)
+int modfx_sandbox_init(int code_reg, int ram_reg, uint32_t ram_base, int ram_log2, uint32_t ram_srd, uint32_t dsp_prio)
 {
     uint32_t n = (MPU_TYPE >> 8) & 0xFFu;
-    if ((uint32_t)code_reg >= n || (uint32_t)ram_reg >= n || ram_log2 < 5) return -1;
+    if ((uint32_t)code_reg >= n || (uint32_t)ram_reg >= n || ram_log2 < 5 || (ram_srd && ram_log2 < 8)) return -1;
     uint32_t pm = irq_save();
     __asm volatile("dsb\n isb");
     for (uint32_t r = 0; r < n; r++) {
@@ -233,7 +233,8 @@ int modfx_sandbox_init(int code_reg, int ram_reg, uint32_t ram_base, int ram_log
     MPU_RNR = (uint32_t)ram_reg;                               /* the module RAM: all may read / write, never run */
     MPU_RASR = 0;
     MPU_RBAR = ram_base & ~((1u << ram_log2) - 1u);
-    MPU_RASR = (1u << 28) | (3u << 24) | (1u << 19) | (1u << 17) | (1u << 16) | ((uint32_t)(ram_log2 - 1) << 1) | 1u;
+    MPU_RASR = (1u << 28) | (3u << 24) | (1u << 19) | (1u << 17) | (1u << 16) | ((ram_srd & 0xFFu) << 8) |
+               ((uint32_t)(ram_log2 - 1) << 1) | 1u;
     __asm volatile("dsb\n isb");
     code_region = code_reg;
     dsp_basepri = dsp_prio & 0xFFu;

@@ -168,8 +168,30 @@ priorities:
   writes the firmware's memory is stopped too.
 - **Damaged files** are refused.
 
-Not yet in the pedal's firmware: the loader and sandbox exist and are tested, but the firmware doesn't reserve
-the module area, start the sandbox or offer modules as effect types yet.
+### The firmware's own effects are modules (build 75)
+
+Since build 75, every OD/FX, Mod, Delay and Reverb type is a module that the pedal loads when a block needs it. An
+effect not in the chain takes no RAM, no code space and no CPU time.
+
+- **Engines** (`dsp/fx_engine.h`): each type is the firmware's own code, fixed to that one type at compile time
+  (`ModT<T>`, `DelayT<T>`, `RevT<T>`, `OdFxT<T>`), so a module carries only its own type's code.
+- **Host** (`dsp/fx_host.h`): what `dsp/os_dsp.cpp` asks for, in each of its 11 effect slots (three OD/FX, three Mod,
+  three Delay, two Reverb). On the pedal the host is `drivers/fxmods.c`: the main loop loads, and the DSP runs the
+  module in the sandbox. On a computer (harness, the browser demo) it is `dsp/fx_host_builtin.cpp`: the same
+  engines compiled in.
+- **Type changes**: the old engine fades out over 8 ms, then the new one is loaded. On the pedal that takes a few
+  milliseconds, so a block plays dry for that long after a type change or a preset load. A new OD/FX engine first
+  settles for 25 ms, unheard, so it comes in without a click.
+- **Build** (`tools/fxmods.py`, run by `make`): 29 modules from `dsp/modules/engine.cpp`, each checked in the
+  desktop emulator. They go in one pack (141 KB) in the resource area. Each module is 1.5 to 9.4 KB.
+- **Memory**: the code pool is the ITCM after the firmware (77 KB; all 11 slots at their largest need about 60 KB).
+  The modules' RAM is 4 MB of SDRAM from 0x80300000 (MPU region 15), which pushes the looper to 0x80700000.
+- **When one fails**: the block plays dry and the screen names the effect and why. The `mods` USB command lists
+  each slot's module, its size and how many times it has loaded, plus where a failed one stopped.
+- **Tested** by `tests/fxdsp_check.py`. It runs the pedal's DSP chain on QEMU's Cortex-M7 twice, with the pedal's
+  MPU and interrupt layout: once with every engine a module from the pack, once with them compiled in. The session
+  covers every type of every block, On / Off, moving knobs, a free chain's extra instances, a preset change and
+  instances leaving the chain. The two runs match sample for sample.
 
 ## Status
 
