@@ -33,15 +33,15 @@ limiter (linked) run on both sides.
 - `0x00700000..0x00900000` (2 MB, in the stock app's old resources, unused by this firmware and the boot program):
   64 places of 32 KB, one module each (largest factory module: 9.4 KB).
 - A place: `struct fxstore_rec` (magic, state, size, crc, number, id) in its first 64 bytes, then the file.
-- Factory modules stay in the firmware (the resource-area pack). Deleting one hides it (a list in the settings);
+- Factory modules stay in the firmware (the resource-area pack). Deleting one hides it (a list of ids in place 0);
   `fxrestore` shows them again. An installed module with a factory module's id is used instead of it.
 
 ## USB commands (text; strings percent-encoded: any byte outside `A-Za-z0-9._-` as `%XX`)
 
 | Command | Reply |
 |---|---|
-| `fxlist` | `fxlist n=<count> store=<used>/<places> free=<bytes>` |
-| `fxinfo <i>` (0..n-1) | `fxinfo i= num= kind= flags= ver= where=factory\|installed\|hidden size= cost= id= name= author= knobs=<n> k0=<name>,<lo>,<hi>,<def>,<unit>,<taper>,<labels joined by ;> k1=...` |
+| `fxlist` | `fxlist n=<count> store=<used>/<places> max=<largest file> format=<n> abi=<n>` |
+| `fxinfo <i>` (0..n-1) | `fxinfo i= num= val= kind= flags= ver= where=factory\|installed\|hidden size= cost= id= name= author= knobs=<n> k0=<name>,<lo>,<hi>,<def>,<unit>,<taper>,<labels joined by ;> k1=...` |
 | `fxput <len> <crc32>` | `ready`, then the file's bytes (as `upload`), then `ok fxput num= id=` or `err fxput <why>` |
 | `fxdel <num>` | `ok fxdel` (installed: erased; factory: hidden) |
 | `fxrestore` | `ok fxrestore` (every factory module shown again) |

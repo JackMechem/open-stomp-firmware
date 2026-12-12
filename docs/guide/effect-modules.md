@@ -29,7 +29,7 @@ sense), the pedal switches it off, its block plays dry, and the screen says whic
 ## Deleting, and the factory effects
 
 **Delete** removes an installed effect. The factory effects are modules like the others: deleting one hides it from
-the Type lists, and **Restore factory effects** brings them all back. To replace a factory effect, install one with
+the Type lists, and **Restore Factory Effects** brings them all back. To replace a factory effect, install one with
 its id (`os.chorus`, `os.hall`, ...): it takes the factory one's place, and presets that use it play the new one.
 Deleting it brings the factory one back.
 
