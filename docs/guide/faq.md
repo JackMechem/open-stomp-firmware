@@ -155,6 +155,13 @@ are in the menu (the three bars at the top left of Home). See [Tiny Stomp: knob 
 - Slot B moves the Wah block's Position: with no Wah in the chain it does nothing until you map it
   ([Expression pedal](controls.md#expression-pedal-full-dual-stomp)).
 
+### How do I make the expression pedal control something other than volume or wah?
+
+**Settings > Expression pedal**: press **Slot A** (or **Slot B**), select the control on its page, then rock the pedal
+through about a quarter of its travel. **A at heel** and **A at toe** then set its range, and **Clear slot A** undoes
+it ([Expression pedal](controls.md#expression-pedal-full-dual-stomp)). In Open Stomp Manager: **Pedal Settings >
+Expression pedal**.
+
 ### The footswitch lights are only yellow, or dark
 
 **Settings > Footswitch lights**: **Colours: Yellow (as before)** makes them yellow; **Lights: Off** keeps them dark
