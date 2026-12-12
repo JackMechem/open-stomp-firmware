@@ -59,10 +59,13 @@ static void fill(struct fxreg *r, const uint8_t *f, uint32_t size)
     if (h->format >= 2) { cpy(r->id, h->id, OSFX_ID_LEN); cpy(r->author, h->author, 16); r->version = h->version; }
     else { r->id[0] = r->author[0] = 0; r->version = 0; }
     r->num = r->id[0] ? osfx_number(r->id) : 0;
-    const uint8_t *k = f + sizeof(struct osfx_header);
+    const uint8_t *k = f + (h->format >= 2 ? sizeof(struct osfx_header) : 80u);   /* (format 1: an 80-byte header) */
+    int left = h->nlabels;
     for (int i = 0; i < r->nknobs; i++) {
         __builtin_memcpy(&r->knob[i], k + 32u * (uint32_t)i, 32);
         r->knob[i].name[15] = 0;
+        if (r->knob[i].nlabels > left) r->knob[i].nlabels = (uint8_t)left;   /* (labels it doesn't have: none) */
+        left -= r->knob[i].nlabels;
     }
     const uint8_t *l = k + 32u * h->nknobs;
     for (int i = 0; i < r->nlabels; i++) { cpy(r->label[i], (const char *)l + 12 * i, 11); }
@@ -200,6 +203,9 @@ const char *fxstore_put(const uint8_t *f, uint32_t len, const struct fxreg **got
     uint32_t o = (uint32_t)sizeof *h + 32u * h->nknobs + 12u * h->nlabels;
     if (h->nknobs > OSFX_MAX_KNOBS || !kind_of(h->kind) || o + h->code_size + h->data_size + 4u * h->nreloc != len ||
         h->stack < 256u || !(h->entry & 1u) || h->entry >= h->code_size) return "damaged";
+    uint32_t nl = 0;                                       /* (the list knobs' labels: as many as there are) */
+    for (int i = 0; i < h->nknobs; i++) nl += f[sizeof *h + 32u * (uint32_t)i + 30];
+    if (nl != h->nlabels) return "damaged";
     char id[OSFX_ID_LEN + 1];
     cpy(id, h->id, OSFX_ID_LEN);
     if (!id_ok(id)) return "bad id";
