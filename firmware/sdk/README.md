@@ -98,6 +98,42 @@ Knobs go by name, ignoring case and spaces. Percent knobs take `30%` or `0.3`; l
 | `os/circuit.h` | Parts for effects written from a schematic, in volts: `DiodeClipper` (a resistor into a diode pair, solved exactly from the diode equation into a table), diode models (`diode::Si`, `Ge`, `LedRed`, or your own), `Curve<N>` (any curve, tabulated), `Slew` (an op-amp's slew rate) |
 | `os/slot.h` | The host's side (the firmware uses it; effects don't) |
 
+### DaisySP
+
+[DaisySP](https://github.com/electro-smith/DaisySP) (Electrosmith's DSP library, MIT, in `third_party/DaisySP`)
+works in an effect too: include `os/daisy.h` and use its parts as members, next to `os::` ones.
+`effects/auto_wah.h` is an example:
+
+```cpp
+#include "os/osfx.h"
+#include "os/daisy.h"
+
+struct AutoWah : os::Effect<AutoWah> {
+    static constexpr os::Info info{"Auto Wah", os::Kind::Drive};
+    os::Knob wah_amount{"Wah", 0.0f, 1.0f, 0.6f};
+    daisysp::Autowah wah;
+
+    void init(os::Host &) { wah.Init(fs()); }               // DaisySP's Init(sample rate)
+    void knobs_changed() { wah.SetWah(wah_amount); }         // its setters, when a knob moves
+    float sample(float x) { return wah.Process(x); }
+};
+OS_EFFECT(AutoWah)
+```
+
+`tools/osfx.py` compiles DaisySP once (for the computer and for the pedal) and links in only the parts an effect
+uses. What's different from the `os::` parts:
+
+- DaisySP calls the C maths library (`sinf`, `powf`, `expf`, ...). A module carries the functions it uses: the
+  auto wah is 6 KB, about 4 KB of it maths library. Those calls are also slower than `os/math.h`, so keep them
+  out of per-sample code where you can.
+- Its `DelayLine<float, N>` holds its buffer inside the effect: N floats of the module's memory, used or not.
+  `os::Ring` takes only what `init()` asks for.
+- Its parts don't glide: set them from `knobs_changed()` (an `os::Knob` glides by itself).
+
+Porting an effect written for a Daisy pedal (Petal, Terrarium, ...): the body of its audio callback's loop becomes
+`sample()` or `run()`, its knobs become `os::Knob` members, and its `Init(sample_rate)` calls go in `init()`. Leave
+out its footswitch and LED code: the pedal switches the block on and off, with fades and tails, itself.
+
 ## Modules: effects the pedal loads
 
 A module file (`.osfx`, laid out in `os/osfx_abi.h`) holds an effect's compiled code, its knob list, its data and
@@ -122,8 +158,8 @@ drop the audio.
 `tests/modfx_check.py` tests this on QEMU's Cortex-M7 board, with the pedal's MPU layout and interrupt
 priorities:
 
-- **Same output:** two effects give bit-for-bit the output of the same file in the desktop emulator, one of them
-  started while the DSP kept interrupting.
+- **Same output:** three effects give bit-for-bit the output of the same file in the desktop emulator, one of
+  them started while the DSP kept interrupting, and one (the DaisySP auto wah) using the C maths library.
 - **Misbehaving modules:** a test module (`tests/data/modfx/crimes.h`) tries eleven things that would hurt a
   pedal. These include writing the firmware's memory, looping forever with interrupts "masked", putting its stack
   in the firmware's memory, calling firmware code and writing its own code. Each one switches that module off

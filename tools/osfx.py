@@ -24,7 +24,8 @@ TP = os.path.join(FW, "third_party")
 CMSIS_SRC = [os.path.join(TP, "CMSIS-DSP/Source/FilteringFunctions", f) for f in (
     "arm_fir_interpolate_f32.c", "arm_fir_interpolate_init_f32.c", "arm_fir_decimate_f32.c",
     "arm_fir_decimate_init_f32.c", "arm_biquad_cascade_df2T_f32.c", "arm_biquad_cascade_df2T_init_f32.c")]
-INC = ["-D__GNUC_PYTHON__", "-I" + SDK, "-I" + os.path.join(FW, "dsp"), "-I" + os.path.join(TP, "CMSIS-DSP/Include"),
+DAISY = os.path.join(TP, "DaisySP/Source")
+INC = ["-D__GNUC_PYTHON__", "-I" + SDK, "-I" + DAISY, "-I" + os.path.join(DAISY, "Utility"), "-I" + os.path.join(FW, "dsp"), "-I" + os.path.join(TP, "CMSIS-DSP/Include"),
        "-I" + os.path.join(TP, "CMSIS-DSP/PrivateInclude")]        # (the desktop's, as firmware/harness builds them)
 CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME", os.path.expanduser("~/.cache")), "osfx")
 SR, BLOCK = 48000, 32
@@ -153,17 +154,51 @@ def host_cmsis():
     return objs
 
 
+def daisy_lib(arm):
+    """DaisySP (third_party/DaisySP, MIT), compiled once into a library: effects may use it (os/daisy.h)"""
+    import glob
+    srcs = sorted(glob.glob(os.path.join(DAISY, "**", "*.cpp"), recursive=True))
+    flags = (make_var("DSPFLAGS").split() + ["-std=gnu++17", "-fno-exceptions", "-fno-rtti", "-fno-threadsafe-statics",
+             "-fno-use-cxa-atexit"]) if arm else ["-O2", "-std=c++17", "-I" + DAISY, "-I" + os.path.join(DAISY, "Utility")]
+    key = digest(*(open(f, "rb").read() for f in srcs), " ".join(flags), arm)
+    d = os.path.join(CACHE, f"daisysp-{'arm' if arm else 'host'}-{key}")
+    lib = os.path.join(d, "libdaisysp.a")
+    if not os.path.exists(lib):
+        os.makedirs(d, exist_ok=True)
+        objs = []
+        for f in srcs:
+            o = os.path.join(d, os.path.relpath(f, DAISY).replace(os.sep, "_")[:-4] + ".o")
+            sh(["arm-none-eabi-g++" if arm else cxx()[0], *flags, "-c", f, "-o", o], f"compiling DaisySP {os.path.basename(f)}",
+               cwd=FW)
+            objs.append(o)
+        sh(["arm-none-eabi-ar" if arm else "ar", "rcs", lib, *objs], "the DaisySP library")
+    return lib
+
+
+def arm_cpu():
+    """an emulated processor that runs what the pedal's does. Its Cortex-M7 model lacks double-precision floating
+    point (the pedal's has it, and the C maths library uses it: DaisySP), so this is Unicorn's newest Arm core in
+    Thumb mode with its FPU on: it runs every instruction the compiler makes for the pedal (M7, fpv5-d16)"""
+    from unicorn import Uc, UC_ARCH_ARM, UC_MODE_THUMB
+    import unicorn.arm_const as A
+    mu = Uc(UC_ARCH_ARM, UC_MODE_THUMB, cpu=A.UC_CPU_ARM_MAX)
+    mu.reg_write(A.UC_ARM_REG_C1_C0_2, mu.reg_read(A.UC_ARM_REG_C1_C0_2) | (0xF << 20))   # CPACR: FPU on
+    mu.reg_write(A.UC_ARM_REG_FPEXC, 1 << 30)
+    return mu
+
+
 def build_host(path):
     path = os.path.abspath(path)
     name = effect_name(path)
-    key = digest(DRIVER, open(path, "rb").read(), path, cxx())
+    key = digest(DRIVER, open(path, "rb").read(), path, cxx(), "daisysp")
     exe = os.path.join(CACHE, key, "driver")
     if os.path.exists(exe):
         return exe
     os.makedirs(os.path.dirname(exe), exist_ok=True)
     src = os.path.join(os.path.dirname(exe), "driver.cpp")
     open(src, "w").write(DRIVER)
-    sh([cxx()[0], "-O2", *RULES, f'-DEFFECT_PATH="{path}"', f"-DEFFECT_NAME={name}", *INC, src, *host_cmsis(), "-lm",
+    sh([cxx()[0], "-O2", *RULES, f'-DEFFECT_PATH="{path}"', f"-DEFFECT_NAME={name}", *INC, src, *host_cmsis(),
+        daisy_lib(False), "-lm",
         "-o", exe], f"building {os.path.basename(path)}")
     return exe
 
@@ -417,6 +452,7 @@ BENCH = r'''
 #define OSFX_CAT(a, b) a##b
 #define OSFX_D(n) OSFX_CAT(os_effect_, n)
 extern "C" void __cxa_pure_virtual() { for (;;) {} }
+extern "C" int *__errno(void) { static int e; return &e; }    /* (the C maths library's, for DaisySP) */
 static float arena[(5u << 20) / 4];                            /* 5 MB */
 alignas(64) static unsigned char obj[sizeof(EFFECT_NAME)];
 static os::Slot s;
@@ -448,7 +484,7 @@ def cmd_bench(a):
     inf = info(path)
     set_ = parse_knobs(inf, a.knobs)
     cxxflags, dspflags, cpu = make_var("CXXFLAGS"), make_var("DSPFLAGS"), make_var("CPU")
-    key = digest(BENCH, open(path, "rb").read(), path, cxxflags)
+    key = digest(BENCH, open(path, "rb").read(), path, cxxflags, "daisysp")
     d = os.path.join(CACHE, key + "-arm")
     elf = os.path.join(d, "bench.elf")
     if not os.path.exists(elf):
@@ -463,15 +499,15 @@ def cmd_bench(a):
             objs.append(o)
         r = subprocess.run(["arm-none-eabi-g++", *cxxflags.split(), "-Wno-error", "-I" + SDK, f'-DEFFECT_PATH="{path}"',
                             f"-DEFFECT_NAME={name}", "-nostdlib", "-Wl,--no-warn-rwx-segments", "-T",
-                            os.path.join(SDK, "bench/sdk_bench.ld"), src, *objs, "-lgcc", "-o", elf],
+                            os.path.join(SDK, "bench/sdk_bench.ld"), src, *objs, daisy_lib(True), "-lm", "-lgcc", "-o", elf],
                            cwd=FW, capture_output=True, text=True)
         if r.returncode:
             sys.stderr.write(r.stderr)
             die("building it for the pedal failed")
     from elftools.elf.elffile import ELFFile
-    from unicorn import Uc, UC_ARCH_ARM, UC_MODE_THUMB, UC_MODE_MCLASS, UC_HOOK_CODE
-    from unicorn.arm_const import UC_CPU_ARM_CORTEX_M7, UC_ARM_REG_R0, UC_ARM_REG_SP, UC_ARM_REG_LR
-    mu = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS, cpu=UC_CPU_ARM_CORTEX_M7)
+    from unicorn import UC_HOOK_CODE
+    from unicorn.arm_const import UC_ARM_REG_R0, UC_ARM_REG_SP, UC_ARM_REG_LR
+    mu = arm_cpu()
     mu.mem_map(0x20000000, 8 << 20)
     STOP = 0x30100000
     mu.mem_map(0x30000000, 2 << 20)
@@ -554,7 +590,8 @@ def link_module(path, name):
         os.makedirs(d, exist_ok=True)
         r = subprocess.run(["arm-none-eabi-g++", *cxxflags.split(), "-Wno-error", "-I" + SDK, f'-DEFFECT_PATH="{path}"',
                             f"-DEFFECT_NAME={name}", "-nostdlib", "-Wl,-q", "-Wl,--gc-sections", "-T", ld, entry,
-                            *arm_objs(d, dspflags), "-lgcc", "-o", elf], cwd=FW, capture_output=True, text=True)
+                            *arm_objs(d, dspflags), daisy_lib(True), "-lm", "-lgcc", "-o", elf], cwd=FW,
+                           capture_output=True, text=True)
         if r.returncode:
             sys.stderr.write(r.stderr)
             die("building the module failed")
@@ -669,10 +706,10 @@ def load(f, code_at, ram_at):
 def try_module(f, blocks=96, knobs=None, x=None, outputs=None):
     """run the module file as the pedal would (in the emulator), with only its own code and RAM mapped: what it
     costs, how deep its stack goes, and that it touches nothing else"""
-    from unicorn import Uc, UcError, UC_ARCH_ARM, UC_MODE_THUMB, UC_MODE_MCLASS, UC_HOOK_CODE, UC_PROT_READ, UC_PROT_EXEC, UC_PROT_ALL
-    from unicorn.arm_const import UC_CPU_ARM_CORTEX_M7, UC_ARM_REG_R0, UC_ARM_REG_SP, UC_ARM_REG_LR, UC_ARM_REG_PC
+    from unicorn import UcError, UC_HOOK_CODE, UC_PROT_READ, UC_PROT_EXEC, UC_PROT_ALL
+    from unicorn.arm_const import UC_ARM_REG_R0, UC_ARM_REG_SP, UC_ARM_REG_LR, UC_ARM_REG_PC
     code, data, h, lay = load(f, MOD_CODE, MOD_RAM)
-    mu = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS, cpu=UC_CPU_ARM_CORTEX_M7)
+    mu = arm_cpu()
     pg = lambda n: (n + 0xFFF) & ~0xFFF
     mu.mem_map(MOD_CODE, pg(len(code)), UC_PROT_READ | UC_PROT_EXEC)
     mu.mem_write(MOD_CODE, code)

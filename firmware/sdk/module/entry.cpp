@@ -13,6 +13,7 @@ static os::Slot slot;                                   /* (constant-initialised
 alignas(64) static unsigned char obj[sizeof(EFFECT_NAME)];
 
 extern "C" void __cxa_pure_virtual() { for (;;) {} }
+extern "C" int *__errno(void) { static int e; return &e; }    /* (the C maths library's: DaisySP uses it) */
 
 extern "C" __attribute__((section(".text.osfx_entry"), used)) void osfx_entry(osfx_call *c)
 {

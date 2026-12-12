@@ -56,7 +56,8 @@ with tempfile.TemporaryDirectory() as tmp:
             ("rodent", os.path.join(FW, "sdk/effects/rodent.h"), False),
             ("crimes", os.path.join(TOP, "tests/data/modfx/crimes.h"), False),
             ("stuck", os.path.join(TOP, "tests/data/modfx/stuck_init.h"), True),
-            ("write", os.path.join(TOP, "tests/data/modfx/write_init.h"), True)]
+            ("write", os.path.join(TOP, "tests/data/modfx/write_init.h"), True),
+            ("wah", os.path.join(FW, "sdk/effects/auto_wah.h"), False)]       # (DaisySP: the C maths library, doubles)
     files = []
     for name, h, unchecked in mods:
         out = os.path.join(t, name + ".osfx")
@@ -77,7 +78,7 @@ with tempfile.TemporaryDirectory() as tmp:
     want = {}
     step("the reference outputs (emulator)")
     x = noise(64)
-    for name, f in (("chorus", files[0]), ("rodent", files[1])):
+    for name, f in (("chorus", files[0]), ("rodent", files[1]), ("wah", files[5])):
         _, _, h, _ = osfx.load(f, osfx.MOD_CODE, osfx.MOD_RAM)
         nk = f[53]                                        # (struct osfx_header: nknobs)
         defaults = [struct.unpack_from("<f", f, 80 + 32 * i + 24)[0] for i in range(nk)]
@@ -105,7 +106,7 @@ with tempfile.TemporaryDirectory() as tmp:
 
 print(out.rstrip())
 fails = out.count("FAIL") + ("all ok" not in out)
-for name in ("chorus", "rodent"):
+for name in ("chorus", "rodent", "wah"):
     got = re.findall(rf"hash {name} 64 0x([0-9a-f]+)", out)
     ok = bool(got) and all(int(g, 16) == want[name] for g in got)
     print(f"{'ok  ' if ok else 'FAIL'} {name}: the pedal's output = the emulator's ({len(got)} runs)  0x{want[name]:08x}")

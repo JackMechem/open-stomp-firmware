@@ -108,7 +108,7 @@ static void dsp_reset(void) { rs = 1u; hash = 2166136261u; blocks = 0; }
 /* ---- modules ------------------------------------------------------------------------------------------------- */
 #define PACK ((const uint32_t *)0x60800000u)
 static const uint8_t *file(int i, uint32_t *size) { *size = PACK[2 + 2 * i]; return (const uint8_t *)0x60800000u + PACK[1 + 2 * i]; }
-enum { F_CHORUS, F_RODENT, F_CRIMES, F_STUCK, F_WRITE };
+enum { F_CHORUS, F_RODENT, F_CRIMES, F_STUCK, F_WRITE, F_WAH };
 #define CODE_A ((uint8_t *)0x00030000u)
 #define CODE_B ((uint8_t *)0x00038000u)
 #define RAM_A  ((uint8_t *)0x60100000u)
@@ -169,6 +169,10 @@ int main(void)
           "rodent: loaded and started", (uint32_t)B.state);
     dsp_reset(); chain[0] = &B; run_blocks(64); chain[0] = 0;
     out_s("hash rodent 64 "); out_x(hash); out_s("\n");
+    check(load(&B, F_WAH, CODE_B, RAM_B, knobs[0]) == 0 && modfx_start(&B, 48000.0f) == 0 && B.state == MODFX_READY,
+          "wah (DaisySP): loaded and started", (uint32_t)B.state);
+    dsp_reset(); chain[0] = &B; run_blocks(64); chain[0] = 0;
+    out_s("hash wah 64 "); out_x(hash); out_s("\n");
 
     /* 2. crimes, in the DSP: each switches the module off and nothing else; chorus (first in the chain) carries on */
     static const int expect[12] = {MODFX_OK, MODFX_FAULT, MODFX_TIME, MODFX_FAULT, MODFX_FAULT, MODFX_FAULT, MODFX_NAN,
