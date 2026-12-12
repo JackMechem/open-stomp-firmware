@@ -2574,6 +2574,21 @@ __attribute__((noinline)) static void command(const char *c)
         if (e) { *o++ = ' '; o = put(o, e); }
         goto done;
     }
+    if ((r = word(c, "outtest"))) {                       /* build 81 test: beeps on the four outputs (audio.h) */
+        audio_out_test = word(r + (*r == ' '), "on") != 0;
+        o = put(o, audio_out_test ? "ok outtest on: SAI1 L 1 beep, SAI1 R 2, SAI3 L 3, SAI3 R 4" : "ok outtest off");
+        goto done;
+    }
+    if (word(c, "pins")) {                                /* build 81 test: every GPIO's pad levels (PSR) and directions */
+        static const uint32_t base[9] = {0x401B8000u, 0x401BC000u, 0x401C0000u, 0x401C4000u, 0x400C0000u,
+                                         0x42000000u, 0x42004000u, 0x42008000u, 0x4200C000u};
+        o = put(o, "pins");
+        for (int g = 0; g < 9; g++) {
+            *o++ = ' '; o = fmt_u(o, (uint32_t)g + 1u); *o++ = '=';
+            o = fmt_hex(o, REG32(base[g] + 0x08u)); *o++ = '/'; o = fmt_hex(o, REG32(base[g] + 0x04u));
+        }
+        goto done;
+    }
     if (word(c, "prof")) {                                 /* v59e: the dearest DSP block since the last 'prof', by block */
         uint32_t each[DSP_INST + 1], t = dsp_prof(each, 1);
         o = put(o, "prof worst="); o = fmt_fix(o, (int32_t)((uint64_t)t * 1000u / dsp_period), 1); *o++ = '%';

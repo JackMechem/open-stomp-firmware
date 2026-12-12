@@ -199,6 +199,17 @@ static void rx(uint32_t b, int s)
     }
 }
 
+volatile int audio_out_test;
+static uint32_t test_t[2];
+/* output ch (0..3) at frame t: ch + 1 beeps of 150 ms, 150 ms apart, every 3 s; a ~440 Hz triangle at about -30 dBFS */
+static int32_t test_beep(int ch, uint32_t t)
+{
+    uint32_t k = (t % 144000u) / 7200u;
+    if ((k & 1u) || k / 2u > (uint32_t)ch) return 0;
+    uint32_t p = t % 108u;
+    return ((int32_t)(p < 54u ? p : 108u - p) - 27) * 2386093;
+}
+
 static void tx(uint32_t b, int s)
 {
     uint32_t t = TCSR(b);
@@ -210,6 +221,7 @@ static void tx(uint32_t b, int s)
             int32_t v = 0, vr = 0;
             if (r != w) { v = out_ring[r & (OUT_RING - 1)]; vr = out_ring_r[r & (OUT_RING - 1)]; r++; }
             else st.starved[s]++;
+            if (audio_out_test) { v = test_beep(2 * s, test_t[s]); vr = test_beep(2 * s + 1, test_t[s]); test_t[s]++; }
             TDR0(b) = (uint32_t)v;
             TDR0(b) = (uint32_t)vr;
         }
