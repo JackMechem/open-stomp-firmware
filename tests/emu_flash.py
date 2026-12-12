@@ -2777,6 +2777,20 @@ if "command" in sym and "accept_upload" in sym:
         check("app (v77): a factory module: fxdel hides it (a block of it: '<name> (deleted)'), fxrestore shows it again",
               h_ == "ok fxdel" and hid == "hidden" and miss == "Chorus (deleted)" and rs == "ok fxrestore" and
               fxinfo(10).get("where") == "factory" and fl(tvu + 4) == 0.0, f"{h_} {hid} {miss!r} {rs}")
+        # replacing one: an installed module with a factory id stands in for it (same type value, presets unchanged)
+        r_ = fxput(osfx2(chorus, fid, "Better Chorus", ver=5))
+        ib = call("fxreg_count") - 1; inf = fxinfo(ib)
+        out_ = struct.pack("<II", 0, 0)
+        mu.mem_write(BUF2, out_)
+        g_ = call("fxreg_play", 5, 0, BUF2, BUF2 + 4)
+        fo_ = struct.unpack("<II", bytes(mu.mem_read(BUF2, 8)))
+        check("app (v77): installing a factory module's id replaces it: the same type value (0) plays the installed one",
+              r_.startswith("ok fxput") and "val=0 " in r_ and fxinfo(10).get("where") == "replaced" and
+              inf.get("val") == "0" and inf.get("name") == "Better%20Chorus" and g_ and fo_[0] == 0 and
+              LO3 <= fo_[1] < HI3, f"{r_} {fxinfo(10).get('where')} {inf.get('val')} {fo_}")
+        d_ = fxcmd(f"fxdel {fnv(fid)}")
+        check("app (v77): deleting the replacement brings the factory one back", d_ == "ok fxdel" and
+              fxinfo(10).get("where") == "factory" and call("fxreg_count") == 29, d_)
     else:
         print("SKIP  app (v77): hiding a factory module (the pack has no ids yet: format 1)")
     setf("mod_type", 0); setf("mod_m0", 0.0); call("tv_poll")
