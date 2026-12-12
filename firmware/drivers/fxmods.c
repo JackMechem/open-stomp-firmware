@@ -35,6 +35,7 @@ static uint32_t seq;
 static float fs_ = 48000.0f;
 static __attribute__((section(".ocram"), aligned(8))) uint8_t stage[STAGE];   /* (the file, read out of flash first:
                                                               the copy into ITCM runs with interrupts off) */
+volatile float fxmods_bpm = 120.0f;                        /* v77: the tempo modules get (tap tempo, MIDI clock) */
 volatile uint32_t fxmods_fails;                            /* how many times a module failed (the UI watches it) */
 volatile int fxmods_fail_slot = -1;
 
@@ -65,12 +66,16 @@ void fxh_drop(int s)
     __asm volatile("dmb" ::: "memory");
     S[s].req = ++seq;
 }
-int fxh_process(int s, float *x, int n, int on, const float *k, float k_ctl, unsigned flags)
+int fxh_stereo(int s)
+{
+    return ok(s) && S[s].state == FXH_READY && (S[s].m.h.flags & OSFX_FLAG_STEREO) ? 1 : 0;
+}
+int fxh_process(int s, float *x, float *y, int n, int on, const float *k, float k_ctl, unsigned flags)
 {
     if (!ok(s) || S[s].state != FXH_READY) return 0;
     struct slot *p = &S[s];
     p->m.call->flags = flags;
-    if (modfx_process(&p->m, x, n, on, k, k_ctl, 120.0f)) return 1;
+    if (modfx_process(&p->m, x, y, n, on, k, k_ctl, fxmods_bpm)) return 1;
     if (p->m.state == MODFX_OFF) {                         /* it failed now: dry from here, until asked again */
         p->why = p->m.why;
         p->state = FXH_FAILED;

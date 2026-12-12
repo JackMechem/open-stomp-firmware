@@ -174,6 +174,7 @@ void audio_set_watch(void (*fn)(const uint32_t *frame, uint32_t exc_return)) { (
 #include "modfx.h"
 #include "fx_host.h"
 volatile uint32_t fxmods_fails;
+volatile float fxmods_bpm = 120.0f;
 volatile int fxmods_fail_slot;
 int fxmods_init(void) { return 1; }                        /* (no sandbox: the app never polls) */
 int fxmods_poll(void) { return 0; }

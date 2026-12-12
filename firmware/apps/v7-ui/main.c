@@ -429,8 +429,12 @@ static const struct ui_param *od_variant(uint8_t *n), *mod_variant(uint8_t *n), 
 #include "blocks.h"
 
 /* DSP interrupt, one block: the chain to both sides; USB: the chain before the master level goes to the computer
- * (mono on both channels, like stock), the computer's playback is mixed in, scaled by the master level. */
+ * (mono on both channels, like stock), the computer's playback is mixed in, scaled by the master level.
+ * Build 77: Settings > Audio > Output: Stereo (out_st): the chain's left and right to the outputs (dsp_params
+ * out_stereo, os_dsp.h), USB's Processed too (rec_tap, rec_tap_r); Both: their mix left, dry right. The looper
+ * records the mix and plays to both. Mono: as before. */
 static float rec_tap[AUDIO_BLOCK_MAX], usb_l[AUDIO_BLOCK_MAX], usb_r[AUDIO_BLOCK_MAX];
+static float rec_tap_r[AUDIO_BLOCK_MAX];
 static float tin[AUDIO_BLOCK_MAX], rec_l[AUDIO_BLOCK_MAX], rec_r[AUDIO_BLOCK_MAX];
 static float usb_level, bt_level;
 /* The module's line level: a -20 dB tone at full volume arrives at -28 dB, so +6 dB brings a phone near USB's level */
@@ -438,6 +442,7 @@ static float usb_level, bt_level;
 static volatile int bt_audio;                              /* v48c: Bluetooth audio mixed in (module ready, setting on) */
 static volatile float in_gain, rec_gain, play_gain, monitor;   /* Settings (prefs_apply) */
 static volatile int rec_src;
+static volatile int out_st;                                /* build 77: the output is stereo (prefs_apply) */
 static volatile float s_play_knob, s_wrap;
 /* ---- tuner (v39): both footswitches. The outputs crossfade (TUN_FADE_S) from the chain to the dry input at the master
  * level (or to silence: Settings > Tuner > Output), while the chain's input fades out; once there, the chain rests
@@ -545,7 +550,7 @@ __attribute__((noipa)) static void ovl_guard(int cn)       /* (the audio interru
 
 static void proc(const float *in, float *out_l, float *out_r, int n)
 {
-    int loop_pre = s_loop_pos > 0.5f;
+    int loop_pre = s_loop_pos > 0.5f, two = out_st;
     const float *dry = in;                                 /* the input as it arrives (USB: Record dry) */
     float x0 = s_tun, st = (float)n / (48000.0f * TUN_FADE_S), x1 = tun_req ? x0 + st : x0 - st;
     x1 = x1 < 0.0f ? 0.0f : x1 > 1.0f ? 1.0f : x1;
@@ -557,6 +562,7 @@ static void proc(const float *in, float *out_l, float *out_r, int n)
     if (x0 >= 1.0f && x1 >= 1.0f) {                        /* the tuner alone: the chain rests */
         tun_idle = 1;
         for (int i = 0; i < n; i++) { out_l[i] = dry[i] * (g0 + (g1 - g0) * (float)(i + 1) * inv); rec_tap[i] = dry[i] * tg; }
+        if (two) for (int i = 0; i < n; i++) { out_r[i] = out_l[i]; rec_tap_r[i] = rec_tap[i]; }
         if (loop_pre) looper_process(&LP, dry, loop_out, n);   /* (its time runs on; the chain rests: not heard) */
     } else {
         tun_idle = 0;
@@ -576,7 +582,10 @@ static void proc(const float *in, float *out_l, float *out_r, int n)
                                eq_on, {0, 0, 0, 0}, mod_on, 0, 0, 0,
                                rev_on, 0, 0, 0, {0}, rec_tap, od_type, {0, 0, 0, 0},
                                0, {0}, 0, {0}, 0, {0}, 0, {0}, 0, {0},     /* (EQ, global EQ, mod / delay / reverb: below) */
-                               cab_lcut, cab_hcut, 0, {0}, {{0, 0, {0}}}, 0, amp_light_run};
+                               cab_lcut, cab_hcut, 0, {0}, {{0, 0, {0}}}, 0, amp_light_run,
+                               two ? 1.0f : 0.0f, two ? out_r : 0, two ? rec_tap_r : 0, {{0}}};   /* (mk: below) */
+        for (int b = 0; b < 4; b++)                        /* v77: installed modules' knobs on the main blocks */
+            for (int j = 0; j < OSFX_MAX_KNOBS; j++) p.mk[b][j] = mk[b][j];
         if (preset_cut) { p.cut = 1; preset_cut = 0; }     /* v59e: the first block after a preset change */
         for (int k = 0; k < DSP_BLOCKS; k++) p.order[k] = (int8_t)k;
         int cn = chain_len;                                /* v58: the chain as a list (fixed: the eight) */
@@ -608,19 +617,28 @@ static void proc(const float *in, float *out_l, float *out_r, int n)
                 float x = x0 + (x1 - x0) * (float)(i + 1) * inv, g = g0 + (g1 - g0) * (float)(i + 1) * inv;
                 out_l[i] = out_l[i] * (1.0f - x) + dry[i] * g * x;
                 rec_tap[i] = rec_tap[i] * (1.0f - x) + dry[i] * tg * x;
+                if (two) {
+                    out_r[i] = out_r[i] * (1.0f - x) + dry[i] * g * x;
+                    rec_tap_r[i] = rec_tap_r[i] * (1.0f - x) + dry[i] * tg * x;
+                }
             }
     }
-    if (!loop_pre) {                                       /* the looper after the chain */
+    if (!loop_pre) {                                       /* the looper after the chain (stereo: records the mix) */
         float k = kn > 0.05f ? kn : 0.05f, ik = 1.0f / k, lg = loop_gain * kn;
-        for (int i = 0; i < n; i++) loop_in[i] = out_l[i] * ik;
+        if (two) for (int i = 0; i < n; i++) loop_in[i] = 0.5f * (out_l[i] + out_r[i]) * ik;
+        else for (int i = 0; i < n; i++) loop_in[i] = out_l[i] * ik;
         looper_process(&LP, loop_in, loop_out, n);
         for (int i = 0; i < n; i++) out_l[i] += loop_out[i] * lg;
+        if (two) for (int i = 0; i < n; i++) out_r[i] += loop_out[i] * lg;
     }
     DR.level = dr_gain * g1;                               /* v51 (g1: the master knob; 0 while tuning muted) */
     drums_process(&DR, dr_out, n);
     const float *rl = rec_src == 1 ? dry : rec_tap, *rr = rec_src == 0 ? rec_tap : dry;   /* processed / dry / both */
     float rg = rec_gain;
+    if (two && rec_src == 0) rr = rec_tap_r;               /* stereo: Processed is both sides */
     for (int i = 0; i < n; i++) { rec_l[i] = rl[i] * rg; rec_r[i] = rr[i] * rg; }
+    if (two && rec_src == 2)                               /* stereo, Both: their mix left, dry right */
+        for (int i = 0; i < n; i++) rec_l[i] = 0.5f * (rec_tap[i] + rec_tap_r[i]) * rg;
     usb_audio_record(rec_l, rec_r, n);
     usb_audio_play(usb_l, usb_r, n);
     float u0 = usb_level, u1 = (s_play_knob > 0.5f ? kn : 1.0f) * play_gain, du = (u1 - u0) / (float)n, mon = monitor;
@@ -629,8 +647,9 @@ static void proc(const float *in, float *out_l, float *out_r, int n)
     audio_aux(&bl, &br);
     for (int i = 0; i < n; i++) {
         float g = u0 + du * (float)(i + 1), gb = b0 + db * (float)(i + 1), x = out_l[i] * mon + dr_out[i];
+        float xr = two ? out_r[i] * mon + dr_out[i] : x;
         out_l[i] = x + usb_l[i] * g + bl[i] * gb;
-        out_r[i] = x + usb_r[i] * g + br[i] * gb;
+        out_r[i] = xr + usb_r[i] * g + br[i] * gb;
     }
     usb_level = u1;
     bt_level = b1;
@@ -1240,6 +1259,7 @@ static volatile float s_list_hold = 0;
 static volatile float s_show_scn = 0;
 /* Audio */
 static volatile float s_in_trim = 0, s_ovl = 1, s_monitor = 1;
+static volatile float s_out_stereo = 0;                    /* build 77: Settings > Audio > Output: 0 Mono, 1 Stereo */
 /* display speed (v35, analysis/ui-speed.md; USB only): the SDRAM's memory types (mem.h: 0 Device as the boot program
  * leaves it, 1 uncached, 2 write-through, 3 write-back) for the framebuffer and the delay line, the panel's DMA,
  * sending only changed pixels */
@@ -1272,6 +1292,7 @@ LABELS(lab_list_load, "On press", "As you turn")
 LABELS(lab_module, "Open the page", "Switch on/off")
 LABELS(lab_boot, "Last used", "First saved", "None")
 LABELS(lab_rec, "Processed", "Dry (DI)", "Both (L/R)")
+LABELS(lab_out, "Mono", "Stereo")                          /* build 77 */
 LABELS(lab_low_bat, "Off", "5%", "10%", "20%")
 LABELS(lab_tun_out, "Dry signal (DI)", "Mute")
 LABELS(lab_fs_mode, "Presets", "Scenes", "Stomp", "Looper")
@@ -1448,6 +1469,7 @@ static const struct ui_param g_audio[] = {
     {"Input trim", &s_in_trim, -12, 12, 1, UI_DB, 0, 0},
     {"Overload protection", &s_ovl, 0, 1, 1, UI_ONOFF, 0, 0},
     {"Pedal sound to outputs", &s_monitor, 0, 1, 1, UI_ONOFF, 0, 0},
+    {"Output", &s_out_stereo, 0, 1, 1, UI_LIST, 0, lab_out},   /* build 77 */
 };
 static const struct ui_param g_usb[] = {
     {"Record", &s_rec_src, 0, 2, 1, UI_LIST, 0, lab_rec},
@@ -1650,6 +1672,7 @@ static const struct { const char *key; volatile float *v; float lo, hi; } skeys[
     {"show_scenes", &s_show_scn, 0, 1}, {"fs_wrap", &s_wrap, 0, 1},
     {"fs_lights", &s_fs_lights, 0, 1}, {"boot_preset", &s_boot_preset, 0, 2},
     {"in_trim", &s_in_trim, -12, 12}, {"ovl_auto", &s_ovl, 0, 1}, {"monitor", &s_monitor, 0, 1},
+    {"out_stereo", &s_out_stereo, 0, 1},                   /* build 77 */
     {"rec_src", &s_rec_src, 0, 2}, {"rec_db", &s_rec_db, -12, 12}, {"play_level", &s_play, 0, 1},
     {"play_knob", &s_play_knob, 0, 1}, {"low_bat", &s_low_bat, 0, 3},
     {"tuner_out", &s_tun_out, 0, 1}, {"tuner_ref", &s_tun_ref, 430, 450},
@@ -1769,6 +1792,7 @@ static const char *act_reset(int run)
 /* settings the audio interrupt uses, worked out in the main loop */
 static volatile float in_gain = 1, rec_gain = 1, play_gain = 1, monitor = 1;
 static volatile int rec_src = 0;
+static volatile int out_st = 0;
 static float db_gain(float db)                             /* whole dB (no libm) */
 {
     int n = (int)(db < 0 ? -db + 0.5f : db + 0.5f);
@@ -1822,6 +1846,7 @@ __attribute__((noipa)) static void prefs_apply(void)       /* every main-loop pa
     float bpm = follow && tap_beat ? 60000.0f / (float)tap_beat : s_dr_bpm;
     DR.bpm = bpm < 40.0f ? 40.0f : bpm > 240.0f ? 240.0f : bpm;   /* (as the setting: what plays is what shows) */
     rec_src = sidx(&s_rec_src);
+    out_st = s_out_stereo > 0.5f;
     monitor = s_monitor > 0.5f ? 1.0f : 0.0f;
     play_gain = s_play;
 }
@@ -3095,6 +3120,7 @@ static void tempo_set(uint32_t beat, int show)             /* a beat in ms (100.
     static const float note[5] = {1.0f, 0.75f, 0.5f, 1.0f / 3.0f, 0.25f};
     float t = (float)tap_beat * note[sidx(&delay_note) % 5];
     delay_time = t < 20.0f ? 20.0f : t > 2000.0f ? 2000.0f : (float)(int)(t + 0.5f);
+    fxmods_bpm = 60000.0f / (float)tap_beat;               /* v77: the modules' tempo */
     for (int i = 6; i < 8; i++) {                          /* v58: the delay copies, by their own Tap note */
         if (x_type[i] >= (float)OSFX_NUM_BASE) continue;   /* (v77: an installed module's knobs are its own) */
         int nt = (int)(xk[i][5] + 0.5f);

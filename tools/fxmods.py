@@ -6,6 +6,7 @@ starts and plays touching nothing outside its own memory; its stack measured), a
     python3 -I tools/fxmods.py OUT          (from firmware/: make does this; OUT the build directory)
 
 writes OUT/fxmods/<kind>-<type>.osfx, OUT/fxpack.bin and OUT/fxpack.S (which puts the pack in .res, symbol fxpack).
+Each module's id is os.<slug> (IDS), its author Open Stomp, version 1; a STEREO engine's module is OSFX_FLAG_STEREO.
 
 The pack (drivers/fxmods.c reads it): u32 magic "FXPK", u32 count, then count entries {u8 kind (fx_engine.h K_*),
 u8 type, u16 0, u32 offset, u32 size}, then the module files, each at an offset that is a multiple of 8."""
@@ -23,6 +24,15 @@ TYPES = {
     K_DLY: ["Digital Delay", "Analog Delay", "Tape Delay", "Mod Delay", "Reverse Delay"],
     K_REV: ["Room", "Hall", "Plate", "Spring", "Shimmer"],
 }
+IDS = {                                                   # (osfx_abi.h: a preset finds an installed module by its id)
+    K_OD: ["os.drive", "os.red-comp", "os.rs-comp", "os.yellow-dist", "os.boost-rc", "os.boost-ac", "os.red-drive",
+           "os.cruncher", "os.face-fuzz", "os.st-drive"],
+    K_MOD: ["os.chorus", "os.vibrato", "os.flanger", "os.phaser", "os.uni-vibe", "os.tremolo", "os.rotary",
+            "os.env-filter", "os.detune"],
+    K_DLY: ["os.digital-delay", "os.analog-delay", "os.tape-delay", "os.mod-delay", "os.reverse-delay"],
+    K_REV: ["os.room", "os.hall", "os.plate", "os.spring", "os.shimmer"],
+}
+AUTHOR, VERSION = "Open Stomp", 1
 KIND = {K_OD: ("Drive", "od"), K_MOD: ("Mod", "mod"), K_DLY: ("Delay", "dly"), K_REV: ("Reverb", "rev")}
 # the knobs as the block gets them (os_dsp.h), with values the check plays them at
 KNOBS = {
@@ -50,10 +60,11 @@ def link(kind, t, d):
 
 
 def arenas():
-    """each engine's arena (floats) and object size, from a host build of fx_engine.h"""
+    """each engine's arena (floats), object size and whether it is stereo, from a host build of fx_engine.h"""
     import tempfile
     src = '#include "fx_engine.h"\n#include <cstdio>\n' + "int main() {\n" + "".join(
-        f'    printf("{k} {t} %u %zu\\n", (unsigned)fxe::Pick<{k}, {t}>::E::ARENA, sizeof(fxe::Pick<{k}, {t}>::E));\n'
+        f'    printf("{k} {t} %u %zu %d\\n", (unsigned)fxe::Pick<{k}, {t}>::E::ARENA, sizeof(fxe::Pick<{k}, {t}>::E), '
+        f'(int)fxe::Pick<{k}, {t}>::E::STEREO);\n'
         for k in TYPES for t in range(len(TYPES[k]))) + "}\n"
     with tempfile.TemporaryDirectory() as tmp:
         c, exe = os.path.join(tmp, "a.cpp"), os.path.join(tmp, "a")
@@ -69,14 +80,14 @@ def arenas():
     res = {}
     for line in out.split("\n"):
         if line.strip():
-            k, t, a, s = map(int, line.split())
-            res[(k, t)] = (a, s)
+            k, t, a, s, st = map(int, line.split())
+            res[(k, t)] = (a, s, bool(st))
     return res
 
 
-def build_one(kind, t, arena_floats, cache):
+def build_one(kind, t, arena_floats, stereo, cache):
     name = TYPES[kind][t]
-    key = osfx.digest(*(open(f, "rb").read() for f in SRC), osfx.make_var("CXXFLAGS"), kind, t, arena_floats,
+    key = osfx.digest(*(open(f, "rb").read() for f in SRC), osfx.make_var("CXXFLAGS"), kind, t, arena_floats, stereo,
                       open(os.path.abspath(__file__), "rb").read(), open(os.path.join(FW, "../tools/osfx.py"), "rb").read())
     d = os.path.join(cache, f"fxmod-{key}")
     out = os.path.join(d, "module.osfx")
@@ -86,22 +97,29 @@ def build_one(kind, t, arena_floats, cache):
     elf = link(kind, t, d)
     knobs = [dict(name=n, lo=float(lo), hi=float(hi), **{"def": float(df)}, unit="", log=False, labels=[])
              for n, lo, hi, df in KNOBS[kind]]
-    inf = dict(name=name, kind=KIND[kind][0], knobs=knobs, memory=4 * arena_floats, ring_out=kind in (K_DLY, K_REV))
+    inf = dict(name=name, kind=KIND[kind][0], knobs=knobs, memory=4 * arena_floats, ring_out=kind in (K_DLY, K_REV),
+               id=IDS[kind][t], author=AUTHOR, version=VERSION, stereo=stereo)
     defaults = [k["def"] for k in knobs]
     f = osfx.pack(elf, inf, 16 * 1024, 0)
+    cost2 = 0
     try:
         cost, used, peak, _, _ = osfx.try_module(f, blocks=48, knobs=defaults)
+        if stereo:                                           # (and as a stereo block: its cost, its stack)
+            cost2, used2, _, _, _ = osfx.try_module(f, blocks=48, knobs=defaults, chans=2)
+            used = max(used, used2)
     except ValueError as ex:
         osfx.die(f"{name}: the module failed its check: {ex}")
     stack = max(1024, (used + 104 + 256 + 255) & ~255)       # (104: an interrupt's frame, stacked there)
     f = osfx.pack(elf, inf, stack, cost)
     try:
         osfx.try_module(f, blocks=8, knobs=defaults)
+        if stereo:
+            osfx.try_module(f, blocks=8, knobs=defaults, chans=2)
     except ValueError as ex:
         osfx.die(f"{name}: the module failed its check: {ex}")
     _, _, h, lay = osfx.load(f, osfx.MOD_CODE, osfx.MOD_RAM)
     rep = f"{name:16s} {len(f):6,} B  code {h['code_size']:6,}  RAM {lay['end'] - osfx.MOD_RAM:9,}  stack {stack:5,} " \
-          f"(used {used:5,})  {cost:7,} instr/block"
+          f"(used {used:5,})  {cost:7,} instr/block" + (f"  stereo {cost2:7,}" if stereo else "")
     open(os.path.join(d, "report"), "w").write(rep)
     open(out, "wb").write(f)
     return f, rep
@@ -117,7 +135,7 @@ def main():
     entries, blobs, reports = [], [], []
     for kind in TYPES:
         for t in range(len(TYPES[kind])):
-            f, rep = build_one(kind, t, sizes[(kind, t)][0], cache)
+            f, rep = build_one(kind, t, sizes[(kind, t)][0], sizes[(kind, t)][2], cache)
             open(os.path.join(out, "fxmods", f"{KIND[kind][1]}-{t}.osfx"), "wb").write(f)
             entries.append((kind, t))
             blobs.append(f)

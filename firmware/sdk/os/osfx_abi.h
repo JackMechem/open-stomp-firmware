@@ -44,11 +44,14 @@ struct osfx_call {                      /* in the module's RAM: the pedal fills 
     uint32_t arena_floats;              /* START: the arena (Host::alloc's memory) */
     float *arena;
     uint32_t flags;                     /* PROCESS: OSFX_F_* (SDK effects ignore them) */
-    int32_t chans;                      /* PROCESS: 2 the block is stereo (x left, y right), 1 mono (x; y = x) */
+    int32_t chans;                      /* PROCESS: 1 a mono block: x in, only x out is used (y unset; a stereo
+                                           effect may skip its right side); 2 stereo: x left, y right, in and out
+                                           (only for OSFX_FLAG_STEREO: the host copies x into y when the chain is
+                                           still mono there) */
     uint32_t reserved;
     float kn[OSFX_MAX_KNOBS];           /* PROCESS: the knobs, in the effect's order */
     float x[OSFX_MAX_BLOCK];            /* PROCESS: the block, processed in place (a mono effect: only x) */
-    float y[OSFX_MAX_BLOCK];            /* PROCESS: a stereo effect's right side, in place */
+    float y[OSFX_MAX_BLOCK];            /* PROCESS, chans 2: the right side, in place */
 };
 
 struct osfx_header {
