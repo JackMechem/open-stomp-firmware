@@ -3,7 +3,11 @@
 #include "flash.h"
 #include "rt.h"
 
-extern const uint8_t fxpack[];                             /* tools/fxmods.py (drivers/fxmods.c) */
+extern const uint8_t fxpack_z[];       /* tools/fxmods.py: the pack, compressed ("FXPZ"; or as it is: "FXPK") */
+extern uint8_t fxpack_ram[];           /* (.sdram, the pack's size) where it is unpacked */
+#define PACKZ_MAGIC 0x5A505846u        /* "FXPZ" */
+static const uint8_t *fxpack;          /* the pack, unpacked (0 until pack(): none if it doesn't unpack) */
+
 #define PACK_MAGIC 0x4B505846u                             /* "FXPK" */
 #define REC_MAGIC  0x54535846u                             /* "FXST" */
 #define HID_MAGIC  0x44485846u                             /* "FXHD" */
@@ -26,6 +30,37 @@ static int nreg, used;
 static uint32_t gen = 1;
 
 static uint32_t rd32(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
+
+/* tools/fxmods.py lz(): LZ4's block format. n bytes out of the zn in s, or 0 */
+static uint32_t unlz(const uint8_t *s, uint32_t zn, uint8_t *d, uint32_t n)
+{
+    const uint8_t *e = s + zn;
+    uint32_t o = 0, b;
+    while (o < n && s < e) {
+        uint32_t t = *s++, l = t >> 4, m = t & 15u;
+        if (l == 15) do { if (s >= e) return 0; b = *s++; l += b; } while (b == 255);
+        if (l > n - o || l > (uint32_t)(e - s)) return 0;
+        while (l--) d[o++] = *s++;
+        if (o >= n) break;
+        if (e - s < 2) return 0;
+        uint32_t off = s[0] | (uint32_t)s[1] << 8;
+        s += 2;
+        if (m == 15) do { if (s >= e) return 0; b = *s++; m += b; } while (b == 255);
+        m += 4;
+        if (!off || off > o || m > n - o) return 0;
+        while (m--) { d[o] = d[o - off]; o++; }
+    }
+    return o == n ? n : 0;
+}
+static void pack(void)                 /* once (the first registry build, at start-up) */
+{
+    if (fxpack) return;
+    if (rd32(fxpack_z) == PACK_MAGIC) { fxpack = fxpack_z; return; }     /* (as it is: the QEMU DSP check) */
+    if (rd32(fxpack_z) != PACKZ_MAGIC) return;
+    uint32_t n = rd32(fxpack_z + 4), crc = rd32(fxpack_z + 8), zn = rd32(fxpack_z + 12);
+    if (unlz(fxpack_z + 16, zn, fxpack_ram, n) == n && crc32_image(fxpack_ram, n, CRC_NO_SKIP) == crc &&
+        rd32(fxpack_ram) == PACK_MAGIC) fxpack = fxpack_ram;
+}
 static uint32_t place_off(int p) { return FXSTORE_BASE + (uint32_t)p * FXSTORE_PLACE; }
 static int kind_of(uint8_t k) { static const uint8_t t[5] = {1, 5, 6, 7, 1}; return k < 5 ? t[k] : 0; }   /* osfx.py KINDS */
 static void cpy(char *d, const char *s, int n) { int i = 0; for (; i < n && s[i]; i++) d[i] = s[i]; d[i] = 0; }
@@ -98,7 +133,8 @@ int fxreg_build(void)
 {
     nreg = 0; used = 0;
     read_hidden();
-    if (rd32(fxpack) == PACK_MAGIC) {                      /* the factory modules, in the pack's order */
+    pack();
+    if (fxpack && rd32(fxpack) == PACK_MAGIC) {                      /* the factory modules, in the pack's order */
         uint32_t n = rd32(fxpack + 4);
         for (uint32_t i = 0; i < n && i < 64u && nreg < FXREG_MAX; i++) {
             const uint8_t *e = fxpack + 8 + 12u * i;

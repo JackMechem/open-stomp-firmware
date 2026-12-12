@@ -2728,6 +2728,9 @@ if "command" in sym and "accept_upload" in sym:
     n0 = call("fxreg_count")
     l0 = fxcmd("fxlist")
     check("app (v77): fxlist: the factory modules, an empty store", n0 == 29 and l0.startswith("fxlist n=29 store=0/63 "), l0)
+    raw_ = open(os.path.join(os.path.dirname(os.path.abspath(sys.argv[1])), "fxpack.bin"), "rb").read()
+    check("app (v77): the compressed factory pack unpacks (into SDRAM) to the pack, byte for byte",
+          bytes(mu.mem_read(sym["fxpack_ram"], len(raw_))) == raw_, len(raw_))
     i10 = fxinfo(10)                                       # (after the ten OD/FX types)
     check("app (v77): fxinfo: a factory module (Chorus: Mod, type 0)", i10.get("where") == "factory" and i10.get("kind") == "5"
           and i10.get("val") == "0" and i10.get("name") == "Chorus", str(i10)[:160])
