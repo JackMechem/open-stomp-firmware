@@ -97,14 +97,16 @@ static void tv_sync(int i)                                 /* block i's row -> i
 }
 __attribute__((noipa)) static void tv_poll(void) { for (int i = 0; i < TV_N; i++) tv_sync(i); }   /* (every pass) */
 
+/* an installed module's list knob: its entry p (the row, ui_label_p, says which block and knob: its value's place) */
+static const char *tv_klabel(int p)
+{
+    const volatile float *v = ui_label_p ? ui_label_p->v : 0;
+    int i = -1, j = 0;
+    if (v >= &mk[0][0] && v < &mk[0][0] + 4 * OSFX_MAX_KNOBS) { i = (int)(v - &mk[0][0]) / OSFX_MAX_KNOBS; j = (int)(v - &mk[0][0]) % OSFX_MAX_KNOBS; }
+    else if (v >= &xk[0][0] && v < &xk[0][0] + DSP_NX * DSP_XK) { i = tv_of_x((int)(v - &xk[0][0]) / DSP_XK); j = (int)(v - &xk[0][0]) % DSP_XK; }
+    return i < 0 ? "?" : fxreg_knob_label(fxreg_find(tv_kind[i], tv_val(i)), j, p);
+}
 /* an installed module's knob as a row */
-#define TVL(i, k) static const char *tvl##i##_##k(int p) { const struct fxreg *g = fxreg_find(tv_kind[i], tv_val(i)); \
-    return fxreg_knob_label(g, k, p); }
-#define TVL8(i) TVL(i, 0) TVL(i, 1) TVL(i, 2) TVL(i, 3) TVL(i, 4) TVL(i, 5) TVL(i, 6) TVL(i, 7)
-TVL8(0) TVL8(1) TVL8(2) TVL8(3) TVL8(4) TVL8(5) TVL8(6) TVL8(7) TVL8(8) TVL8(9) TVL8(10)
-#define TVL8P(i) {tvl##i##_0, tvl##i##_1, tvl##i##_2, tvl##i##_3, tvl##i##_4, tvl##i##_5, tvl##i##_6, tvl##i##_7}
-static const char *(*const tvl[TV_N][OSFX_MAX_KNOBS])(int) = {TVL8P(0), TVL8P(1), TVL8P(2), TVL8P(3), TVL8P(4), TVL8P(5),
-                                                              TVL8P(6), TVL8P(7), TVL8P(8), TVL8P(9), TVL8P(10)};
 static struct ui_param tv_knob_row(int i, const struct fxreg *g, int j)
 {
     const struct osfx_knob *kn = &g->knob[j];
@@ -121,7 +123,7 @@ static struct ui_param tv_knob_row(int i, const struct fxreg *g, int j)
     default: break;
     }
     if (f == UI_HZ && lo <= 0.0f) { f = UI_NUM; st = span / 100.0f; }   /* (proportional steps need lo > 0) */
-    return (struct ui_param){kn->name, &tv_knob(i)[j], lo, hi, st, f, 0, f == UI_LIST ? tvl[i][j] : 0};
+    return (struct ui_param){kn->name, &tv_knob(i)[j], lo, hi, st, f, 0, f == UI_LIST ? tv_klabel : 0};
 }
 
 static SDRAM_KEYS struct ui_param tv_rows[TV_N][24];

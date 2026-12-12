@@ -16,6 +16,8 @@ enum ui_fmt { UI_TENTH, UI_PCT, UI_DB, UI_MS, UI_LIST, UI_HZ, UI_ONOFF, UI_ACTIO
  * a message to show (or NULL). v may be NULL. */
 /* UI_HZ, UI_Q, UI_LCUT, UI_HCUT: step is a ratio per detent (v *= 1 + step), and the bar is logarithmic */
 
+/* v77: the row whose list label is being asked for (a label function shared by many rows can tell which) */
+extern const struct ui_param *ui_label_p;
 struct ui_param {
     const char *name;
     volatile float *v;
