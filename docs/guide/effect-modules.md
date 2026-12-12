@@ -31,13 +31,14 @@ sense), the pedal switches it off, its block plays dry, and the screen says whic
 **Delete** removes an installed effect. The factory effects are modules like the others: deleting one hides it from
 the Type lists, and **Restore Factory Effects** brings them all back. To replace a factory effect, install one with
 its id (`os.chorus`, `os.hall`, ...): it takes the factory one's place, and presets that use it play the new one.
-Deleting it brings the factory one back.
+It keeps the factory effect's page and gets the factory effect's knobs, so it must take them in the same order and
+units (the SDK's own versions of the factory effects do). Deleting it brings the factory one back.
 
 ## Presets with an effect that isn't there
 
 A preset remembers an installed effect by a number made from its id. If a preset's effect isn't on the pedal (you
-deleted it, or the preset came from someone else's pedal), its block plays dry, its Type row shows **Missing** (or the
-deleted effect's name), and the screen says *effect not installed*. Install the effect, or pick another type.
+deleted it, or the preset came from someone else's pedal), its block plays dry, its Type row shows **Missing** (a hidden
+factory effect: its name and *(deleted)*), and the screen says *effect not installed*. Install the effect, or pick another type.
 
 ## Knobs
 
