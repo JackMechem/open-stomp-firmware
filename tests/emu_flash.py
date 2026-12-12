@@ -2802,6 +2802,16 @@ if "command" in sym and "accept_upload" in sym:
         check("app (v77): a factory module: fxdel hides it (a block of it: '<name> (deleted)'), fxrestore shows it again",
               h_ == "ok fxdel" and hid == "hidden" and miss == "Chorus (deleted)" and rs == "ok fxrestore" and
               fxinfo(10).get("where") == "factory" and fl(tvu + 4) == 0.0, f"{h_} {hid} {miss!r} {rs}")
+        vid = fxinfo(11).get("id", "")
+        a_, b_ = fxcmd(f"fxdel {fnv(fid)}"), fxcmd(f"fxdel {fnv(vid)}")
+        one = fxcmd(f"fxrestore {fnv(fid)}")
+        w1 = (fxinfo(10).get("where"), fxinfo(11).get("where"))
+        bad = fxcmd(f"fxrestore {fnv(fid)}")               # (not hidden now)
+        all_ = fxcmd("fxrestore")
+        check("app (v78): fxrestore <num> shows one hidden factory module again, the others stay hidden",
+              (a_, b_, one) == ("ok fxdel",) * 2 + ("ok fxrestore",) and w1 == ("factory", "hidden") and
+              bad == "err fxrestore no such module" and all_ == "ok fxrestore" and fxinfo(11).get("where") == "factory",
+              f"{a_} {b_} {one} {w1} {bad} {all_}")
         # replacing one: an installed module with a factory id stands in for it (same type value, presets unchanged)
         r_ = fxput(osfx2(chorus, fid, "Better Chorus", ver=5))
         ib = call("fxreg_count") - 1; inf = fxinfo(ib)

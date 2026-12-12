@@ -288,10 +288,20 @@ const char *fxstore_del(uint32_t num)
     return "no such module";
 }
 
-const char *fxstore_restore(void)
+const char *fxstore_restore(uint32_t num)
 {
-    if (!H.n) return 0;
-    H.n = 0;
+    if (num) {                                             /* one hidden factory module */
+        const struct fxreg *r = 0;
+        for (int i = 0; i < nreg && !r; i++) if (R[i].num == num && R[i].where == FXR_HIDDEN) r = &R[i];
+        if (!r) return "no such module";
+        uint32_t k = 0;
+        for (uint32_t j = 0; j < H.n; j++)
+            if (!same(H.id[j], r->id)) { if (k != j) __builtin_memcpy(H.id[k], H.id[j], OSFX_ID_LEN); k++; }
+        H.n = k;
+    } else {
+        if (!H.n) return 0;
+        H.n = 0;
+    }
     const char *e = write_hidden();
     fxreg_build();
     return e;

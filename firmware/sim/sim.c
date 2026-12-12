@@ -200,7 +200,7 @@ const struct fxreg *fxreg_find(int kind, int32_t val) { (void)kind; (void)val; r
 const char *fxreg_knob_label(const struct fxreg *r, int knob, int i) { (void)r; (void)knob; (void)i; return "?"; }
 const char *fxstore_put(const uint8_t *f, uint32_t len, const struct fxreg **got) { (void)f; (void)len; *got = 0; return "not here"; }
 const char *fxstore_del(uint32_t num) { (void)num; return "not here"; }
-const char *fxstore_restore(void) { return 0; }
+const char *fxstore_restore(uint32_t num) { (void)num; return 0; }
 int fxstore_used(void) { return 0; }
 void modfx_tick(uint32_t *frame, uint32_t exc_return) { (void)frame; (void)exc_return; }
 void audio_monitor(int ch) { (void)ch; }

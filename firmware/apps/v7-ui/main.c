@@ -2559,14 +2559,15 @@ __attribute__((noinline)) static void command(const char *c)
         o = put(o, "ready");
         goto done;
     }
-    if ((r = word(c, "fxdel")) || (r = word(c, "fxrestore"))) {   /* v77: delete one (a factory one: hidden); show them all */
+    if ((r = word(c, "fxdel")) || (r = word(c, "fxrestore"))) {   /* v77: delete one (a factory one: hidden); show one
+                                                                         hidden factory one again, or (no number) all */
         uint32_t num = 0;
         const char *q = r;
         while (*q == ' ') q++;
         int del = c[2] == 'd';
         if (del && !(*q >= '0' && *q <= '9')) { o = put(o, "err fxdel <num>"); goto done; }
-        if (del) parse_u(q, &num);
-        const char *e = !flash_ok ? "no flash" : del ? fxstore_del(num) : fxstore_restore();
+        if (*q >= '0' && *q <= '9') parse_u(q, &num);
+        const char *e = !flash_ok ? "no flash" : del ? fxstore_del(num) : fxstore_restore(num);
         fxmods_reload();
         o = put(o, e ? "err " : "ok "); o = put(o, del ? "fxdel" : "fxrestore");
         if (e) { *o++ = ' '; o = put(o, e); }

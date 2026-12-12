@@ -49,7 +49,7 @@ limiter (linked) run on both sides.
 | `fxinfo <i>` (0..n-1) | `fxinfo i= num= val= kind= flags= ver= where=factory\|installed\|hidden size= cost= id= name= author= knobs=<n> k0=<name>,<lo>,<hi>,<def>,<unit>,<taper>,<labels joined by ;> k1=...` |
 | `fxput <len> <crc32>` | `ready`, then the file's bytes (as `upload`), then `ok fxput num= id=` or `err fxput <why>` |
 | `fxdel <num>` | `ok fxdel` (installed: erased; factory: hidden) |
-| `fxrestore` | `ok fxrestore` (every factory module shown again) |
+| `fxrestore [<num>]` | `ok fxrestore` (that hidden factory module shown again; no number: every one) |
 
 kind: 1 OD/FX, 5 Mod, 6 Delay, 7 Reverb (`dsp/fx_engine.h` K_*). unit: `"", %, dB, Hz, ms, cents, semitones, ratio,
 list` as 0..8. taper: 0 linear, 1 log.

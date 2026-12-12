@@ -49,7 +49,7 @@ const char *fxreg_knob_label(const struct fxreg *r, int knob, int i);   /* a lis
 /* the store's side; each returns 0 or an error text (for "err fxput <it>") */
 const char *fxstore_put(const uint8_t *f, uint32_t len, const struct fxreg **got);
 const char *fxstore_del(uint32_t num);                     /* installed: erased; factory: hidden */
-const char *fxstore_restore(void);                         /* every factory module shown again */
+const char *fxstore_restore(uint32_t num);                 /* a hidden factory module shown again (0: every one) */
 int fxstore_used(void);                                    /* places in use */
 /* the RAM a module of this block kind can have (drivers/fxmods.c's slots), and the code pool */
 uint32_t fxmods_ram_room(int kind);
