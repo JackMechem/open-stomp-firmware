@@ -50,9 +50,6 @@ void audio_set_tick(void (*fn)(void));
 /* Called from the SAI1 interrupt (~6 kHz) with the stacked registers of what it interrupted (hang detection) and the
  * interrupt's EXC_RETURN (v75: which stack that frame is on; the module sandbox's time limit, modfx_tick). */
 void audio_set_watch(void (*fn)(const uint32_t *frame, uint32_t exc_return));
-/* Build 81 test (outtest): quiet beeps instead of the sound: SAI1 L one beep, SAI1 R two, SAI3 L three, SAI3 R four,
- * every 3 s, to find which output reaches which jack contact. 0: the sound as usual. */
-extern volatile int audio_out_test;
 /* Built-in monitor: input 0 (SAI1 L) -> all outputs with DC block and gain glide; -1 = silence. */
 void audio_monitor(int ch);
 void audio_set_gain(float g);
