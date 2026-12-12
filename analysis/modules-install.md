@@ -13,8 +13,9 @@ the firmware's own effects are modules like any other (removable, replaceable); 
   (exact in a float). The firmware's own types keep their old small numbers in presets (0..9 OD/FX, 0..8 Mod, 0..4
   Delay, 0..4 Reverb), so every existing preset keeps working.
 - **flags**: `OSFX_FLAG_RING_OUT` (as before), `OSFX_FLAG_STEREO` (new: takes and makes left and right).
-- ABI 2 call: `chans` (2 stereo: x left, y right; 1 mono: x, and y = x) and `y[64]` after `x[64]`. A mono module only
-  touches x.
+- ABI 2 call: `chans` and `y[64]` after `x[64]`. `chans` 1: a mono block, x in and out (y unset; a stereo module
+  may skip its right side). `chans` 2: stereo, x left and y right, in place; only for `OSFX_FLAG_STEREO` (where the
+  chain is still mono, the host copies x into y first). A mono module only touches x.
 
 ## Stereo in the chain
 
@@ -25,8 +26,12 @@ limiter (linked) run on both sides.
 
 - `Settings > Audio > Output`: **Mono** (default: both outputs get the sum, as before this build) / **Stereo**.
 - USB recording "Processed" follows the output: stereo when stereo. The looper stays mono (it records the sum).
-- Which of the factory effects become stereo, and how: the stereo agent's report (it keeps each one's mono sum close
-  to today's sound).
+- Factory effects in stereo: Chorus, Rotary, Mod Delay and the five reverbs have a right side of their own; Tremolo
+  and the other delays keep a stereo input's sides apart (their repeats, fed the mix, go to both). Each one's left
+  is its mono sound, bit for bit. How each does it: `firmware/sdk/README.md` (the firmware's own effects).
+- Mono (the default) is build 76's sound, bit for bit (`tests/fxdsp_check.py`).
+- `dsp_process` keeps its signature: the right output and tap are `dsp_params` fields (`out_r`, `tap_r`), with
+  `out_stereo`, appended (`firmware/dsp/os_dsp.h`).
 
 ## Installing (flash store)
 
