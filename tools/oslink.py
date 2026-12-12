@@ -127,7 +127,9 @@ class Link:
     def fx_list(self):
         """v77: every module the pedal knows: a list of dicts (fxinfo's fields, strings decoded)"""
         from urllib.parse import unquote
-        r = self.command("fxlist", ("fxlist", "err"), 3)
+        r = self.command("fxlist", ("fxlist", "err", "? fxlist"), 6)
+        if not r or not r[-1].startswith("fxlist"):           # (a long status burst at the port's opening: once more)
+            r = self.command("fxlist", ("fxlist", "err", "? fxlist"), 6)
         if not r or not r[-1].startswith("fxlist"):
             raise RuntimeError("the pedal doesn't know fxlist (firmware before build 77?)")
         n = int(dict(t.split("=", 1) for t in r[-1].split()[1:] if "=" in t)["n"])

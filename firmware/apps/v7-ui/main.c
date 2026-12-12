@@ -770,6 +770,16 @@ static char *fmt_fix(char *o, int32_t v, int dec)
     *o = 0;
     return o;
 }
+/* a key's value in thousandths; from a million on (colours, v77 installed modules' numbers: past int32 in
+ * thousandths) whole, ".000" */
+static char *fmt_val(char *o, float v)
+{
+    if (v >= 1e6f || v <= -1e6f) {                          /* (from 2^23 on a float is whole: + 0.5 would round up) */
+        if (v < 0) { *o++ = '-'; v = -v; }
+        return put(fmt_u(o, (uint32_t)(v < 8388608.0f ? v + 0.5f : v)), ".000");
+    }
+    return fmt_fix(o, (int32_t)(v * 1000.0f + (v < 0 ? -0.5f : 0.5f)), 3);
+}
 static char *fmt_hex(char *o, uint32_t v)
 {
     for (int i = 7; i >= 0; i--) { uint32_t n = (v >> (4 * i)) & 0xF; *o++ = (char)(n < 10 ? '0' + n : 'a' + n - 10); }
@@ -2075,12 +2085,12 @@ static void midi_send(uint8_t st, uint8_t d1, uint8_t d2)  /* a channel message 
 
 static SDRAM_KEYS float ctl_last[NKEYS];
 static int ctl_last_preset = -2, ctl_last_tuner = -1, ctl_last_scene, ctl_started;
-static void ctl_event(const char *k, int32_t v1000, int src)
+static void ctl_event(const char *k, float v, int src)
 {
     if (!ctl_events || src == SRC_USB) return;
     char b[48], *o = put(b, "ev ");
     o = put(o, k); *o++ = '=';
-    o = fmt_fix(o, v1000, 3);
+    o = fmt_val(o, v);
     put(o, src == SRC_MIDI ? " midi\r\n" : "\r\n");
     usb_write(b);
     ble_text(b);                                           /* v48: the Manager over Bluetooth too, when there */
@@ -2097,7 +2107,7 @@ __attribute__((noipa)) static void ctl_feed(void)          /* every main-loop pa
     int preset = preset_cur != ctl_last_preset;
     if (preset) {                                          /* one event for the lot, not one per key */
         ctl_last_preset = preset_cur;
-        ctl_event("preset", (int32_t)(preset_cur + 1) * 1000, ctl_src_preset);
+        ctl_event("preset", (float)(preset_cur + 1), ctl_src_preset);
         if (s_jump_scn > 0.5f && sidx(&s_fs_mode) == 0 && preset_cur >= 0 && fs_mode_ok(1)) {   /* v43 */
             s_fs_mode = 1;
         }
@@ -2108,7 +2118,7 @@ __attribute__((noipa)) static void ctl_feed(void)          /* every main-loop pa
     if (scene) {
         ctl_last_scene = scene_cur;
         if (!preset) {
-            ctl_event("scene", (int32_t)(scene_cur + 1) * 1000, ctl_src_scene);
+            ctl_event("scene", (float)(scene_cur + 1), ctl_src_scene);
             if (ctl_src_scene != SRC_MIDI) midi_send(0xB0, MIDI_CC_SCENE, (uint8_t)scene_cur);
         }
     }
@@ -2119,7 +2129,7 @@ __attribute__((noipa)) static void ctl_feed(void)          /* every main-loop pa
         if (v != ctl_last[k]) {
             ctl_last[k] = v;
             if (!preset) {
-                ctl_event(keys[k].key, (int32_t)(v * 1000.0f + (v < 0 ? -0.5f : 0.5f)), ctl_src_k[k]);
+                ctl_event(keys[k].key, v, ctl_src_k[k]);
                 if (ctl_src_k[k] != SRC_MIDI) cc_send_key((int)k, v);   /* v55: its CCs */
                 if (ctl_src_k[k] != SRC_MIDI)
                     for (unsigned b = 0; b < NBLOCKS; b++)
@@ -2130,7 +2140,7 @@ __attribute__((noipa)) static void ctl_feed(void)          /* every main-loop pa
     }
     if (tun_on != ctl_last_tuner) {
         ctl_last_tuner = tun_on;
-        ctl_event("tuner", tun_on * 1000, ctl_src_tuner);
+        ctl_event("tuner", (float)tun_on, ctl_src_tuner);
         if (ctl_src_tuner != SRC_MIDI) midi_send(0xB0, MIDI_CC_TUNER, tun_on ? 127 : 0);
     }
     ctl_src_tuner = SRC_PEDAL;
@@ -2261,10 +2271,7 @@ __attribute__((noinline)) static void command(const char *c)
         for (unsigned i = 0; i < NSKEYS; i++) {
             ROOM();
             o = put(o, i ? " " : "settings "); o = put(o, skeys[i].key); *o++ = '=';
-            float v = *skeys[i].v;                         /* (v57b: colours, up to 16777215: whole, not past int32 in
-                                                              thousandths) */
-            if (v >= 1e6f || v <= -1e6f) { if (v < 0) { *o++ = '-'; v = -v; } o = put(fmt_u(o, (uint32_t)(v + 0.5f)), ".000"); }
-            else o = fmt_fix(o, (int32_t)(v * 1000.0f), 3);
+            o = fmt_val(o, *skeys[i].v);                   /* (v57b: colours, up to 16777215: whole) */
             o = put(o, *skeys[i].v == set_saved[i] ? "" : " (not saved yet)");
         }
         goto done;
@@ -2532,8 +2539,8 @@ __attribute__((noinline)) static void command(const char *c)
             const struct osfx_knob *kn = &g->knob[k];
             ROOM();
             o = put(o, " k"); o = fmt_u(o, (uint32_t)k); *o++ = '='; o = put_pct(o, kn->name);
-            *o++ = ','; o = fmt_fix(o, (int32_t)(kn->lo * 1000.0f), 3); *o++ = ','; o = fmt_fix(o, (int32_t)(kn->hi * 1000.0f), 3);
-            *o++ = ','; o = fmt_fix(o, (int32_t)(kn->def * 1000.0f), 3);
+            *o++ = ','; o = fmt_val(o, kn->lo); *o++ = ','; o = fmt_val(o, kn->hi);
+            *o++ = ','; o = fmt_val(o, kn->def);
             *o++ = ','; o = fmt_u(o, kn->unit); *o++ = ','; o = fmt_u(o, kn->taper); *o++ = ',';
             for (int j = 0; j < kn->nlabels; j++) { ROOM(); if (j) *o++ = ';'; o = put_pct(o, fxreg_knob_label(g, k, j)); }
         }
@@ -3821,7 +3828,7 @@ int main(void)
                 else if (g >= 90) { if (*tv_type[g - 90] < (float)OSFX_NUM_BASE) continue; }   /* v77 */
                 else if (g && g - tbase[grp] != tsel[grp]) continue;     /* other types' knobs */
                 *o++ = ' '; o = put(o, keys[i].key); *o++ = '=';
-                o = fmt_fix(o, (int32_t)(*keys[i].v * 1000.0f), 3);
+                o = fmt_val(o, *keys[i].v);                /* (v77: a module's number, whole) */
             }
             o = put(o, " level="); o = fmt_fix(o, (int32_t)(level * 1000.0f), 3);
             o = put(o, " in="); { int dd = db10(pk_in); o = dd <= -999 ? put(o, "-inf") : fmt_fix(o, dd, 1); }

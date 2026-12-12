@@ -1245,6 +1245,10 @@ if "command" in sym and "accept_upload" in sym:
     setf("gate_thresh", -40); l4 = lines(None)                 # (as the UI does: in place)
     check("app: control: a key set over USB isn't echoed; the same key changed on the pedal is (-40.000)",
           l3 == ["ok gate_thresh"] and l4 == ["ev gate_thresh=-40.000"], f"{l3} {l4}")
+    mt0 = getf("mod_type")
+    setf("mod_type", 11307957.0); l4b = lines(None); setf("mod_type", mt0); lines(None)
+    check("app (v77): an installed module's number in an event is whole (no thousandths overflow)",
+          l4b == ["ev mod_type=11307957.000"], f"{l4b}")
     cmd("preset 1"); lines(None)                              # (USB loads a preset that is already loaded)
     pc0 = rb("preset_cur")
     wr(sym["preset_cur"], 41); setf("gate_thresh", -60); setf("amp", 1.0); l5 = lines(None)
