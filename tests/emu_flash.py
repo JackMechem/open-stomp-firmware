@@ -960,6 +960,15 @@ if "command" in sym and "accept_upload" in sym:
     wr(sv, 0)
     call("settings_load")
     check("app: nothing saved: the default stays", fl(sv) == 0.0, str(fl(sv)))
+    so = sym["s_out_stereo"]                               # build 77: Settings > Audio > Output (0 Mono, 1 Stereo)
+    wf(so, 1.0)
+    call("settings_save")
+    saved = b"out_stereo" in flash[SET:SET + 0x1000]
+    wf(so, 0.0)
+    call("settings_load")
+    back = fl(so)
+    wf(so, 0.0)
+    check("app: Output (out_stereo) saved and loaded back", saved and back == 1.0, f"{saved} {back}")
     # 8a. crash record: the code in ITCM is compared with the app's copy in flash (0x40000: custom only, v32)
     app = Path(elf_path).with_suffix(".bin").read_bytes()
     flash[0x40000:0x40000 + len(app)] = app
@@ -1020,7 +1029,7 @@ if "command" in sym and "accept_upload" in sym:
         mu.ctl_remove_cache(a0, a0 + 4)        # (code translated before the hook was added wouldn't see it)
         return hd
     def grab_dsp(uc):                                  # the input's first sample, and the dsp_params it got
-        seen["params"] = bytes(uc.mem_read(uc.reg_read(UC_ARM_REG_R3), 348))
+        seen["params"] = bytes(uc.mem_read(uc.reg_read(UC_ARM_REG_R3), 1240))   # (sizeof (struct dsp_params))
         return rf(uc.reg_read(UC_ARM_REG_R0))
     hk = [stub("dsp_process", grab_dsp), stub("usb_audio_record"), stub("usb_audio_play")]
     IN, OL, OR = 0x2023C000, 0x2023C100, 0x2023C200
@@ -1033,12 +1042,17 @@ if "command" in sym and "accept_upload" in sym:
         fill(OL, 0.5); fill(OR, 0.0)
         wr(sym["rec_src"], src); wf(sym["in_gain"], ig); wf(sym["rec_gain"], rg); wf(sym["monitor"], mon)
         call("proc_fn", IN, OL, OR, 32)
-        return rd32(sym["rec_l"])[5], rd32(sym["rec_r"])[5], rd32(OL)[5], seen.get("dsp_process")
+        return rd32(sym["rec_l"])[5], rd32(sym["rec_r"])[5], rd32(OL)[5], seen.get("dsp_process"), rd32(OR)[5]
     r0 = run(0, 1.0, 1.0, 1.0); r1 = run(1, 1.0, 2.0, 1.0); r2 = run(2, 2.0, 1.0, 0.0)
+    pm = seen["params"]
+    wr(sym["out_st"], 1); fill(sym["rec_tap_r"], 0.3)       # build 77: stereo (the chain stubbed: it writes no side)
+    r3 = run(0, 1.0, 1.0, 1.0); ps = seen["params"]; r4 = run(2, 1.0, 1.0, 1.0)
+    wr(sym["out_st"], 0)
+    st_par = struct.pack("<fII", 1.0, OR, sym["rec_tap_r"]) in ps and struct.pack("<I", OR) not in pm
     wf(sym["eq_type"], 1.0); wf(sym["eq_g6"] + 3 * 4, 5.0); wf(sym["eq_g6"] + 6 * 4, -2.0)
     wf(sym["geq_on"], 1.0); wf(sym["geq"] + 6 * 4, 3.0)
     run(0, 1.0, 1.0, 1.0)
-    pv = struct.unpack("<87f", seen["params"])                     # dsp_params: eq_type at float 37, eq_k 38.., geq 54, 55..
+    pv = struct.unpack_from("<87f", seen["params"])                   # dsp_params: eq_type at float 37, eq_k 38.., geq 54, 55..
     wf(sym["eq_type"], 0.0); wf(sym["eq_g6"] + 3 * 4, 0.0); wf(sym["eq_g6"] + 6 * 4, 0.0)
     wf(sym["geq_on"], 0.0); wf(sym["geq"] + 6 * 4, 0.0)
     check("app: the DSP gets the EQ type and that type's knobs (Graphic 6: 1.2 kHz +5, level -2), and the global EQ",
@@ -1051,7 +1065,11 @@ if "command" in sym and "accept_upload" in sym:
     check("app: USB Record: processed on both sides (default)", close(r0[:3], (0.1, 0.1, 0.5)), str(r0))
     check("app: USB Record: dry (the input as it arrives) at +6 dB record level", close(r1[:2], (0.5, 0.5)), str(r1))
     check("app: Input trim feeds the chain (dry stays untrimmed); Both = processed L, dry R; outputs off = silence",
-          close(r2, (0.1, 0.25, 0.0, 0.5)), str(r2))
+          close(r2[:4], (0.1, 0.25, 0.0, 0.5)), str(r2))
+    check("app: Mono: the right output is the left", close((r0[2], r0[4]), (0.5, 0.5)), str(r0))
+    check("app: Stereo: the DSP gets out_stereo, the right output and tap; Processed records both sides, Both their "
+          "mix and dry; the right output its own", st_par and close((r3[0], r3[1], r3[2], r3[4]), (0.1, 0.3, 0.5, 0.0))
+          and close(r4[:2], (0.2, 0.25)), f"{st_par} {r3} {r4}")
 
     # 8e. The tuner (v39). Footswitches (fs_input, every 10 ms): both within the chord window open it; a single press
     # does its own job after FS_CHORD_MS (80 ms) or on release; in the tuner any press leaves; the chord's presses are
@@ -1138,7 +1156,7 @@ if "command" in sym and "accept_upload" in sym:
     run(0, 1.0, 1.0, 1.0)
     for h in hk:
         mu.hook_del(h)
-    pv = struct.unpack("<87f", seen["params"])
+    pv = struct.unpack_from("<87f", seen["params"])
     check("app: the DSP gets the Mod / Delay / Reverb type and that type's knobs (Env filter Q, Tape wow, Shimmer)",
           pv[71] == 7 and abs(pv[72 + 2] - 0.9) < 1e-6 and pv[77] == 2 and abs(pv[78 + 2] - 0.8) < 1e-6 and pv[82] == 4
           and abs(pv[83 + 1] - 0.7) < 1e-6, f"{pv[71:87]}")

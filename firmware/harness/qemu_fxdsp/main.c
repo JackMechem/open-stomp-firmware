@@ -5,7 +5,8 @@
  *   -DBUILTIN: the same engines compiled in (dsp/fx_host_builtin.cpp).
  * A scripted session (every type of every block, on / off, knobs moving, the extra instances in a free chain, a
  * preset change's cut, instances leaving the chain) through both; tests/fxdsp_check.py compares the outputs, which
- * each writes to out.f32 (semihosting), and reads what the run reports on the UART. */
+ * each writes to out.f32 and outr.f32 (the right side; semihosting), and reads what the run reports on the UART.
+ * -DSTEREO: the session with the stereo output (dsp_params.out_stereo; build 77). */
 #include <stdint.h>
 #include "rt.h"
 #include "os_dsp.h"
@@ -91,7 +92,7 @@ __attribute__((naked)) void SysTick_Handler(void)
 #define SEG 300                                            /* blocks a segment (0.2 s) */
 #define NSEG 16
 #define NB (SEG * NSEG)
-static float out[NB * 32];
+static float out[NB * 32], outr[NB * 32];
 static struct dsp_params P;
 static volatile uint32_t blk, done;
 static uint32_t rs = 1u;
@@ -119,6 +120,9 @@ static void base(struct dsp_params *p)
     p->mod_type = 0; p->mod_k[0] = 1.2f; p->mod_k[1] = 0.6f; p->mod_k[2] = 0.5f; p->mod_k[3] = 0.5f; p->mod_k[4] = 0.5f;
     p->delay_type = 1; p->delay_k[0] = 0.45f; p->delay_k[1] = 0.4f; p->delay_k[2] = 0.5f; p->delay_k[3] = 0.5f;
     p->rev_type = 1; p->rev_k[0] = 0.5f; p->rev_k[1] = 15.0f; p->rev_k[2] = 0.6f; p->rev_k[3] = 0.35f;
+#ifdef STEREO
+    p->out_stereo = 1.0f;
+#endif
 }
 static void extras(struct dsp_params *p, int alt)
 {
@@ -156,6 +160,7 @@ void dsp_irq(void)
     float x[32];
     uint32_t b = blk;
     input(b, x);
+    P.out_r = &outr[b * 32u];
     dsp_process(x, &out[b * 32u], 32, &P);
     done = b + 1u;
 }
@@ -210,13 +215,15 @@ int main(void)
         out_s(" loads "); out_u(fi.loads); out_s(" "); out_s(fi.name); out_s("\n");
     }
 #endif
-    static const char name[] = "out.f32";
-    uint32_t a[3] = {(uint32_t)name, 5u, sizeof name - 1u};   /* SYS_OPEN "wb" */
-    int fd = sh(0x01, a);
-    if (fd < 0) { out_s("FAIL open\n"); qemu_exit(0); }
-    uint32_t w[3] = {(uint32_t)fd, (uint32_t)out, sizeof out};
-    if (sh(0x05, w) != 0) { out_s("FAIL write\n"); qemu_exit(0); }
-    sh(0x02, &fd);
+    static const char *const name[2] = {"out.f32", "outr.f32"};
+    for (int f = 0; f < 2; f++) {
+        uint32_t a[3] = {(uint32_t)name[f], 5u, f ? 8u : 7u};   /* SYS_OPEN "wb" */
+        int fd = sh(0x01, a);
+        if (fd < 0) { out_s("FAIL open\n"); qemu_exit(0); }
+        uint32_t w[3] = {(uint32_t)fd, (uint32_t)(f ? outr : out), sizeof out};
+        if (sh(0x05, w) != 0) { out_s("FAIL write\n"); qemu_exit(0); }
+        sh(0x02, &fd);
+    }
     out_s("done\n");
     qemu_exit(1);
 }

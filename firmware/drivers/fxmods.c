@@ -43,7 +43,7 @@ void fxh_init(float fs)
 void fxh_tick(void) {}                                     /* (the main loop loads: fxmods_poll) */
 int fxh_state(int s) { return ok(s) ? S[s].state : FXH_EMPTY; }
 int fxh_type(int s) { return ok(s) ? S[s].type : -1; }
-void fxh_want(int s, int kind, int type)
+void fxh_want(int s, int kind, int32_t type)
 {
     if (!ok(s)) return;
     S[s].state = FXH_LOADING;                              /* (first: from here the DSP doesn't run it) */
@@ -55,12 +55,16 @@ void fxh_drop(int s)
     S[s].state = FXH_EMPTY;
     S[s].req = ++seq << 16;
 }
-int fxh_process(int s, float *x, int n, int on, const float *k, float k_ctl, unsigned flags)
+int fxh_stereo(int s)
+{
+    return ok(s) && S[s].state == FXH_READY && (S[s].m.h.flags & OSFX_FLAG_STEREO) ? 1 : 0;
+}
+int fxh_process(int s, float *x, float *y, int n, int on, const float *k, float k_ctl, unsigned flags)
 {
     if (!ok(s) || S[s].state != FXH_READY) return 0;
     struct slot *p = &S[s];
     p->m.call->flags = flags;
-    if (modfx_process(&p->m, x, n, on, k, k_ctl, 120.0f)) return 1;
+    if (modfx_process(&p->m, x, y, n, on, k, k_ctl, 120.0f)) return 1;
     if (p->m.state == MODFX_OFF) {                         /* it failed now: dry from here, until asked again */
         p->why = p->m.why;
         p->state = FXH_FAILED;
