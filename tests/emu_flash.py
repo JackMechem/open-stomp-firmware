@@ -963,14 +963,16 @@ if "command" in sym and "accept_upload" in sym:
     call("settings_load")
     check("app: nothing saved: the default stays", fl(sv) == 0.0, str(fl(sv)))
     so = sym["s_out_stereo"]                               # build 77: Settings > Audio > Output (0 Mono, 1 Stereo)
-    wf(so, 1.0)
+    default_st = fl(so)                                    # (Stereo by default since build 81)
+    wf(so, 0.0)
     call("settings_save")
     saved = b"out_stereo" in flash[SET:SET + 0x1000]
-    wf(so, 0.0)
+    wf(so, 1.0)
     call("settings_load")
     back = fl(so)
     wf(so, 0.0)
-    check("app: Output (out_stereo) saved and loaded back", saved and back == 1.0, f"{saved} {back}")
+    check("app: Output (out_stereo): Stereo by default; Mono saved and loaded back", default_st == 1.0 and saved
+          and back == 0.0, f"{default_st} {saved} {back}")
     # 8a. crash record: the code in ITCM is compared with the app's copy in flash (0x40000: custom only, v32)
     app = Path(elf_path).with_suffix(".bin").read_bytes()
     flash[0x40000:0x40000 + len(app)] = app

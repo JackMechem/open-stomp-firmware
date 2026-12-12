@@ -1269,7 +1269,8 @@ static volatile float s_list_hold = 0;
 static volatile float s_show_scn = 0;
 /* Audio */
 static volatile float s_in_trim = 0, s_ovl = 1, s_monitor = 1;
-static volatile float s_out_stereo = 0;                    /* build 77: Settings > Audio > Output: 0 Mono, 1 Stereo */
+static volatile float s_out_stereo = 1;                    /* build 77: Settings > Audio > Output: 0 Mono, 1 Stereo
+                                                              (Stereo by default since build 81) */
 /* display speed (v35, analysis/ui-speed.md; USB only): the SDRAM's memory types (mem.h: 0 Device as the boot program
  * leaves it, 1 uncached, 2 write-through, 3 write-back) for the framebuffer and the delay line, the panel's DMA,
  * sending only changed pixels */
