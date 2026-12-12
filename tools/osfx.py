@@ -8,6 +8,7 @@
                                                            how close it gets to REF (the real pedal recorded
                                                            playing IN); --fit searches those knobs for the closest
     osfx.py bench EFFECT.h [Knob=value ...]                its cost on the pedal's processor (in the emulator)
+    osfx.py build EFFECT.h [-o EFFECT.osfx]                the module file the pedal loads (checked in the emulator)
 
 Knobs: by name, case and spaces ignored ("pre-delay=20", "Mode=Vibrato" for a list knob); Name=a:b sweeps it from
 a to b over the file (run). Others stay at their defaults. Recordings: 48 kHz (the pedal's rate), the first channel.
@@ -523,6 +524,244 @@ def cmd_bench(a):
     print("  (its memory lives in SDRAM on the pedal, which can be slower than this counts: measure on the pedal)")
 
 
+# ------------------------------------------------------------------------------------------------ modules
+MOD_CODE, MOD_RAM = 0x00038000, 0x80300000          # where the check loads it (the pedal's module area and RAM)
+DATA_BASE = 0x10000000
+UNITS = ["", "%", "dB", "Hz", "ms", "cents", "semitones", "ratio", "list"]
+KINDS = ["Drive", "Mod", "Delay", "Reverb", "Other"]
+R_ABS32, R_TARGET1 = 2, 38
+PC_REL = {0, 3, 10, 11, 30, 40, 42, 51, 53, 54, 102, 103}  # none, rel32, thm call/pc8/jump24, v4bx, prel31, ...
+CALL_SIZE = 4 * (12 + 8 + 64)                       # struct osfx_call (sdk/os/osfx_abi.h)
+
+
+def arm_objs(d, dspflags):
+    objs = []
+    for c in CMSIS_SRC + [os.path.join(FW, "apps/common/mini_libc.c")]:
+        o = os.path.join(d, os.path.basename(c)[:-2] + ".o")
+        if not os.path.exists(o):
+            sh(["arm-none-eabi-gcc", *dspflags.split(), "-c", c, "-o", o], f"compiling {os.path.basename(c)}", cwd=FW)
+        objs.append(o)
+    return objs
+
+
+def link_module(path, name):
+    cxxflags, dspflags = make_var("CXXFLAGS"), make_var("DSPFLAGS")
+    ld, entry = os.path.join(SDK, "module/module.ld"), os.path.join(SDK, "module/entry.cpp")
+    key = digest(open(path, "rb").read(), path, cxxflags, open(ld, "rb").read(), open(entry, "rb").read(), "module")
+    d = os.path.join(CACHE, key + "-mod")
+    elf = os.path.join(d, "module.elf")
+    if not os.path.exists(elf):
+        os.makedirs(d, exist_ok=True)
+        r = subprocess.run(["arm-none-eabi-g++", *cxxflags.split(), "-Wno-error", "-I" + SDK, f'-DEFFECT_PATH="{path}"',
+                            f"-DEFFECT_NAME={name}", "-nostdlib", "-Wl,-q", "-Wl,--gc-sections", "-T", ld, entry,
+                            *arm_objs(d, dspflags), "-lgcc", "-o", elf], cwd=FW, capture_output=True, text=True)
+        if r.returncode:
+            sys.stderr.write(r.stderr)
+            die("building the module failed")
+    return elf
+
+
+def pack(elf_path, inf, stack, cost):
+    """the .osfx file (sdk/os/osfx_abi.h) from the linked module"""
+    import zlib
+    from elftools.elf.elffile import ELFFile
+    from elftools.elf.relocation import RelocationSection
+    e = ELFFile(open(elf_path, "rb"))
+    sec = {s.name: s for s in e.iter_sections()}
+    if ".init_array" in sec and sec[".init_array"]["sh_size"]:
+        die("the effect has static objects with constructors (C++ statics that run code at start-up): "
+            "make them constexpr, or set them up in init()")
+    text = bytearray(sec[".text"].data())
+    data = bytearray(sec[".data"].data()) if ".data" in sec else bytearray()
+    bss = sec[".bss"]["sh_size"] if ".bss" in sec else 0
+    for n in (".data", ".bss"):
+        if n in sec and sec[n]["sh_addralign"] > 64:
+            die(f"{n}: aligned to more than 64 bytes")
+    if bss:                                               # (data runs up to where bss starts: alignment between)
+        data += bytes(sec[".bss"]["sh_addr"] - DATA_BASE - len(data))
+    syms = e.get_section_by_name(".symtab")
+    entry = next(s["st_value"] for s in syms.iter_symbols() if s.name == "osfx_entry")
+    segs = {".text": 0, ".data": 1, ".bss": 1}
+    relocs = []
+    for rs in e.iter_sections():
+        if not isinstance(rs, RelocationSection):
+            continue
+        target = e.get_section(rs["sh_info"])
+        if not target["sh_flags"] & 2:                    # (debug information: not loaded)
+            continue
+        if target.name not in (".text", ".data"):
+            die(f"relocations in {target.name}: not supported")
+        loc_data = target.name == ".data"
+        for r in rs.iter_relocations():
+            t, off = r["r_info_type"], r["r_offset"]
+            sym = syms.get_symbol(r["r_info_sym"])
+            if t in (R_ABS32, R_TARGET1):
+                buf, o = (data, off - DATA_BASE) if loc_data else (text, off)
+                v = struct.unpack_from("<I", buf, o)[0]
+                if DATA_BASE <= v <= DATA_BASE + len(data) + bss:
+                    to_data = True
+                elif v <= len(text) + 1:
+                    to_data = False
+                else:
+                    die(f"an absolute address 0x{v:08x} ({sym.name or '?'}) outside the module: modules can only "
+                        "reach their own code and memory")
+                relocs.append((1 << 31 if loc_data else 0) | (1 << 30 if to_data else 0) | o)
+            elif t in PC_REL:
+                shndx = sym["st_shndx"]
+                if shndx == "SHN_UNDEF":
+                    die(f"{sym.name}: not in the module (only the SDK and the effect's own code can be used)")
+                if isinstance(shndx, int) and segs.get(e.get_section(shndx).name, 0) != (1 if loc_data else 0):
+                    die(f"{sym.name}: a relative reference between code and data, which load apart")
+            else:
+                die(f"relocation type {t} ({sym.name}): not supported (an address built into an instruction?)")
+    knobs, labels = b"", b""
+    for k in inf["knobs"]:
+        knobs += struct.pack("<16sfffBBBB", k["name"].encode()[:15], k["lo"], k["hi"], k["def"],
+                             UNITS.index(k["unit"]), 1 if k["log"] else 0, len(k["labels"]), 0)
+        labels += b"".join(struct.pack("<12s", l.encode()[:11]) for l in k["labels"])
+    arena = (inf["memory"] + 63) & ~63
+    nlab = len(labels) // 12
+    body = knobs + labels + bytes(text) + bytes(data) + b"".join(struct.pack("<I", r) for r in relocs)
+    hdr = struct.pack("<IHHIIIIIIIIIIIBBBB24s", 0x5846534F, 1, 1, 80 + len(body), 0, len(text), len(data), bss,
+                      entry | 1, len(relocs), stack, arena, cost, 1 if inf["ring_out"] else 0,
+                      KINDS.index(inf["kind"]), len(inf["knobs"]), nlab, 0, inf["name"].encode()[:23])
+    f = bytearray(hdr + body)
+    struct.pack_into("<I", f, 12, zlib.crc32(f) & 0xFFFFFFFF)
+    return bytes(f)
+
+
+def load(f, code_at, ram_at):
+    """the pedal's loader (drivers/modfx.c), in Python: checks the file, places and relocates it.
+    Returns (code bytes, ram image, header dict, layout)."""
+    import zlib
+    if len(f) < 80:
+        raise ValueError("too short")
+    (magic, fmt, abi, size, crc, code_size, data_size, bss, entry, nrel, stack, arena, cost, flags, kind, nk, nlab, _,
+     nm) = struct.unpack_from("<IHHIIIIIIIIIIIBBBB24s", f)
+    if magic != 0x5846534F or fmt != 1 or abi != 1 or size != len(f):
+        raise ValueError("not a module this pedal can load")
+    g = bytearray(f); struct.pack_into("<I", g, 12, 0)
+    if zlib.crc32(g) & 0xFFFFFFFF != crc:
+        raise ValueError("damaged (CRC)")
+    o = 80 + 32 * nk + 12 * nlab
+    code = bytearray(f[o:o + code_size]); o += code_size
+    data = bytearray(f[o:o + data_size]); o += data_size
+    if o + 4 * nrel != size or entry >= code_size:
+        raise ValueError("inconsistent sizes")
+    call = ram_at + stack
+    data_at = (call + CALL_SIZE + 63) & ~63
+    for i in range(nrel):
+        r = struct.unpack_from("<I", f, o + 4 * i)[0]
+        buf = data if r >> 31 else code
+        off = r & 0x3FFFFFFF
+        if off + 4 > len(buf):
+            raise ValueError("relocation outside the module")
+        v = struct.unpack_from("<I", buf, off)[0]
+        v = v - DATA_BASE + data_at if (r >> 30) & 1 else v + code_at
+        struct.pack_into("<I", buf, off, v & 0xFFFFFFFF)
+    lay = dict(stack_top=call, call=call, data=data_at, bss=data_at + data_size,
+               arena=(data_at + data_size + bss + 63) & ~63, entry=code_at + entry)
+    lay["end"] = lay["arena"] + arena
+    return bytes(code), bytes(data), dict(name=nm.rstrip(b"\0").decode(), stack=stack, arena=arena, cost=cost,
+                                         code_size=code_size, bss=bss), lay
+
+
+def try_module(f, blocks=96, knobs=None, x=None, outputs=None):
+    """run the module file as the pedal would (in the emulator), with only its own code and RAM mapped: what it
+    costs, how deep its stack goes, and that it touches nothing else"""
+    from unicorn import Uc, UcError, UC_ARCH_ARM, UC_MODE_THUMB, UC_MODE_MCLASS, UC_HOOK_CODE, UC_PROT_READ, UC_PROT_EXEC, UC_PROT_ALL
+    from unicorn.arm_const import UC_CPU_ARM_CORTEX_M7, UC_ARM_REG_R0, UC_ARM_REG_SP, UC_ARM_REG_LR, UC_ARM_REG_PC
+    code, data, h, lay = load(f, MOD_CODE, MOD_RAM)
+    mu = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS, cpu=UC_CPU_ARM_CORTEX_M7)
+    pg = lambda n: (n + 0xFFF) & ~0xFFF
+    mu.mem_map(MOD_CODE, pg(len(code)), UC_PROT_READ | UC_PROT_EXEC)
+    mu.mem_write(MOD_CODE, code)
+    ram = pg(lay["end"] - MOD_RAM)
+    mu.mem_map(MOD_RAM, ram, UC_PROT_ALL)
+    mu.mem_write(MOD_RAM, b"\xEF\xBE\xAD\xDE" * (h["stack"] // 4))   # (painted: how far down it is used)
+    mu.mem_write(lay["data"], data)
+    STOP = 0x00030000
+    mu.mem_map(STOP, 0x1000, UC_PROT_READ | UC_PROT_EXEC)
+    mu.mem_write(STOP, b"\x00\xbf" * 8)
+    count = [0]
+    mu.hook_add(UC_HOOK_CODE, lambda *a: count.__setitem__(0, count[0] + 1), begin=MOD_CODE, end=MOD_CODE + len(code))
+
+    def call(op, limit=400_000_000):
+        mu.reg_write(UC_ARM_REG_R0, lay["call"]); mu.reg_write(UC_ARM_REG_SP, lay["stack_top"])
+        mu.reg_write(UC_ARM_REG_LR, STOP | 1); count[0] = 0
+        struct.pack_into("<I", buf := bytearray(4), 0, op); mu.mem_write(lay["call"], bytes(buf))
+        try:
+            mu.emu_start(lay["entry"], STOP, count=limit)
+        except UcError as ex:
+            pc = mu.reg_read(UC_ARM_REG_PC)
+            raise ValueError(f"it stopped at 0x{pc - MOD_CODE:x} in its code: {ex} (an access outside its own memory?)")
+        if mu.reg_read(UC_ARM_REG_PC) != STOP:
+            raise ValueError("it ran too long (stuck in a loop?)")
+        return count[0], struct.unpack_from("<i", mu.mem_read(lay["call"] + 4, 4))[0]
+    hdr = struct.pack("<IiiifffIIIII", 1, 0, 0, 0, 0.0, 120.0, 48000.0, h["arena"] // 4, lay["arena"], 0, 0, 0)
+    mu.mem_write(lay["call"], hdr)
+    _, ok = call(1)
+    if ok != 1:
+        raise ValueError("it refused to start (its memory?)")
+    if x is None:
+        t = np.arange(blocks * 32) / SR
+        x = (0.5 * np.exp(-(t % 0.25) / 0.08) * np.sin(2 * np.pi * 110 * t)).astype(np.float32)
+    kn = np.zeros(8, np.float32)
+    if knobs is not None:
+        kn[:len(knobs)] = knobs
+    counts, peak = [], 0.0
+    for b in range(blocks):
+        mu.mem_write(lay["call"], struct.pack("<Iiiifff", 2, 0, 32, 1, 32.0 / 512.0, 120.0, 48000.0))
+        mu.mem_write(lay["call"] + 48, kn.tobytes() + x[b * 32:(b + 1) * 32].tobytes())
+        counts.append(call(2)[0])
+        y = np.frombuffer(bytes(mu.mem_read(lay["call"] + 80, 128)), np.float32)
+        if outputs is not None:
+            outputs.append(y.copy())
+        if not np.all(np.isfinite(y)):
+            raise ValueError(f"its output went NaN or infinite (block {b})")
+        peak = max(peak, float(np.max(np.abs(y))))
+    st = bytes(mu.mem_read(MOD_RAM, h["stack"]))
+    used = h["stack"] - next((i for i in range(0, len(st), 4) if st[i:i + 4] != b"\xEF\xBE\xAD\xDE"), len(st))
+    return int(np.median(counts[blocks // 3:])), used, peak, h, lay
+
+
+def cmd_build(a):
+    path = os.path.abspath(a.effect)
+    name = effect_name(path)
+    inf = info(path)
+    if not inf["ok"]:
+        die("the effect doesn't start (memory, or more than 8 knobs): osfx.py info")
+    elf = link_module(path, name)
+    defaults = [k["def"] for k in inf["knobs"]]
+    if a.unchecked:                                       # (tests: modules that misbehave on purpose)
+        f = pack(elf, inf, a.stack or 4096, 0)
+        out = a.output or os.path.splitext(os.path.basename(path))[0] + ".osfx"
+        open(out, "wb").write(f)
+        print(f"{out}: {inf['name']}, {len(f):,} bytes (not checked)")
+        return
+    # twice: first to measure the stack (generously sized), then with the stack it needs (+ room for interrupts)
+    f = pack(elf, inf, 64 * 1024, 0)
+    try:
+        cost, used, peak, _, _ = try_module(f, knobs=defaults)
+    except ValueError as ex:
+        die(f"the module failed its check: {ex}")
+    stack = a.stack or max(1024, (used + 104 + 256 + 255) & ~255)   # (104: an interrupt's frame, stacked there)
+    f = pack(elf, inf, stack, cost)
+    try:
+        try_module(f, blocks=8, knobs=defaults)
+    except ValueError as ex:
+        die(f"the module failed its check: {ex}")
+    out = a.output or os.path.splitext(os.path.basename(path))[0] + ".osfx"
+    open(out, "wb").write(f)
+    _, _, h, lay = load(f, MOD_CODE, MOD_RAM)
+    lo, typ, hi = (cost / k for k in INSTR_PER_PCT[::-1])
+    print(f"{out}: {inf['name']} ({inf['kind']}), {len(f):,} bytes")
+    print(f"  code {h['code_size']:,} bytes (the pedal's module area); memory {lay['end'] - MOD_RAM:,} bytes "
+          f"(stack {stack:,}, of which it used {used:,}; arena {h['arena']:,})")
+    print(f"  {cost:,} instructions per block: about {typ:.1f} % of the DSP ({lo:.1f} to {hi:.1f} %)")
+    print(f"  checked in the emulator: it starts, plays without touching anything outside its own memory")
+
+
 # ------------------------------------------------------------------------------------------------ new
 TEMPLATES = {
     "drive": ('os::Kind::Drive', '''    os::Knob gain{"Gain", 0.0f, 1.0f, 0.5f};
@@ -626,6 +865,9 @@ def main():
     q = sub.add_parser("new"); q.add_argument("name"); q.add_argument("--kind", choices=list(TEMPLATES), default="drive")
     q.add_argument("-o", "--output")
     q = sub.add_parser("info"); q.add_argument("effect")
+    q = sub.add_parser("build"); q.add_argument("effect"); q.add_argument("-o", "--output")
+    q.add_argument("--stack", type=int, default=0, help="bytes of stack (default: measured, with room to spare)")
+    q.add_argument("--unchecked", action="store_true", help=argparse.SUPPRESS)
     q = sub.add_parser("run"); q.add_argument("effect"); q.add_argument("input"); q.add_argument("output")
     q.add_argument("knobs", nargs="*"); q.add_argument("--tail", type=float, default=0.0, help="seconds of silence added (to hear a tail)")
     q = sub.add_parser("compare"); q.add_argument("effect"); q.add_argument("input"); q.add_argument("ref")
@@ -635,7 +877,7 @@ def main():
     q = sub.add_parser("bench"); q.add_argument("effect"); q.add_argument("knobs", nargs="*")
     q.add_argument("--input", help="a recording to play (default: plucks)"); q.add_argument("--seconds", type=float, default=3.0)
     a = p.parse_args()
-    {"new": cmd_new, "info": cmd_info, "run": cmd_run, "compare": cmd_compare, "bench": cmd_bench}[a.cmd](a)
+    {"new": cmd_new, "info": cmd_info, "build": cmd_build, "run": cmd_run, "compare": cmd_compare, "bench": cmd_bench}[a.cmd](a)
 
 
 if __name__ == "__main__":

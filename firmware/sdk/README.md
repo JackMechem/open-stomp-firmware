@@ -33,6 +33,7 @@ tools/osfx.py run fuzz_box.h di.wav out.wav gain=0.8 tone=30%
 tools/osfx.py run fuzz_box.h di.wav out.wav gain=0:1    # sweeps Gain across the file
 tools/osfx.py compare fuzz_box.h di.wav pedal.wav --fit gain tone
 tools/osfx.py bench fuzz_box.h gain=0.8
+tools/osfx.py build fuzz_box.h                     # fuzz_box.osfx: the module file the pedal loads
 ```
 
 - **run** plays a 48 kHz recording through the effect, switched on and settled, with the pedal's knob glide.
@@ -44,6 +45,10 @@ tools/osfx.py bench fuzz_box.h gain=0.8
   gives instructions per block, code size and memory, with a rough share of the pedal's DSP. That share is only a
   guide: the firmware's own effects, measured on the pedal, take between 1,650 and 3,750 instructions per 1 %, so
   the true figure can be up to twice or half of it.
+
+- **build** compiles the effect for the pedal and writes the module file (below). It then loads the finished file
+  in the emulator, with only the module's own code and memory present. If the effect touches anything else, runs
+  away or produces NaN, the build fails. The same run measures its cost and stack, which go into the file.
 
 Knobs go by name, ignoring case and spaces. Percent knobs take `30%` or `0.3`; list knobs take a label
 (`mode=vibrato`).
@@ -93,6 +98,43 @@ Knobs go by name, ignoring case and spaces. Percent knobs take `30%` or `0.3`; l
 | `os/circuit.h` | Parts for effects written from a schematic, in volts: `DiodeClipper` (a resistor into a diode pair, solved exactly from the diode equation into a table), diode models (`diode::Si`, `Ge`, `LedRed`, or your own), `Curve<N>` (any curve, tabulated), `Slew` (an op-amp's slew rate) |
 | `os/slot.h` | The host's side (the firmware uses it; effects don't) |
 
+## Modules: effects the pedal loads
+
+A module file (`.osfx`, laid out in `os/osfx_abi.h`) holds an effect's compiled code, its knob list, its data and
+a list of the words to adjust for where it is loaded. It also records the memory, stack and cost it needs, with a
+CRC over the whole file. `os::Slot` is built into the module (`module/entry.cpp`), so a module does On / Off,
+tails and restarts the way built-in blocks do.
+
+On the pedal (`drivers/modfx.c`), the loader checks a file (format, CRC, every relocation) before writing
+anything. It puts the code in a module area of ITCM and the effect's memory in module RAM. Every call into a
+module runs it **unprivileged**: the MPU lets it read and run code, and write only its own RAM. The firmware
+itself runs privileged as before, so interrupts that arrive while a module runs aren't affected. A module that
+goes wrong is switched off and its block passes the dry signal; the pedal carries on. "Wrong" means any of:
+
+- a write or read outside its RAM, an undefined instruction, a jump into firmware code: caught by the fault
+  handler;
+- running too long: 1 ms a block, or 1 s to start, checked from the 6 kHz audio interrupt;
+- NaN or infinity in its output.
+
+A module starts from the main loop, still unprivileged, and the DSP can interrupt it: a slow `init()` doesn't
+drop the audio.
+
+`tests/modfx_check.py` tests this on QEMU's Cortex-M7 board, with the pedal's MPU layout and interrupt
+priorities:
+
+- **Same output:** two effects give bit-for-bit the output of the same file in the desktop emulator, one of them
+  started while the DSP kept interrupting.
+- **Misbehaving modules:** a test module (`tests/data/modfx/crimes.h`) tries eleven things that would hurt a
+  pedal. These include writing the firmware's memory, looping forever with interrupts "masked", putting its stack
+  in the firmware's memory, calling firmware code and writing its own code. Each one switches that module off
+  for the right reason, and the firmware's memory stays untouched.
+- **Starting:** an `init()` that never returns is stopped at its limit while the DSP keeps running, and one that
+  writes the firmware's memory is stopped too.
+- **Damaged files** are refused.
+
+Not yet in the pedal's firmware: the loader and sandbox exist and are tested, but the firmware doesn't reserve
+the module area, start the sandbox or offer modules as effect types yet.
+
 ## Status
 
 The library covers every effect block: eight of the firmware's effects are rewritten on it in `effects/`, at least
@@ -127,8 +169,8 @@ isn't a measured model of any real pedal; `osfx compare --fit` is how to bring i
 --fit` finds the knob settings behind a known recording.
 
 Next:
-- the module file and loader on the pedal (phase 3);
-- the Manager (phase 4).
+- modules in the pedal's firmware: the module area and RAM, modules as Types in their block, storing them;
+- installing modules from the Manager.
 
 Licence: for now the firmware's, GPL-3.0. Whether the SDK headers get a permissive licence, so that module authors
 can choose their own, is still open.
