@@ -3573,6 +3573,180 @@ __attribute__((noipa)) static void pp_delete(void)       /* v60e: the preset in 
     ui_message(m, "");
 }
 
+/* ---- the main loop's steps ----------------------------------------------------------------------------------------- */
+static struct {                                             /* the inputs' state, from pass to pass */
+    uint32_t blink_l, blink_r;                              /* a footswitch's last press (its light blinks) */
+    uint32_t edit_t0;                                       /* the edit knob went down then */
+    uint32_t bt_ticks_seen;                                 /* the audio interrupt's button samples, as last seen */
+    int edit_pending;                                       /* edit knob down on Home: press or hold? */
+    int vol_kv;                                             /* the volume knob's reading (0..255; status "knob=") */
+} IN = {-1000u, -1000u, 0, 0, 0, -100};                     /* (lights on from the start) */
+static void fx_fail_note(void)                              /* v75: an effect module failed: say which */
+{
+    if (fxmods_fails == fx_fails_seen) return;
+    fx_fails_seen = fxmods_fails;
+    struct fxmods_info fi;
+    fxmods_slot(fxmods_fail_slot, &fi);
+    static const char *const ITCM_RO bk[FXH_SLOTS] = {"OD/FX", "OD/FX", "OD/FX", "Mod", "Mod", "Mod", "Delay",
+                                                      "Delay", "Delay", "Reverb", "Reverb"};
+    char m[48], *q = put(m, fi.name[0] ? fi.name : fxmods_fail_slot >= 0 && fxmods_fail_slot < FXH_SLOTS ?
+                                                  bk[fxmods_fail_slot] : "Effect");
+    if (fi.why == FXH_WHY_MISSING) { put(q, ": effect not installed"); ui_message(m, "Install it, or pick another type"); }
+    else {
+        put(q, fi.state == FXH_FAILED && fi.why <= FXH_WHY_REFUSED ? " stopped" : " can't load");
+        ui_message(m, fxmods_why(fi.why));
+    }
+}
+static void link_poll(uint32_t ms)                          /* USB / Bluetooth: an upload's bytes, else a command line; MIDI in */
+{
+    if (up.active) {
+        int n = up.ble ? ble_read_raw(rx_buf + up.got, (int)(up.len - up.got))
+                       : usb_read_raw(rx_buf + up.got, (int)(up.len - up.got));
+        if (n > 0) { up.got += (uint32_t)n; up.last_ms = ms; }
+        else if (!up.last_ms) up.last_ms = ms;
+        if (up.got == up.len) {
+            char b[128], *o;
+            if (up.fx) o = accept_fxput(b);
+            else {
+                const char *err = up.dw ? accept_datawrite() : accept_upload();
+                o = put(b, err ? err : up.dw ? "ok datawrite" : "ok upload ");
+                if (!err && !up.dw) o = put(o, last_upload->usb_label + 5);
+            }
+            put(o, "\r\n");
+            out_ble = up.ble; out_write(b); out_ble = 0;
+            up.active = 0;
+        } else if (ms - up.last_ms > 3000) {
+            out_ble = up.ble; out_write("err upload timeout\r\n"); out_ble = 0;
+            up.active = 0;
+        }
+    } else {
+        char cmd[96];
+        if (usb_read_line(cmd, sizeof cmd)) command(cmd);
+        else if (ble_read_line(cmd, sizeof cmd)) { out_ble = 1; command(cmd); out_ble = 0; }   /* v48 */
+    }
+    {
+        uint8_t pk[4];                                     /* MIDI in (v41): what has come, 32 packets a pass at most */
+        for (int n = 0; n < 32 && usb_midi_read(pk); n++) midi_in(pk, clock_us());
+        ble_power(s_ble > 0.5f, ms);                       /* v47: Bluetooth MIDI the same way */
+        bt_audio = s_bt_audio > 0.5f && ble_state() >= BLE_READY;   /* v48c: not while it starts (its power-on thump) */
+        for (int n = 0; n < 32 && ble_midi(pk, ms); n++) midi_in(pk, clock_us());
+    }
+}
+static void volume_poll(void)
+{
+    int k = adc_read(vol_ch) >> 4;
+    if (k >= 0 && (k - IN.vol_kv > 2 || IN.vol_kv - k > 2 || k == 0 || k == 255)) {
+        IN.vol_kv = k;
+        int set = (IN.vol_kv + 1) * 100 / 255;
+        level = volume_curve[set > 100 ? 100 : set];
+    }
+}
+static void footswitch_poll(uint32_t ms)                    /* the footswitches, and their lights */
+{
+    int fl = bt_take(BT_FL), fr = bt_take(BT_FR);          /* (every press, at its time: tap tempo) */
+    uint32_t at_l = fl ? bt_ms(BT_FL, ms) : ms, at_r = fr ? bt_ms(BT_FR, ms) : ms;
+    if (fl) IN.blink_l = ms;
+    if (fr) IN.blink_r = ms;
+    fs_input(fl, fr, at_l, at_r, bt_down & 3u, ms);
+    lights_update(ms, IN.blink_l, IN.blink_r);                   /* v57: the footswitch lights (lights.h; the tuner's too) */
+}
+static void module_lights(void)                             /* module lights: lit = block on (tuner: off) */
+{
+    for (unsigned i = 0; i < NMOD; i++) {
+        int kb = mod_btn[i].block, lit = 0;
+        if (!blocks[kb].on) lit = 1;
+        else for (int b = 0; b < NINST; b++)               /* v59: one of its kind in the chain and on (a */
+            if (DSP_KIND(b) == kb && inst_in(b) && *inst_on(b) > 0.5f) lit = 1;   /* block out of it: unlit) */
+        lit &= !tun_on;
+        if (!tiny) led(mod_btn[i].lport, mod_btn[i].lbit, mod_btn[i].lhigh ? lit : !lit);
+    }
+}
+static void knob_input(uint32_t ms)                         /* the edit knob (and USB "ui" turns / presses) */
+{
+    irq_off();
+    int turn = enc_steps; enc_steps = 0;
+    irq_on();
+    if (s_knob_rev > 0.5f) turn = -turn;                   /* Settings > Controls > Knob direction */
+    /* edit knob press: on Home a hold picks up a block, so there the press counts on release */
+    int press = 0;
+    if (bt_take(BT_EDIT)) {
+        if (tun_on ? tiny : ui_wants_hold()) { IN.edit_pending = 1; IN.edit_t0 = bt_ms(BT_EDIT, ms); }   /* (v62: the
+                                                      tuner: a hold leaves it on the Tiny) */
+        else press = 1;
+    }
+    if (IN.edit_pending) {
+        if (!(bt_down >> BT_EDIT & 1u)) { IN.edit_pending = 0; press = 1; }   /* released early: a press */
+        else if (ms - IN.edit_t0 >= (hold_ms_tab[sidx(&s_hold) % 5] ? hold_ms_tab[sidx(&s_hold) % 5] : 500u)) {
+            IN.edit_pending = 0;                              /* (moving a block, or a list as a list; v62: Back) */
+            if (!tun_on) ui_hold();
+            else if (tiny) tuner_set(0);
+        }
+    }
+    if (rem_hold) { rem_hold = 0; ui_hold(); }
+    turn += rem_turn; press |= rem_press;
+    rem_turn = rem_press = 0;
+    if (bind_listen >= 0 && (turn || press)) {             /* v56: Settings > Buttons listening: turn cancels, a press
+                                                       leaves the action without buttons */
+        bind_done(press ? 0u : 0xFFFFu);
+        turn = press = 0; IN.edit_pending = 0;
+    }
+    if (tun_on) {                                          /* knob: A4; press: mute (Back: leave, buttons.h) */
+        if (!tiny) IN.edit_pending = 0;
+        if (turn) {
+            float f = s_tun_ref + (float)turn;
+            s_tun_ref = f < 430.0f ? 430.0f : f > 450.0f ? 450.0f : f;
+        }
+        if (press) s_tun_out = s_tun_out > 0.5f ? 0.0f : 1.0f;
+    } else if (turn || press) ui_input(turn, press, 0);
+}
+static void buttons_poll(uint32_t ms)                       /* v56: HOME, SYS, SAVE, G-EQ and the module buttons, by
+                                                               Settings > Buttons (USB "ui back|sys|savebtn|geqbtn": theirs) */
+{
+    uint32_t pr = 0;
+    for (int b = 0; b < BB_N; b++) if (bt_take(BT_HOME + b)) pr |= 1u << b;
+    pr |= (rem_back ? BB_HOME : 0u) | (rem_sys ? BB_SYS : 0u) | (rem_save ? BB_SAVE : 0u) | (rem_geq ? BB_GEQ : 0u);
+    rem_back = rem_sys = rem_save = rem_geq = 0;
+    btn_input(pr, (bt_down >> BT_HOME) & BB_ALL, ms);
+}
+static void power_poll(uint32_t ms)                         /* the battery: the status bar, the low battery warning */
+{
+    power_update(ms, usb_host_present(), set_charge_usb > 0.5f);
+    const struct power_status *ps = power_get();
+    struct ui_power pw = {ps->pct, ps->mv, ps->vbus, ps->host, ps->charging, ps->paused, ble_state() == BLE_LINKED,
+                          (uint8_t)exp_mode()};            /* v60c: the pedal's slot in the status bar */
+    ui_power(&pw);
+    static uint32_t low_ms;                                /* Settings > Power > Low battery warning */
+    static int low_warned;
+    int thr = low_bat_tab[sidx(&s_low_bat) & 3];
+    if (!thr || ps->charging || ps->pct < 0 || ps->pct > thr + 2) low_warned = 0;
+    else if (ps->pct <= thr && (!low_warned || ms - low_ms >= 300000u)) {   /* again every 5 minutes */
+        char t[8], *q = fmt_u(t, (uint32_t)ps->pct);
+        put(q, "%");
+        ui_message("Battery low: ", t);
+        low_warned = 1; low_ms = ms;
+    }
+}
+static void inputs_poll(uint32_t ms)                        /* 100 times a second */
+{
+    if (bt_ticks == IN.bt_ticks_seen) {                       /* the audio interrupt isn't sampling: here */
+        irq_off();
+        bt_sample();
+        irq_on();
+    }
+    IN.bt_ticks_seen = bt_ticks;
+    volume_poll();
+    exp_poll(ms);                                          /* v60: the expression pedal and its button (expr.h) */
+    exp_map_poll();                                        /* build 89: Settings > Expression pedal's mapping rows */
+    footswitch_poll(ms);
+    module_lights();
+    knob_input(ms);
+    buttons_poll(ms);
+    pages_sync();                                          /* v52: a page's On / Off switched (or switched elsewhere) */
+    groups_order();                                        /* v56: Display > Settings order */
+    cc_poll(ms);                                           /* v55: Settings > MIDI CCs rows, learning's time-out */
+    power_poll(ms);
+}
+
 int main(void)
 {
     model_read();                                           /* v60: which pedal (expr.h; v61: first, for its pins) */
@@ -3656,12 +3830,9 @@ int main(void)
     uint32_t hz = core_hz(), period = (uint32_t)((uint64_t)BLOCK * hz / 48000u);
     dsp_period = period;
     struct audio_stats s = {0}, prev_rate = {0};
-    uint32_t bt_ticks_seen = bt_ticks - 1u, ui_cyc_max = 0, pass_cyc_max = 0, t_pass = DWT_CYCCNT;
-    int kv = -100;
+    uint32_t ui_cyc_max = 0, pass_cyc_max = 0, t_pass = DWT_CYCCNT;
+    IN.bt_ticks_seen = bt_ticks - 1u;
     uint32_t ms = 0, t_prev = DWT_CYCCNT, t_rate = DWT_CYCCNT, rate = 0;
-    uint32_t blink_l = -1000u, blink_r = -1000u;                 /* lights on from the start */
-    uint32_t edit_t0 = 0;
-    int edit_pending = 0;                                   /* edit knob down on Home: press or hold? */
     uint32_t last_in = 0, last_ui = 0, last_foot = 0, last_status = 0, last_rate = 0, pk_in = 0, dmax = 0;
     uint32_t last_ble_status = 0;                           /* v48: the status line over Bluetooth, once a second */
     uint32_t pk4[AUDIO_CH] = {0};                           /* v48: every input's peak (status in4=: where Bluetooth audio comes in) */
@@ -3674,149 +3845,14 @@ int main(void)
         }
         usb_task();
         if (!fx_sandbox) fxmods_poll();                     /* v75: load the effect modules the blocks ask for */
-        if (fxmods_fails != fx_fails_seen) {               /* v75: one failed: say which */
-            fx_fails_seen = fxmods_fails;
-            struct fxmods_info fi;
-            fxmods_slot(fxmods_fail_slot, &fi);
-            static const char *const ITCM_RO bk[FXH_SLOTS] = {"OD/FX", "OD/FX", "OD/FX", "Mod", "Mod", "Mod", "Delay",
-                                                              "Delay", "Delay", "Reverb", "Reverb"};
-            char m[48], *q = put(m, fi.name[0] ? fi.name : fxmods_fail_slot >= 0 && fxmods_fail_slot < FXH_SLOTS ?
-                                                          bk[fxmods_fail_slot] : "Effect");
-            if (fi.why == FXH_WHY_MISSING) { put(q, ": effect not installed"); ui_message(m, "Install it, or pick another type"); }
-            else {
-                put(q, fi.state == FXH_FAILED && fi.why <= FXH_WHY_REFUSED ? " stopped" : " can't load");
-                ui_message(m, fxmods_why(fi.why));
-            }
-        }
+        fx_fail_note();                                    /* v75: one failed: say which */
         uint32_t now = DWT_CYCCNT, d = (now - t_prev) / CYCLES_PER_MS;
         ms += d; t_prev += d * CYCLES_PER_MS;
         main_ms = ms;
-        if (up.active) {
-            int n = up.ble ? ble_read_raw(rx_buf + up.got, (int)(up.len - up.got))
-                           : usb_read_raw(rx_buf + up.got, (int)(up.len - up.got));
-            if (n > 0) { up.got += (uint32_t)n; up.last_ms = ms; }
-            else if (!up.last_ms) up.last_ms = ms;
-            if (up.got == up.len) {
-                char b[128], *o;
-                if (up.fx) o = accept_fxput(b);
-                else {
-                    const char *err = up.dw ? accept_datawrite() : accept_upload();
-                    o = put(b, err ? err : up.dw ? "ok datawrite" : "ok upload ");
-                    if (!err && !up.dw) o = put(o, last_upload->usb_label + 5);
-                }
-                put(o, "\r\n");
-                out_ble = up.ble; out_write(b); out_ble = 0;
-                up.active = 0;
-            } else if (ms - up.last_ms > 3000) {
-                out_ble = up.ble; out_write("err upload timeout\r\n"); out_ble = 0;
-                up.active = 0;
-            }
-        } else {
-            char cmd[96];
-            if (usb_read_line(cmd, sizeof cmd)) command(cmd);
-            else if (ble_read_line(cmd, sizeof cmd)) { out_ble = 1; command(cmd); out_ble = 0; }   /* v48 */
-        }
-        {
-            uint8_t pk[4];                                  /* MIDI in (v41): what has come, 32 packets a pass at most */
-            for (int n = 0; n < 32 && usb_midi_read(pk); n++) midi_in(pk, clock_us());
-            ble_power(s_ble > 0.5f, ms);                    /* v47: Bluetooth MIDI the same way */
-            bt_audio = s_bt_audio > 0.5f && ble_state() >= BLE_READY;   /* v48c: not while it starts (its power-on thump) */
-            for (int n = 0; n < 32 && ble_midi(pk, ms); n++) midi_in(pk, clock_us());
-        }
+        link_poll(ms);                                     /* an upload's bytes, else a command line; MIDI in */
 
         uint32_t t_ui = DWT_CYCCNT, ui_cyc = 0;
-        if (ms - last_in >= 10) {                                   /* inputs, 100 Hz */
-            last_in = ms;
-            if (bt_ticks == bt_ticks_seen) {                        /* the audio interrupt isn't sampling: here */
-                irq_off();
-                bt_sample();
-                irq_on();
-            }
-            bt_ticks_seen = bt_ticks;
-            int k = adc_read(vol_ch) >> 4;
-            if (k >= 0 && (k - kv > 2 || kv - k > 2 || k == 0 || k == 255)) {
-                kv = k;
-                int set = (kv + 1) * 100 / 255;
-                level = volume_curve[set > 100 ? 100 : set];
-            }
-            exp_poll(ms);                                  /* v60: the expression pedal and its button (expr.h) */
-            exp_map_poll();                                /* build 89: Settings > Expression pedal's mapping rows */
-            int fl = bt_take(BT_FL), fr = bt_take(BT_FR);           /* (every press, at its time: tap tempo) */
-            uint32_t at_l = fl ? bt_ms(BT_FL, ms) : ms, at_r = fr ? bt_ms(BT_FR, ms) : ms;
-            if (fl) blink_l = ms;
-            if (fr) blink_r = ms;
-            fs_input(fl, fr, at_l, at_r, bt_down & 3u, ms);
-            lights_update(ms, blink_l, blink_r);           /* v57: the footswitch lights (lights.h; the tuner's too) */
-            for (unsigned i = 0; i < NMOD; i++) {                    /* module lights: lit = block on (tuner: off) */
-                int kb = mod_btn[i].block, lit = 0;
-                if (!blocks[kb].on) lit = 1;
-                else for (int b = 0; b < NINST; b++)                 /* v59: one of its kind in the chain and on (a */
-                    if (DSP_KIND(b) == kb && inst_in(b) && *inst_on(b) > 0.5f) lit = 1;   /* block out of it: unlit) */
-                lit &= !tun_on;
-                if (!tiny) led(mod_btn[i].lport, mod_btn[i].lbit, mod_btn[i].lhigh ? lit : !lit);
-            }
-            irq_off();
-            int turn = enc_steps; enc_steps = 0;
-            irq_on();
-            if (s_knob_rev > 0.5f) turn = -turn;                         /* Settings > Controls > Knob direction */
-            /* edit knob press: on Home a hold picks up a block, so there the press counts on release */
-            int press = 0;
-            if (bt_take(BT_EDIT)) {
-                if (tun_on ? tiny : ui_wants_hold()) { edit_pending = 1; edit_t0 = bt_ms(BT_EDIT, ms); }   /* (v62: the
-                                                              tuner: a hold leaves it on the Tiny) */
-                else press = 1;
-            }
-            if (edit_pending) {
-                if (!(bt_down >> BT_EDIT & 1u)) { edit_pending = 0; press = 1; }   /* released early: a press */
-                else if (ms - edit_t0 >= (hold_ms_tab[sidx(&s_hold) % 5] ? hold_ms_tab[sidx(&s_hold) % 5] : 500u)) {
-                    edit_pending = 0;                              /* (moving a block, or a list as a list; v62: Back) */
-                    if (!tun_on) ui_hold();
-                    else if (tiny) tuner_set(0);
-                }
-            }
-            if (rem_hold) { rem_hold = 0; ui_hold(); }
-            turn += rem_turn; press |= rem_press;
-            rem_turn = rem_press = 0;
-            if (bind_listen >= 0 && (turn || press)) {      /* v56: Settings > Buttons listening: turn cancels, a press
-                                                               leaves the action without buttons */
-                bind_done(press ? 0u : 0xFFFFu);
-                turn = press = 0; edit_pending = 0;
-            }
-            if (tun_on) {                                           /* knob: A4; press: mute (Back: leave, buttons.h) */
-                if (!tiny) edit_pending = 0;
-                if (turn) {
-                    float f = s_tun_ref + (float)turn;
-                    s_tun_ref = f < 430.0f ? 430.0f : f > 450.0f ? 450.0f : f;
-                }
-                if (press) s_tun_out = s_tun_out > 0.5f ? 0.0f : 1.0f;
-            } else if (turn || press) ui_input(turn, press, 0);
-            {                                               /* v56: HOME, SYS, SAVE, G-EQ and the module buttons, by
-                                                               Settings > Buttons (USB "ui back|sys|savebtn|geqbtn": theirs) */
-                uint32_t pr = 0;
-                for (int b = 0; b < BB_N; b++) if (bt_take(BT_HOME + b)) pr |= 1u << b;
-                pr |= (rem_back ? BB_HOME : 0u) | (rem_sys ? BB_SYS : 0u) | (rem_save ? BB_SAVE : 0u) | (rem_geq ? BB_GEQ : 0u);
-                rem_back = rem_sys = rem_save = rem_geq = 0;
-                btn_input(pr, (bt_down >> BT_HOME) & BB_ALL, ms);
-            }
-            pages_sync();                                   /* v52: a page's On / Off switched (or switched elsewhere) */
-            groups_order();                                 /* v56: Display > Settings order */
-            cc_poll(ms);                                    /* v55: Settings > MIDI CCs rows, learning's time-out */
-            power_update(ms, usb_host_present(), set_charge_usb > 0.5f);
-            const struct power_status *ps = power_get();
-            struct ui_power pw = {ps->pct, ps->mv, ps->vbus, ps->host, ps->charging, ps->paused, ble_state() == BLE_LINKED,
-                                  (uint8_t)exp_mode()};   /* v60c: the pedal's slot in the status bar */
-            ui_power(&pw);
-            static uint32_t low_ms;                         /* Settings > Power > Low battery warning */
-            static int low_warned;
-            int thr = low_bat_tab[sidx(&s_low_bat) & 3];
-            if (!thr || ps->charging || ps->pct < 0 || ps->pct > thr + 2) low_warned = 0;
-            else if (ps->pct <= thr && (!low_warned || ms - low_ms >= 300000u)) {   /* again every 5 minutes */
-                char t[8], *q = fmt_u(t, (uint32_t)ps->pct);
-                put(q, "%");
-                ui_message("Battery low: ", t);
-                low_warned = 1; low_ms = ms;
-            }
-        }
+        if (ms - last_in >= 10) { last_in = ms; inputs_poll(ms); }   /* inputs, 100 Hz */
         for (unsigned k = 0; k < NSKEYS; k++)               /* settings: saved 1 s after the last change */
             if (*skeys[k].v != set_seen[k]) { set_seen[k] = *skeys[k].v; set_change_ms = ms; set_pending = 1; }
         if (ccg_dirty == 1) { ccg_dirty = 2; set_change_ms = ms; set_pending = 1; }   /* v55: the global CC map */
@@ -3974,7 +4010,7 @@ int main(void)
             o = put(o, " preset="); o = fmt_u(o, (uint32_t)(preset_cur + 1));
             o = put(o, p_edited() ? " edited=1" : " edited=0");
             o = put(o, " enc="); o = fmt_u(o, enc_raw[0]); o = put(o, "/"); o = fmt_u(o, enc_raw[1]);
-            o = put(o, " knob="); o = fmt_u(o, kv < 0 ? 0 : (uint32_t)kv);
+            o = put(o, " knob="); o = fmt_u(o, IN.vol_kv < 0 ? 0 : (uint32_t)IN.vol_kv);
             int odt = (int)(od_type + 0.5f), tsel[5] = {odt, eq_t(), (int)(mod_type + 0.5f), (int)(delay_type + 0.5f), (int)(rev_type + 0.5f)};
             static const uint8_t tbase[5] = {0, 20, 30, 50, 70};
             for (unsigned i = 0; i < NKEYS; i++) {
