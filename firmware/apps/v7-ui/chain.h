@@ -12,7 +12,7 @@
 
 static volatile float *inst_on(int b) { return b < DSP_BLOCKS ? base_on[b] : &x_on[b - DSP_BLOCKS]; }
 static int inst_in(int b) { return chain_pos[b] >= -0.5f; }
-static int x_ntypes(int kind) { return kind == 1 ? OD_TYPES : kind == 4 ? EQ_TYPES : kind == 5 ? 9 : kind == 8 ? DSP_WAH_MODELS : kind == 9 ? 1 : 5; }
+static int x_ntypes(int kind) { return kind == 1 ? OD_TYPES : kind == 4 ? EQ_TYPES : kind == 5 ? MOD_N : kind == 6 ? DLY_N : kind == 8 ? DSP_WAH_MODELS : kind == 9 ? 1 : REV_N; }
 
 /* v60e: the Wah block (kind 8: only the extra instance DSP_WAH, no main block): its rows point at its own values */
 LABELS2(wah_label, "Classic", "Vintage", "Vocal", "Wide", "Bass")
@@ -68,7 +68,10 @@ static const struct ui_param *kind_rows(int kind, int t, uint8_t *n)
     default: return rev_rows(t, n);
     }
 }
-/* a main block's control -> a copy's slot in xk (-1: none for copies: the EQ's Preset row) */
+/* a main block's control -> a copy's slot in xk (-1: none for copies: the EQ's Preset row). The knob arrays are
+ * [type][knob]: a knob's slot is its column. */
+#define IN_ARR(a, v) ((v) >= (const volatile float *)(a) && (v) < (const volatile float *)(a) + sizeof (a) / sizeof (float))
+#define COL(a, v) ((int)((v) - &(a)[0][0]) % (int)(sizeof (a)[0] / sizeof (float)))
 static int xslot(int kind, const volatile float *v)
 {
     switch (kind) {
@@ -76,21 +79,20 @@ static int xslot(int kind, const volatile float *v)
         if (v == &drive) return 0;
         if (v == &tone) return 1;
         if (v == &mix) return 2;
-        if (v >= &od_k[0][0] && v < &od_k[0][0] + 40) return (int)(v - &od_k[0][0]) % 4;
-        return -1;
+        return IN_ARR(od_k, v) ? COL(od_k, v) : -1;
     case 4:
-        if (v >= eq_par && v < eq_par + EQ_K) return (int)(v - eq_par);
-        if (v >= eq_g6 && v < eq_g6 + 7) return (int)(v - eq_g6);
-        if (v >= eq_g10 && v < eq_g10 + 11) return (int)(v - eq_g10);
+        if (IN_ARR(eq_par, v)) return (int)(v - eq_par);
+        if (IN_ARR(eq_g6, v)) return (int)(v - eq_g6);
+        if (IN_ARR(eq_g10, v)) return (int)(v - eq_g10);
         return -1;
-    case 5: return v >= &mod_kv[0][0] && v < &mod_kv[0][0] + 45 ? (int)(v - &mod_kv[0][0]) % 5 : -1;
+    case 5: return IN_ARR(mod_kv, v) ? COL(mod_kv, v) : -1;
     case 6:
         if (v == &delay_time) return 4;
         if (v == &delay_note) return 5;
         if (v == &delay_sync) return 6;                    /* build 86 */
-        return v >= &dly_kv[0][0] && v < &dly_kv[0][0] + 20 ? (int)(v - &dly_kv[0][0]) % 4 : -1;
-    case 8: return v >= &xk[DSP_WAH][0] && v < &xk[DSP_WAH][0] + DSP_XK ? (int)(v - &xk[DSP_WAH][0]) : -1;
-    default: return v >= &rev_kv[0][0] && v < &rev_kv[0][0] + 20 ? (int)(v - &rev_kv[0][0]) % 4 : -1;
+        return IN_ARR(dly_kv, v) ? COL(dly_kv, v) : -1;
+    case 8: return IN_ARR(xk[DSP_WAH], v) ? (int)(v - &xk[DSP_WAH][0]) : -1;
+    default: return IN_ARR(rev_kv, v) ? COL(rev_kv, v) : -1;
     }
 }
 static int x_t(int i) { int t = (int)(x_type[i] + 0.5f), n = x_ntypes(DSP_XKIND(i)); return t >= 0 && t < n ? t : 0; }
