@@ -243,6 +243,76 @@ partials that pull the measured period sharp by several cents and drift as they 
 - **Crash-safe flush.** `lcd_flush_sync` sends everything with the CPU, and is safe from an interrupt, so the crash
   screen works even when the main loop is stuck.
 
+### The pedal's UI
+
+`ui/ui.c`, `ui/tuner_ui.c`, `ui/ui.h`.
+
+- **The app describes, the UI draws.** The app gives the UI tables: the blocks (`struct ui_block` in
+  `apps/v7-ui/blocks.h`), their rows (`struct ui_param`: a name, a pointer to the value, its range, step and format)
+  and the Settings groups. The UI changes values through those pointers and knows nothing else about them. A block
+  whose rows depend on its type gets them from a function (`variant`), so a type change shows a new page. **Why:** one
+  set of variables is the truth for the DSP, presets, USB and the screen, so nothing has to be copied or kept in step.
+- **Redraw only what changed.** Each part of the screen (the status bar, the preset name, each tile, each row, the
+  footswitch bar, a page's panel, each meter) keeps a hash (FNV-1a) of what it last showed. `ui_refresh` runs every
+  50 ms; it works out each part's hash again and draws the part only if the hash moved (`changed()`). A layout change
+  sets `need_full` and everything is drawn again. **Why:** together with the framebuffer's changed bands, this keeps a
+  refresh cheap and the screen free of flicker.
+- **One handler per screen.** `ui_input(turn, press, back)` passes the knob to the handler of what is showing:
+  Settings, the picker, moving a block, the Name page, the preset lists, Home, a scene being picked, the Split view,
+  a value being edited, or a block page. **Why:** each screen's rules stay in one place and can be read on their own.
+- **Knob only.** The Tiny Stomp has no HOME, SYS or SAVE buttons, so the app sets `knob_only`: a hold of the knob is
+  Back, pages get an on-screen Back stop, and Home gets a menu icon. The other pedals can use the same mode.
+- **Fast turning.** While a value is edited, a fast turn moves 3 or 5 steps at a time (Settings: Fast turning).
+  Frequencies, Q and the cuts move in proportion, not in fixed steps, so the whole range is reachable.
+- **Units.** `fmt_value` formats every value by its format (dB, Hz / kHz, ms, %, pan, cents, semitones, lists).
+- **The tuner screen.** `tuner_ui.c` draws the note, the arrows, the cents meter, the strobe and the readout. Each is
+  hashed and drawn on its own like the main UI. The strobe drifts at 8 px/s per cent, so even 0.2 cent shows as
+  movement; it is anti-aliased per pixel so slow drift looks smooth.
+
+## The app: controls, presets and settings
+
+`apps/v7-ui/main.c` and the headers it includes (`blocks.h`, `chain.h`, `fxtypes.h`, `ccmap.h`, `buttons.h`,
+`lights.h`, `expr.h`).
+
+- **One table of parameters.** Every preset parameter is an entry in `keys[]` (its name, a pointer to its value and
+  its range); every setting is one in `skeys[]`. Presets, USB (`<key> <value>`), MIDI CC targets and the status line
+  all work from these tables, and `ctl_set` clamps every value that comes in. **Why:** adding a parameter to the table
+  makes it saveable, settable over USB and mappable to a CC at once. Presets store the names, so older presets load
+  in newer firmware (see Storage).
+- **Settings are saved 1 s after the last change.** **Why:** a turn of the knob is many changes; saving each would
+  wear the flash and stall the main loop.
+- **The main loop.** No RTOS: one loop polls everything. In order, it runs USB, effect-module loading, the link
+  (`link_poll`: an upload's bytes, else a command line; MIDI in), the inputs at 100 Hz (`inputs_poll`: volume knob,
+  expression pedal, footswitches and their lights, module lights, the edit knob, buttons, battery), settings saving,
+  the chain, the pickers and Type rows, the tuner or the UI, and the screen flush. **Why:** the audio interrupt does
+  everything time-critical, and every poller is cheap when nothing changed, so a plain loop is enough and easy to
+  follow.
+- **The audio interrupt's parameters.** `proc()` fills one `dsp_params` (by field name) from the variables for each
+  audio block. Around the chain it does the tuner's crossfade, the looper before or after the chain, the Mixer's
+  Guitar level, the drums, USB recording and playback and Bluetooth audio. **Why:** the DSP gets one consistent snapshot
+  per block, and the main loop can change any variable at any time.
+- **The free chain** (`chain.h`). A fixed chain is the eight blocks in order, each on or off. A free chain holds up to
+  12 blocks in any order: the eight blocks' own instances and their copies (up to three OD/FX, EQ, Mod and Delay, two
+  Reverbs), the Wah and the Split. A copy keeps only its type's knobs (`xk`), mapped from the main block's by `xslot`.
+  **Why:** copies share the main block's rows and DSP code, so a new type works in every copy without extra code.
+- **Type rows** (`fxtypes.h`). An OD/FX, Mod, Delay or Reverb's Type row lists the factory types that are installed,
+  then the installed modules of that kind. A type that isn't on the pedal shows as "Missing" until another is picked.
+  **Why:** the row is a view of the type value that presets hold, so presets keep working when modules come and go.
+- **MIDI CCs** (`ccmap.h`). A global map and the preset's own map, the preset's replacing the global entries for
+  the same CC. A CC drives any key over a range, linear, logarithmic (frequencies, rates, times), rounded (lists) or
+  as a switch. Changes made on the pedal go out as the same CC. MIDI learn takes the next CC for the selected control.
+- **Buttons** (`buttons.h`). Every action (Back, Settings, Save, Tuner, the module buttons...) has a set of buttons. A
+  button that is part of a set of two waits briefly for the rest of the set, so pairs work without slowing single
+  presses. Back and Settings always keep buttons, so the pedal can't be locked out.
+- **Footswitch lights** (`lights.h`). Two-colour LEDs, mixed and dimmed by switching each colour on for part of every
+  8 audio-interrupt ticks (187 Hz, no visible flicker). The colour follows the footswitch mode, the looper's state or
+  the tuner.
+- **Expression pedal** (`expr.h`). Read at 100 Hz, smoothed, calibrated heel to toe with a 3 % dead zone at each end.
+  Two slots, A (volume) and B (the Wah's position), or any control through the CC maps.
+- **USB commands** (`command`). One line in, one line out. Long replies go out in pieces (`out_room`) so they never
+  overflow the stack. A feature's commands live in its header (`cc_usb`, `chain_usb`, `btn_usb`, `fsl_usb`), next to
+  the code they drive.
+
 ## Bluetooth
 
 `drivers/ble.c`. A BLE-MIDI module on LPUART5 at 115200 baud, powered by a GPIO.
