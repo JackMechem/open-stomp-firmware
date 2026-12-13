@@ -2769,6 +2769,23 @@ if "command" in sym and "accept_upload" in sym:
           and cw == 1 and ccw == 0xFFFFFFFF and lite_knob == 0 and rd(sym["vol_ch"]) == 12 and rd(sym["bat_ch"]) == 7
           and gd1 & 0x00018400 == 0x00018400 and gd1 & 0x00BA4000 == 0 and gd2 >> 25 & 1 and ex_on == 0,
           f"{d_(p0, p1)} {d_(p1, p2)} {d_(p2, p3)} {d_(p3, p4)} cw {cw} ccw {ccw:#x} lite {lite_knob} gdir {gd1:#x} {gd2:#x} exp {ex_on}")
+    # build 93: a saved crash record, shown at start, goes away with the Tiny Stomp's own knob press (GPIO1_20), the
+    # Lite's knob pin (GPIO2_24) floating low there (build 92 waited on it for ever: no screen change, no USB)
+    mu.mem_write(BUF2, bytes(64)); call("crash_fill", BUF, 1, BUF2, 0); call("crash_save", BUF)
+    saved_ = struct.unpack_from("<I", bytes(flash[0xF5A000:0xF5A004]))[0]
+    knob_ = {"n": 0}
+    def knob_read(uc, acc, a, size, v, d):                 # GPIO1_DR: released, pressed, then released again
+        knob_["n"] += 1
+        n_ = knob_["n"]
+        wr(G1, 0xFFFFFFFF & ~(1 << 20) if 20 <= n_ < 40 else 0xFFFFFFFF)
+    hk_ = mu.hook_add(UC_HOOK_MEM_READ, knob_read, begin=G1, end=G1 + 3)
+    wr(G2, 0)                                              # (the Lite's knob pin: low, as it floats on the Tiny)
+    call("crash_show_saved")
+    mu.hook_del(hk_)
+    gone_ = struct.unpack_from("<I", bytes(flash[0xF5A000:0xF5A004]))[0]
+    check("app (build 93): on the Tiny Stomp a saved crash record goes away with its own knob press (GPIO1_20), not "
+          "the Lite's pin (low there)", saved_ == 0x3243534F and knob_["n"] >= 40 and gone_ == 0xFFFFFFFF,
+          f"saved {saved_:#x} reads {knob_['n']} after {gone_:#x}")
     # 8n. v62: knob only (the Tiny): Settings shows Menu after Footswitches, not Buttons / Footswitch lights; Home's
     # menu icon (after the preset name) opens the menu; a row picked closes it, then does it; a hold is Back (Home: the
     # menu; a block tile: still moves it); the Name page's hold: Store / Delete letter / Back to the list (on its slot);
