@@ -3744,7 +3744,7 @@ int main(void)
     while ((uint32_t)(DWT_CYCCNT - t0) < 1000u * CYCLES_PER_MS) { main_beat++; usb_task(); }   /* codecs settle, outputs off */
     if (!tiny) GPIO_DR_SET(OUT_EN_PORT) = OUT_EN_BITS;     /* (the Tiny Stomp's outputs: tiny_setup) */
     ui_input(0, 0, 0);                                      /* the first screen, after the start-up screen */
-    ui_footer(-999, 0);
+    ui_footer(0);
     lcd_flush();
 
     uint32_t hz = core_hz(), period = (uint32_t)((uint64_t)BLOCK * hz / 48000u);
@@ -3832,7 +3832,6 @@ int main(void)
                 kv = k;
                 int set = (kv + 1) * 100 / 255;
                 level = volume_curve[set > 100 ? 100 : set];
-                ui_level(set > 100 ? 100 : set);
             }
             exp_poll(ms);                                  /* v60: the expression pedal and its button (expr.h) */
             exp_map_poll();                                /* build 89: Settings > Expression pedal's mapping rows */
@@ -3993,8 +3992,8 @@ int main(void)
             irq_off();          /* (v59h: the guard adds to ovl_pend[1] in the interrupt) */
             ovl_pend[0] = ovl_pend[1]; ovl_pend[1] = 0.0f;
             irq_on();
-            ui_footer(db10(s.peak[0]), (int)((uint64_t)s.dsp_cycles * 1000u / period));
             info_dsp = (int)((uint64_t)s.dsp_cycles * 1000u / period);
+            ui_footer(info_dsp);
             if (info_dsp > info_dsp_max) info_dsp_max = info_dsp;
             info_in_db10 = db10(s.peak[0]);
             info_ovl = s.overloads; info_err = s.errors[0] + s.errors[1];

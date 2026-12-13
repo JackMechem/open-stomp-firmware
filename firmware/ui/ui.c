@@ -86,7 +86,6 @@ static int xret;                 /* the Settings group the page was opened from;
 static int sel;                 /* home: block; page: row (0 = the header card when the block has on/off) */
 static int editing, rtop;
 static int need_full = 1;
-static int level_pct = -1;
 
 #define MODE_LOAD 1
 #define MODE_SAVE 2
@@ -441,6 +440,7 @@ static void meter(int x, int y, int len, int th, int vert, int m, uint16_t bg, i
     }
 }
 static uint32_t mtr_hash(uint32_t h, int m, int len) { return hu(h, (uint32_t)mtr_px(M->lv[m], len) | (uint32_t)mtr_px(M->hold[m], len) << 12); }
+static uint32_t mtr1_hash(int m, int len) { return mtr_hash(H0, m, len) | 1u; }   /* one meter (never 0: drawn) */
 static uint32_t io_hash(int b, int len) { return mtr_hash(mtr_hash(H0, UI_MTR_B(b), len), UI_MTR_B(b) + 1, len) | 1u; }   /* a block's In, Out (never 0) */
 void ui_set_meters(const struct ui_meters *m)
 {
@@ -796,7 +796,7 @@ static uint32_t h_mname;
 static void pname_meter(void)
 {
     meter(12, PMTR_Y, LCD_W - 24, PMTR_H, 0, UI_MTR_OUT, BG, 0);
-    h_mname = mtr_hash(H0, UI_MTR_OUT, LCD_W - 24) | 1u;   /* (never 0: drawn) */
+    h_mname = mtr1_hash(UI_MTR_OUT, LCD_W - 24);
 }
 #define SCN_W (UI_SCENES * 17 + 6)   /* the scenes' room, right of the name */
 static void draw_scenes(void)                              /* v42: the scenes, 1..4, the one in use filled */
@@ -1385,7 +1385,7 @@ static void row_meter(int r)
     if (m < 0 || vis < 0 || vis >= vis_rows()) return;
     int y = row_y0() + vis * ROW_H;
     meter(RM_X, y + 16, RM_W, 3, 0, m, sel == r ? SEL : BG, 0);
-    h_mrow[r & 31] = mtr_hash(H0, m, RM_W) | 1u;
+    h_mrow[r & 31] = mtr1_hash(m, RM_W);
 }
 static void draw_prow(int r)                               /* a control row (r: page row, >= 1 with on/off) */
 {
@@ -2515,6 +2515,7 @@ int ui_footswitch(int dir)
 }
 
 /* Redraw whatever changed (parameters may change from footswitches, knobs, USB or presets). */
+static int changed(uint32_t *seen, uint32_t h) { if (h == *seen) return 0; *seen = h; return 1; }   /* (then: draw it) */
 void ui_refresh(void)
 {
     if (suspended) return;
@@ -2524,49 +2525,38 @@ void ui_refresh(void)
         else need_full = 1;
     }
     if (need_full) { draw_all(); return; }
-    uint32_t h = status_hash();
-    if (h != h_status) { draw_status(); h_status = h; }
+    if (changed(&h_status, status_hash())) draw_status();
     if (mode == MODE_NAME) return;
     if (mode == MODE_SETTINGS) {
-        h = set_hash();
-        if (h != h_info) { draw_settings(); h_info = h; }
+        if (changed(&h_info, set_hash())) draw_settings();
         else settings_rows(0);
         return;
     }
     if (mode == MODE_LOAD || mode == MODE_SAVE) {
-        h = list_hash();
-        if (h != h_list) { draw_list(); h_list = h; }
+        if (changed(&h_list, list_hash())) draw_list();
         return;
     }
     if (mode == MODE_PICK) {
-        h = pick_hash();
-        if (h != h_list) { draw_pick(); h_list = h; }
+        if (changed(&h_list, pick_hash())) draw_pick();
         return;
     }
     if (page < 0) {
         if (layout_sig() != h_ntiles) { draw_all(); return; }   /* v58: another layout */
         fix_sel();
-        h = pname_hash();
-        if (h != h_name) { draw_pname(); h_name = h; }
-        else if (M && (mtr_hash(H0, UI_MTR_OUT, LCD_W - 24) | 1u) != h_mname) pname_meter();   /* build 92 */
+        if (changed(&h_name, pname_hash())) draw_pname();
+        else if (M && mtr1_hash(UI_MTR_OUT, LCD_W - 24) != h_mname) pname_meter();   /* build 92 */
         draw_tiles(0);
-        h = bar_hash();
-        if (h != h_bar) { draw_bar(); h_bar = h; }
+        if (changed(&h_bar, bar_hash())) draw_bar();
         return;
     }
-    h = card_hash();
-    if (h != h_row[0]) { draw_card(); h_row[0] = h; }
+    if (changed(&h_row[0], card_hash())) draw_card();
     else if (card_mtr(page) && card_mhash(page) != h_mcard) card_meters(page);   /* build 92: just the meters */
-    if (has_panel(page)) {
-        h = panel_hash();
-        if (h != h_curve) { draw_panel(); h_curve = h; }
-    }
+    if (has_panel(page) && changed(&h_curve, panel_hash())) draw_panel();
     for (int r = has_on(page) ? 1 : 0; r < rows(page); r++) {
-        h = prow_hash(r);
-        if (h != h_row[r & 31]) { draw_prow(r); h_row[r & 31] = h; }
+        if (changed(&h_row[r & 31], prow_hash(r))) draw_prow(r);
         else {                                             /* build 92: just the meter */
             int m = row_mtr(row_param(page, r));
-            if (m >= 0 && (mtr_hash(H0, m, RM_W) | 1u) != h_mrow[r & 31]) row_meter(r);
+            if (m >= 0 && mtr1_hash(m, RM_W) != h_mrow[r & 31]) row_meter(r);
         }
     }
     static const struct ui_param *shown_list;
@@ -2577,16 +2567,13 @@ void ui_refresh(void)
     }
 }
 
-void ui_footer(int in_db10, int dsp_tenths)
+void ui_footer(int dsp_tenths)
 {
-    (void)in_db10;
     dsp_pct = (dsp_tenths + 5) / 10;
     if (suspended) return;
-    uint32_t h = status_hash();
-    if (h != h_status) { draw_status(); h_status = h; }
+    if (changed(&h_status, status_hash())) draw_status();
 }
 
-void ui_level(int percent) { level_pct = percent; (void)level_pct; }
 
 const char *ui_state(void)
 {
