@@ -459,7 +459,7 @@ static float usb_level, bt_level;
 /* The module's line level: a -20 dB tone at full volume arrives at -28 dB, so +6 dB brings a phone near USB's level */
 #define BT_GAIN 2.0f
 static volatile int bt_audio;                              /* v48c: Bluetooth audio mixed in (module ready, setting on) */
-static volatile float in_gain, rec_gain, play_gain, monitor;   /* Settings (prefs_apply) */
+static volatile float in_gain = 1, rec_gain = 1, play_gain = 1, monitor = 1;   /* Settings (prefs_apply) */
 static volatile int rec_src;
 static volatile int out_st;                                /* build 77: the output is stereo (prefs_apply) */
 static volatile float s_play_knob, s_wrap;
@@ -1949,7 +1949,6 @@ static const char *act_reset(int run)
 }
 
 /* settings the audio interrupt uses, worked out in the main loop */
-static volatile float in_gain = 1, rec_gain = 1, play_gain = 1, monitor = 1;
 static volatile int rec_src = 0;
 static volatile int out_st = 0;
 static float db_gain(float db)                             /* whole dB (no libm) */
@@ -1960,28 +1959,33 @@ static float db_gain(float db)                             /* whole dB (no libm)
     return g;
 }
 static uint16_t fs_tag_rgb(void);                          /* v57: lights.h */
+static void db_follow(const volatile float *db, float *seen, volatile float *gain)   /* a dB setting moved: its gain */
+{
+    if (*db != *seen) { *seen = *db; *gain = db_gain(*seen); }
+}
 __attribute__((noipa)) static void prefs_apply(void)       /* every main-loop pass: cheap, and the UI copies (tests call it) */
 {
-    struct ui_prefs p = {(uint8_t)sidx(&s_name_size), (uint8_t)sidx(&s_tiles), s_bar > 0.5f, s_dsp > 0.5f,
-                         (uint8_t)sidx(&s_battery), msg_ticks_tab[sidx(&s_msg) & 3], (uint8_t)sidx(&s_accel),
-                         sidx(&s_hold) > 0, (uint8_t)sidx(&s_list_load), (uint8_t)sidx(&s_module), s_wrap > 0.5f,
-                         {(uint8_t)fs_job(0), (uint8_t)fs_job(1)}, (uint16_t)(tap_beat ? 60000u / tap_beat : 0u),
-                         /* Home's scene boxes: always (Settings), or once the preset has scenes, one is in use, or a
-                          * footswitch picks them */
-                         (uint8_t)(s_show_scn < 0.5f || fs_job(0) >= FS_SCENE_PREV || fs_job(1) >= FS_SCENE_PREV
-                                   || scenes_in_preset() ? scene_cur + 1 : 0),
-                         (uint8_t)(sidx(&s_fs_mode) + 1), s_list_hold > 0.5f, fs_tag_rgb(), s_edited_word > 0.5f,
-                         (uint8_t)(tiny ? UI_KO_ON | (sidx(&s_ko_menu) != 2 ? UI_KO_ICON : 0) | (sidx(&s_ko_menu) != 1 ? UI_KO_HOLD : 0)
-                                        : 0)};   /* v62: knob only */
+    struct ui_prefs p = {
+        .name_size = (uint8_t)sidx(&s_name_size), .tiles = (uint8_t)sidx(&s_tiles), .show_bar = s_bar > 0.5f,
+        .show_dsp = s_dsp > 0.5f, .battery = (uint8_t)sidx(&s_battery), .msg_ticks = msg_ticks_tab[sidx(&s_msg) & 3],
+        .accel = (uint8_t)sidx(&s_accel), .hold_move = sidx(&s_hold) > 0, .list_load = (uint8_t)sidx(&s_list_load),
+        .module_toggle = (uint8_t)sidx(&s_module), .wrap = s_wrap > 0.5f, .fs = {(uint8_t)fs_job(0), (uint8_t)fs_job(1)},
+        .bpm = (uint16_t)(tap_beat ? 60000u / tap_beat : 0u),
+        /* Home's scene boxes: always (Settings), or once the preset has scenes, one is in use, or a footswitch picks them */
+        .scene = (uint8_t)(s_show_scn < 0.5f || fs_job(0) >= FS_SCENE_PREV || fs_job(1) >= FS_SCENE_PREV
+                           || scenes_in_preset() ? scene_cur + 1 : 0),
+        .fs_mode = (uint8_t)(sidx(&s_fs_mode) + 1), .list_hold = s_list_hold > 0.5f, .fs_tag_bg = fs_tag_rgb(),
+        .edited_word = s_edited_word > 0.5f,
+        .knob_only = (uint8_t)(tiny ? UI_KO_ON | (sidx(&s_ko_menu) != 2 ? UI_KO_ICON : 0) | (sidx(&s_ko_menu) != 1 ? UI_KO_HOLD : 0)
+                                    : 0),          /* v62: the Tiny Stomp */
+    };
     ui_set_prefs(&p);
-    static float t_in = 0, t_rec = 0;
-    if (s_in_trim != t_in) { t_in = s_in_trim; in_gain = db_gain(t_in); }
-    if (s_rec_db != t_rec) { t_rec = s_rec_db; rec_gain = db_gain(t_rec); }
-    static float t_loop = 0;
-    if (s_loop_level != t_loop) { t_loop = s_loop_level; loop_gain = db_gain(t_loop); }
+    static float t_in = 0, t_rec = 0, t_loop = 0, t_dr = 1e9f;   /* (the dB settings as their gains last were) */
+    db_follow(&s_in_trim, &t_in, &in_gain);
+    db_follow(&s_rec_db, &t_rec, &rec_gain);
+    db_follow(&s_loop_level, &t_loop, &loop_gain);
     LP.after_rec_dub = s_loop_after > 0.5f;
-    static float t_dr = 1e9f;                              /* v51: the drums */
-    if (s_dr_level != t_dr) { t_dr = s_dr_level; dr_gain = db_gain(t_dr); }
+    db_follow(&s_dr_level, &t_dr, &dr_gain);               /* v51: the drums */
     DR.pat = sidx(&s_dr_pat);
     /* one tempo, when Tempo follows tap: a tap (or MIDI clock) moves the Tempo setting; the setting moved (Settings,
      * USB) moves the tap tempo (not the delay's time: that is the preset's until the next tap) */
