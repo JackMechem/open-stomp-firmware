@@ -39,7 +39,7 @@ build/tuner_check: tuner_check.cpp ../dsp/tuner.cpp ../dsp/tuner.h ../dsp/os_mat
 	$(CXX) -O2 -g -std=c++17 -Wall -Wextra -Werror -I../dsp tuner_check.cpp ../dsp/tuner.cpp -o $@
 build/cab_check: cab_check.cpp $(filter-out build/main.o,$(OBJ))
 	$(CXX) $(FLAGS) -std=c++17 -Wall -Wextra $^ -lm -o $@
-build/fx_check: fx_check.cpp ../dsp/fx_types.h ../dsp/os_fx.h
+build/fx_check: fx_check.cpp fx_v33.h ../dsp/fx_types.h ../dsp/os_fx.h
 	@mkdir -p build
 	$(CXX) $(FLAGS) -std=c++17 -Wall -Wextra fx_check.cpp -lm -o $@
 build/eq_check: eq_check.cpp ../dsp/eq_design.h ../dsp/os_fx.h $(filter-out build/main.o,$(OBJ))
