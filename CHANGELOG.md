@@ -8,6 +8,13 @@ New features come out first in betas: pre-releases like `1.1.0-beta.1`, for tryi
 [Betas](https://open-stomp.dev/firmware/install#betas)). This page lists what each stable version brings, and under
 **Betas** what came in which beta.
 
+## [Unreleased]
+
+### Fixed
+
+- USB command `ui cw` / `ui ccw` without a count turns the knob one step again. It turned it by none, so the turn
+  buttons on the Manager's Screen page did nothing ([Manager #56](https://github.com/JackMechem/open-stomp-manager/issues/56)).
+
 ## [1.1.1] - 2026-12-12
 
 Build 95. A fix for the Tiny Stomp.
