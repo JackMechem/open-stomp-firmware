@@ -3101,6 +3101,7 @@ static void crash_draw(const struct crash_rec *r, const char *l1, const char *l2
     static const char *const nm[] = {"PC   ", "LR   ", "xPSR ", "CFSR ", "HFSR ", "BFAR ", "MMFAR", "ICSR "};
     uint32_t v[8] = {r->frame[6], r->frame[5], r->frame[7], r->cfsr, r->hfsr, r->bfar, r->mmfar, r->icsr};
     uint16_t red = RGB565(255, 80, 60), wh = RGB565(236, 236, 236), bg = RGB565(12, 14, 18);
+    int changed = r->code_bad && r->code_bad != ~0u;       /* the code in ITCM differs from the flash's (~0: not checked) */
     lcd_fill(0, 0, LCD_W, LCD_H, bg);
     char b[48], *o = put(b, r->kind ? "HANG  in exception " : "CRASH  exception ");
     o = fmt_u(o, r->exc);
@@ -3119,14 +3120,14 @@ static void crash_draw(const struct crash_rec *r, const char *l1, const char *l2
     o = put(o, " play "); o = fmt_u(o, r->ua_play); o = put(o, " fifo "); fmt_u(o, r->ua_fifo);
     lcd_text(4, 22 + 18 * 5, b, wh, bg, 1);
     o = put(b, "build "); o = fmt_u(o, r->build); o = put(o, "  code ");
-    if (r->code_bad && r->code_bad != ~0u) { o = put(o, "CHANGED: "); o = fmt_u(o, r->code_bad); put(o, " words"); }
+    if (changed) { o = put(o, "CHANGED: "); o = fmt_u(o, r->code_bad); put(o, " words"); }
     else {                                                 /* (room for the DSP load: issue #34) */
         o = put(o, r->code_bad ? "not checked" : "intact");
         if (r->dsp10 <= 1000u) { o = put(o, "  dsp "); o = fmt_u(o, (r->dsp10 + 5u) / 10u); put(o, "%"); }   /* (an
                                                               older record: none) */
     }
-    lcd_text(4, 22 + 18 * 6, b, r->code_bad && r->code_bad != ~0u ? red : wh, bg, 1);
-    if (r->code_bad && r->code_bad != ~0u) {
+    lcd_text(4, 22 + 18 * 6, b, changed ? red : wh, bg, 1);
+    if (changed) {
         o = fmt_hex(b, r->code_first); o = put(o, ".."); fmt_hex(o, r->code_last);
         lcd_text(4, 22 + 18 * 7, b, wh, bg, 1);
         o = put(b, "is "); o = fmt_hex(o, r->code_got); o = put(o, " was "); fmt_hex(o, r->code_want);
