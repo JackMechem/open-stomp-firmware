@@ -47,7 +47,7 @@ arising from its use. If you are not comfortable with that, don't install it.
 ### Entering update mode
 
 1. Connect the pedal to the computer with the USB cable, and switch it off.
-2. **Hold both footswitches**, and switch the pedal on (the Dual Stomp Lite has no battery: plugging the cable in also powers it on).
+2. **Hold both footswitches**, and switch the pedal on.
 3. Keep holding them for a second or two after it is on.
 
 The screen shows the update screen, not Open Stomp. **The USB cable must be plugged in at power-on**: on the Dual
