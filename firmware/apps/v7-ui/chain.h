@@ -348,3 +348,54 @@ __attribute__((noipa)) static void chain_poll(void)
         ui_message(m, "");
     }
 }
+
+/* USB: chain [free|fixed|clear|empty] [names]: read or set the order (the names: chain_name, in order) */
+static char *chain_usb(char *o, const char *q)
+{
+    while (*q == ' ') q++;
+    if (word(q, "free") || word(q, "fixed")) {         /* v58: convert (as Settings > Chain) */
+        if ((q[1] == 'r') != (chain_free > 0.5f)) act_chain(1);
+        q = "";
+    } else if (word(q, "clear")) { act_chain_clear(1); q = ""; }
+    else if (word(q, "empty") && chain_free > 0.5f) {  /* (the same, as a list) */
+        for (int b = 0; b < NINST; b++) chain_pos[b] = -1.0f;
+        chain_normalize(); names_update(); q = "";
+    }
+    int8_t ord[NINST];
+    int wah = 0;                                       /* v60f: a fixed chain holding the Wah: it may be named */
+    if (chain_free < 0.5f) for (int k = 0; k < chain_len; k++) wah |= chain_list[k] == WAH_I;
+    int n = 0, max = chain_free > 0.5f ? DSP_CHAIN : DSP_BLOCKS + wah, lim = chain_free > 0.5f || wah ? NINST : DSP_BLOCKS;
+    uint32_t seen = 0;
+    while (n >= 0 && *q) {
+        while (*q == ' ' || *q == ',') q++;
+        if (!*q) break;
+        int b = -1;
+        for (int k = 0; k < lim && b < 0; k++) {
+            const char *a = chain_name[k], *t = q;
+            while (*a && *a == *t) { a++; t++; }
+            if (!*a && (*t == 0 || *t == ' ' || *t == ',')) { b = k; q = t; }
+        }
+        if (b < 0 || n >= max || (seen >> b & 1u) || (chain_free < 0.5f && b >= DSP_BLOCKS && b != WAH_I)) n = -1;
+        else { seen |= 1u << b; ord[n++] = (int8_t)b; }
+    }
+    int named = (int)(seen >> WAH_I & 1u);
+    if (n < 0 || (chain_free < 0.5f && n != 0 && n != DSP_BLOCKS + named)) {
+        o = put(o, chain_free > 0.5f ? "err chain: up to 12 different blocks (gate drive amp cab eq mod delay rev, drive2 drive3 eq2 eq3 mod2 mod3 delay2 delay3 rev2, wah)"
+                   : wah ? "err chain: all 8 of gate drive amp cab eq mod delay rev, once each (and wah, if you like)"
+                         : "err chain: all 8 of gate drive amp cab eq mod delay rev, once each");
+        return o;
+    }
+    if (n) {
+        if (chain_free > 0.5f) for (int b = 0; b < NINST; b++) if (!(seen >> b & 1u)) chain_pos[b] = -1.0f;
+        int wk = -1;                                   /* v60f: the eight alone: the Wah keeps its place */
+        if (wah && !named) for (int k = 0; k < chain_len; k++) if (chain_list[k] == WAH_I) wk = k;
+        for (int k = 0, p = 0; k < n; k++, p++) { if (p == wk) p++; chain_pos[ord[k]] = (float)p; }
+        if (wk >= 0) chain_pos[WAH_I] = (float)wk;
+        chain_normalize();
+        names_update();
+    }
+    o = put(o, n ? "ok chain " : "chain ");
+    o = put(o, chain_free > 0.5f ? "free" : "fixed");
+    for (int k = 0; k < chain_len; k++) { *o++ = k ? ',' : ' '; o = put(o, chain_name[chain_list[k]]); }
+    return o;
+}

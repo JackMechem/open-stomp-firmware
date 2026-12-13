@@ -2230,6 +2230,10 @@ static void midi_send(uint8_t st, uint8_t d1, uint8_t d2)  /* a channel message 
     if (usb_midi_write(p)) midi_tx++;
     ble_send(p + 1, (st & 0xF0) == 0xC0 ? 2 : 3);       /* v47: Bluetooth too, while a device is connected */
 }
+/* USB / Bluetooth replies (command): a long one goes out in pieces, one line still (v71b): out_room flushes buf (the
+ * reply so far) when o nears its end, and returns where to go on */
+#define CMD_BUF 3072
+static char *out_room(char *buf, char *o) { if (o > buf + CMD_BUF - 160) { out_write(buf); return buf; } return o; }
 #include "ccmap.h"                                         /* v55: assignable MIDI CCs */
 
 static SDRAM_KEYS float ctl_last[NKEYS];
@@ -2430,10 +2434,10 @@ __attribute__((noipa)) static char *meters_status(char *o)
 
 __attribute__((noinline)) static void command(const char *c)
 {
-    char buf[3072], *o = buf;                             /* (long replies go out in pieces: ROOM) */
+    char buf[CMD_BUF], *o = buf;                          /* (long replies go out in pieces: ROOM) */
     /* v71b: a long line is sent in pieces, one line still: "help" (3074 bytes) ran past buf, and "settings" (2.4 KB,
      * and 16 more for each "(not saved yet)") did after a restore: over the stack. USB and Bluetooth join the pieces. */
-#define ROOM() do { if (o > buf + sizeof buf - 160) { out_write(buf); o = buf; } } while (0)
+#define ROOM() (o = out_room(buf, o))
     const char *r;
     float v;
     for (unsigned i = 0; i < NKEYS; i++)
@@ -2595,57 +2599,7 @@ __attribute__((noinline)) static void command(const char *c)
         o = btn_usb(o, *r ? r + 1 : r);
         goto done;
     }
-    if ((r = word(c, "cc"))) {                           /* v55: the CC maps (ccmap.h) */
-        const char *a = *r ? r + 1 : r, *q;
-        char tk[6][20];                                    /* the words after "cc" */
-        int nt = 0;
-        for (q = a; *q && nt < 6;) {
-            while (*q == ' ') q++;
-            if (!*q) break;
-            int l = 0;
-            while (*q && *q != ' ') { if (l < 19) tk[nt][l++] = *q; q++; }
-            tk[nt++][l] = 0;
-        }
-        float f1 = -1, f2 = 0, f3 = 100;
-        int pre = nt > 1 && keyeq(tk[1], "p"), map_ok = nt > 1 && (pre || keyeq(tk[1], "g"));
-        if (!nt || keyeq(tk[0], "list")) {                 /* cc n=<g>/<p> g,<cc>,<target>,<lo>,<hi> ... p,... */
-            o = put(o, "cc n="); o = fmt_u(o, (uint32_t)nccg); *o++ = '/'; o = fmt_u(o, (uint32_t)nccp);
-            for (int m = 0; m < 2; m++)
-                for (int i = 0, n = m ? nccp : nccg; i < n; i++) {
-                    const struct ccent *e = m ? &ccp[i] : &ccg[i];
-                    ROOM();
-                    o = put(o, m ? " p," : " g,"); o = fmt_u(o, e->cc); *o++ = ',';
-                    o = put(o, e->t < 0 ? "none" : cc_tname(e->t)); *o++ = ',';
-                    o = fmt_u(o, e->lo); *o++ = ','; o = fmt_u(o, e->hi);
-                }
-        } else if (keyeq(tk[0], "targets")) {              /* every name a CC may drive */
-            o = put(o, "cc targets");
-            for (int t = 0; t < CC_NT; t++) if (cc_tok(t)) { ROOM(); *o++ = ' '; o = put(o, cc_tname(t)); }
-        } else if (keyeq(tk[0], "set") && map_ok && nt >= 4 && parse_float(tk[2], &f1) && f1 >= 0 && f1 <= EXP_CC + 1
-                   && (nt < 6 || (parse_float(tk[4], &f2) && parse_float(tk[5], &f3)))) {
-            int t = keyeq(tk[3], "none") ? -1 : cc_target_named(tk[3]);
-            int lo = f2 < 0 ? 0 : f2 > 100 ? 100 : (int)(f2 + 0.5f), hi = f3 < 0 ? 0 : f3 > 100 ? 100 : (int)(f3 + 0.5f);
-            if (t == -1 && !keyeq(tk[3], "none")) o = put(o, "err cc: no such target (cc targets)");
-            else if (pre && preset_cur < 0) o = put(o, "err cc: no preset loaded");
-            else if (cc_put(pre, (int)f1, t, lo, hi)) o = put(o, "err cc: the map is full");
-            else o = put(o, "ok cc set");
-        } else if (keyeq(tk[0], "del") && map_ok && nt >= 3 && parse_float(tk[2], &f1)) {
-            int t = nt >= 4 ? (keyeq(tk[3], "none") ? -1 : cc_target_named(tk[3])) : -2;
-            o = put(o, "ok cc del "); o = fmt_u(o, (uint32_t)cc_del(pre, (int)f1, t));
-        } else if (keyeq(tk[0], "clear") && map_ok) {
-            if (pre) { nccp = 0; cc_changed(1); } else cc_settings_reset();
-            o = put(o, "ok cc clear");
-        } else if (keyeq(tk[0], "learn") && nt > 1 && (keyeq(tk[1], "a") || keyeq(tk[1], "b") || keyeq(tk[1], "exp_off"))) {
-            exp_learn_arm(keyeq(tk[1], "a") ? 1 : keyeq(tk[1], "b") ? 2 : 0);   /* build 89: cc learn a|b|exp_off */
-            o = put(o, "ok cc learn "); o = put(o, tk[1]);
-        } else if (keyeq(tk[0], "learn")) {                /* cc learn [on|off] */
-            cc_learn_on = nt > 1 ? keyeq(tk[1], "on") : !cc_learn_on;
-            cc_learn_ms = main_ms;
-            o = put(o, cc_learn_on ? "ok cc learn on" : "ok cc learn off");
-        } else o = put(o, "? cc [list] | cc targets | cc set g|p <cc (128 / 129: expression A / B)> <target|none> [lo% hi%] | cc del g|p <cc> [target] | "
-                          "cc clear g|p | cc learn [on|off|a|b|exp_off]");
-        goto done;
-    }
+    if ((r = word(c, "cc"))) { o = cc_usb(buf, o, *r ? r + 1 : r); goto done; }   /* v55: the CC maps (ccmap.h) */
     if ((r = word(c, "scene"))) {                        /* scene 1..4 | scene next|prev (v42) */
         const char *a = *r ? r + 1 : r;
         int sc = word(a, "next") ? ctl_scene_go(0, 1, SRC_USB) : word(a, "prev") ? ctl_scene_go(0, -1, SRC_USB)
@@ -2803,55 +2757,7 @@ __attribute__((noinline)) static void command(const char *c)
         }
         goto done;
     }
-    if ((r = word(c, "chain"))) {                          /* chain [names]: read or set the order (v58: free chains) */
-        const char *q = r;
-        while (*q == ' ') q++;
-        if (word(q, "free") || word(q, "fixed")) {         /* v58: convert (as Settings > Chain) */
-            if ((q[1] == 'r') != (chain_free > 0.5f)) act_chain(1);
-            q = "";
-        } else if (word(q, "clear")) { act_chain_clear(1); q = ""; }
-        else if (word(q, "empty") && chain_free > 0.5f) {  /* (the same, as a list) */
-            for (int b = 0; b < NINST; b++) chain_pos[b] = -1.0f;
-            chain_normalize(); names_update(); q = "";
-        }
-        int8_t ord[NINST];
-        int wah = 0;                                       /* v60f: a fixed chain holding the Wah: it may be named */
-        if (chain_free < 0.5f) for (int k = 0; k < chain_len; k++) wah |= chain_list[k] == WAH_I;
-        int n = 0, max = chain_free > 0.5f ? DSP_CHAIN : DSP_BLOCKS + wah, lim = chain_free > 0.5f || wah ? NINST : DSP_BLOCKS;
-        uint32_t seen = 0;
-        while (n >= 0 && *q) {
-            while (*q == ' ' || *q == ',') q++;
-            if (!*q) break;
-            int b = -1;
-            for (int k = 0; k < lim && b < 0; k++) {
-                const char *a = chain_name[k], *t = q;
-                while (*a && *a == *t) { a++; t++; }
-                if (!*a && (*t == 0 || *t == ' ' || *t == ',')) { b = k; q = t; }
-            }
-            if (b < 0 || n >= max || (seen >> b & 1u) || (chain_free < 0.5f && b >= DSP_BLOCKS && b != WAH_I)) n = -1;
-            else { seen |= 1u << b; ord[n++] = (int8_t)b; }
-        }
-        int named = (int)(seen >> WAH_I & 1u);
-        if (n < 0 || (chain_free < 0.5f && n != 0 && n != DSP_BLOCKS + named)) {
-            o = put(o, chain_free > 0.5f ? "err chain: up to 12 different blocks (gate drive amp cab eq mod delay rev, drive2 drive3 eq2 eq3 mod2 mod3 delay2 delay3 rev2, wah)"
-                       : wah ? "err chain: all 8 of gate drive amp cab eq mod delay rev, once each (and wah, if you like)"
-                             : "err chain: all 8 of gate drive amp cab eq mod delay rev, once each");
-            goto done;
-        }
-        if (n) {
-            if (chain_free > 0.5f) for (int b = 0; b < NINST; b++) if (!(seen >> b & 1u)) chain_pos[b] = -1.0f;
-            int wk = -1;                                   /* v60f: the eight alone: the Wah keeps its place */
-            if (wah && !named) for (int k = 0; k < chain_len; k++) if (chain_list[k] == WAH_I) wk = k;
-            for (int k = 0, p = 0; k < n; k++, p++) { if (p == wk) p++; chain_pos[ord[k]] = (float)p; }
-            if (wk >= 0) chain_pos[WAH_I] = (float)wk;
-            chain_normalize();
-            names_update();
-        }
-        o = put(o, n ? "ok chain " : "chain ");
-        o = put(o, chain_free > 0.5f ? "free" : "fixed");
-        for (int k = 0; k < chain_len; k++) { *o++ = k ? ',' : ' '; o = put(o, chain_name[chain_list[k]]); }
-        goto done;
-    }
+    if ((r = word(c, "chain"))) { o = chain_usb(o, r); goto done; }   /* v58: free chains (chain.h) */
     if (word(c, "presets")) {                              /* list: "NN name" or "NN (empty)" */
         presets_scan();
         for (int i = 0; i < PRESET_COUNT; i++) {
