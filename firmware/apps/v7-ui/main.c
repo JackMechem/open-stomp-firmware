@@ -805,7 +805,7 @@ static uint32_t bt_ms(int i, uint32_t now_ms)          /* when button i was last
 }
 
 /* ---- helpers --------------------------------------------------------------------------------- */
-static char *put(char *o, const char *s) { while (*s) *o++ = *s++; *o = 0; return o; }
+static char *put(char *o, const char *s) { return ui_put(o, s); }   /* (ui.c's: one copy in the image) */
 
 /* v66: `n` bytes (at most 1536, a multiple of 3 but for the last piece) as base64 into `buf`, then out ('fb', 'flashread') */
 static void b64_out(char *buf, const uint8_t *src, uint32_t n)
@@ -827,14 +827,7 @@ static uint32_t crc_more(uint32_t c, const uint8_t *p, uint32_t n)
     while (n--) { c ^= *p++; for (int k = 0; k < 8; k++) c = (c >> 1) ^ (0xEDB88320u & -(c & 1u)); }
     return c;
 }
-static char *fmt_u(char *o, uint32_t v)
-{
-    char t[11]; int n = 0;
-    do { t[n++] = (char)('0' + v % 10); v /= 10; } while (v);
-    while (n) *o++ = t[--n];
-    *o = 0;
-    return o;
-}
+static char *fmt_u(char *o, uint32_t v) { return ui_put_u(o, v); }
 static char *fmt_fix(char *o, int32_t v, int dec)
 {
     if (v < 0) { *o++ = '-'; v = -v; }
