@@ -222,6 +222,7 @@ static void fmt_value(char *o, const struct ui_param *p, float v)
 }
 
 static int is_on(int b) { return !B[b].on || *B[b].on > 0.5f; }
+static void flip(volatile float *v) { *v = *v > 0.5f ? 0.0f : 1.0f; }   /* an on / off value: the other way */
 static int kindof(int b) { return B[b].kind ? B[b].kind - 1 : b; }
 static uint16_t bcol(int b) { int t = kindof(b); return t < 8 && T.block[t] ? T.block[t] : B[b].color ? B[b].color : ACCENT; }
 static float log2_(float x)                               /* ~0.01 accurate: enough for a bar */
@@ -1868,7 +1869,8 @@ static void list_open(int m)
     need_full = 1;
     draw_all();
 }
-static void list_close(void) { mode = 0; page = -1; editing = 0; need_full = 1; draw_all(); }
+static void to_home(void) { mode = 0; page = -1; editing = 0; need_full = 1; }   /* Home, as it was (sel kept) */
+static void list_close(void) { to_home(); draw_all(); }
 static void list_move(int turn)
 {
     lsel += turn;
@@ -1998,7 +2000,7 @@ static void move_turn(int turn)
     }
 }
 static float move_from[UI_MAXB], move_row[UI_MAXB];
-static void move_done(void) { mode = 0; page = -1; editing = 0; need_full = 1; draw_all(); }
+static void move_done(void) { to_home(); draw_all(); }
 static void move_cancel(void)
 {
     for (int b = 0; b < NI; b++) { POS[b] = move_from[b]; if (CH.row) CH.row[b] = move_row[b]; }
@@ -2071,7 +2073,7 @@ static void settings_input(int turn, int press, int back)
     const struct ui_param *p = s_param(ssel);
     if (p->readonly) return;
     if (p->fmt == UI_ACTION) run_action(p);
-    else if (p->fmt == UI_ONOFF) *p->v = *p->v > 0.5f ? 0.0f : 1.0f;
+    else if (p->fmt == UI_ONOFF) flip(p->v);
     else if (p->fmt == UI_LIST && !PF.list_hold) pick_open(p, MODE_SETTINGS);   /* v43: a press opens the list */
     else sedit = 1;
 }
@@ -2194,9 +2196,9 @@ static int page_input(int turn, int press)
             draw_all();
             return 1;
         }
-        if (pi < 0) *B[page].on = is_on(page) ? 0.0f : 1.0f;
+        if (pi < 0) flip(B[page].on);
         else if (PRM(page)[pi].readonly) { }
-        else if (PRM(page)[pi].fmt == UI_ONOFF) *PRM(page)[pi].v = *PRM(page)[pi].v > 0.5f ? 0.0f : 1.0f;
+        else if (PRM(page)[pi].fmt == UI_ONOFF) flip(PRM(page)[pi].v);
         else if (PRM(page)[pi].fmt == UI_LIST && !PF.list_hold) { pick_open(&PRM(page)[pi], mode); need_full = 1; }   /* v43 */
         else editing = 1;
     }
@@ -2257,13 +2259,13 @@ void ui_page_button(const struct ui_block *b)
     if (mode == MODE_NAME || !b) return;                    /* don't lose a name being typed */
     if (mode == MODE_PICK) pick_close();
     if (PF.module_toggle && b->on) {
-        *b->on = *b->on > 0.5f ? 0.0f : 1.0f;
+        flip(b->on);
         message(b->name, *b->on > 0.5f ? " on" : " off");
         ui_refresh();
         return;
     }
     if (page == XP && mode == 0 && BB[XP].on == b->on && !editing) {   /* on its page: on / off */
-        if (b->on) *b->on = *b->on > 0.5f ? 0.0f : 1.0f;
+        if (b->on) flip(b->on);
         ui_refresh();
         return;
     }
@@ -2321,14 +2323,14 @@ void ui_page_chord(const struct ui_block *b, int start)   /* v52: the Looper / D
     if (!b || !b->on) return;
     int on = *b->on > 0.5f;
     if (suspended || mode == MODE_NAME) {                  /* (the tuner, a name being typed: just switch it) */
-        *b->on = on ? 0.0f : 1.0f;
+        flip(b->on);
         message(b->name, on ? " off" : " on");
         ui_refresh();
         return;
     }
     if (mode == MODE_PICK) pick_close();
     if (page == XP && mode == 0 && BB[XP].on == b->on) {   /* on its page: on / off */
-        *b->on = on ? 0.0f : 1.0f;
+        flip(b->on);
         editing = 0;
         ui_refresh();
         return;
@@ -2348,7 +2350,7 @@ void ui_block_button(int b, const char *name)
         int list[UI_MAXB], n = 0, cur = -1;
         for (int k = 0; k < NI; k++) { int i = at(k); if (i >= 0 && kindof(i) == b) { if (i == page) cur = n; list[n++] = i; } }
         if (!n) {
-            if (mode) { mode = 0; page = -1; editing = 0; need_full = 1; }
+            if (mode) to_home();
             message(name, CH.free ? ": not in the chain" : ": not built yet");
             if (need_full) draw_all();
             return;
@@ -2361,12 +2363,12 @@ void ui_block_button(int b, const char *name)
         b = cur >= 0 ? list[cur] : list[0];
     }
     if (PF.module_toggle && b >= 0 && b < NI && !placeholder(b) && B[b].on) {   /* just switch it */
-        *B[b].on = is_on(b) ? 0.0f : 1.0f;
+        flip(B[b].on);
         message(B[b].name, is_on(b) ? " on" : " off");
         ui_refresh();
         return;
     }
-    if (mode) { mode = 0; page = -1; editing = 0; need_full = 1; }
+    if (mode) to_home();
     if (b < 0 || b >= NI || placeholder(b)) {
         if (page < 0 && b >= 0 && b < NI) { sel = b; on_preset = 0; }
         not_built(name);
@@ -2374,7 +2376,7 @@ void ui_block_button(int b, const char *name)
         return;
     }
     if (page == b && !editing) {
-        if (B[b].on) *B[b].on = is_on(b) ? 0.0f : 1.0f;
+        if (B[b].on) flip(B[b].on);
         ui_refresh();
         return;
     }
