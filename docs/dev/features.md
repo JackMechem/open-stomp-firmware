@@ -152,6 +152,80 @@ the main loop so the pedal stays controllable. The fade-in avoids a click when t
 - **Statistics.** Peaks, errors, starved frames, the DSP's cycles and overloads are counted (`audio_take`) for the
   status line and the Manager's diagnostics.
 
+## The sound: the DSP chain
+
+`dsp/os_dsp.cpp` (the chain), `dsp/fx_types.h` and `dsp/od_fx.h` (the effect types), `dsp/fx_engine.h` (a type as
+an engine), `dsp/nam_a2.cpp`, `dsp/nam_light.cpp`, `dsp/ir_conv.cpp`. Everything under `dsp/` is
+hardware-independent: the same code runs on the pedal, in the desktop harness and in the browser demo.
+
+- **One block every 0.67 ms.** The chain runs on 32 samples at a time, in floats, with no allocation. **Why:** small
+  blocks keep latency low; floats keep the algorithms readable; no allocation means nothing can fail at run time.
+- **Every control glides.** Knobs, on/off switches and levels are read once a block and smoothed inside it, so the
+  UI, MIDI or USB may change any parameter at any moment without a click. On/off switches are floats (0 or 1) so
+  every control goes through the same path.
+- **Order changes duck.** A new block order (or a new free chain, or the Mono/Stereo output switch) fades the chain's
+  input and output out over 8 ms, switches while silent, then fades back. **Why:** moving a block while sound is
+  inside it would click; ducking costs 16 ms of near-silence only when the order changes.
+- **The free chain.** Up to 12 instances in any order, including copies of OD/FX, EQ, Mod, Delay and Reverb, a Wah
+  and a Split. A block that leaves the chain gives its engine up and comes back from silence.
+- **Split and Merge.** After a Split, the next blocks are marked row A or row B. Both rows start from the same
+  signal; the Merge mixes them with a level and a balance-style pan each. **Why balance-style pans:** with A hard
+  left and B hard right, each side hears its row exactly as it is.
+- **Stereo output.** The chain starts mono. A stereo effect makes it stereo from there; a mono block after it plays
+  the mix of the two sides. Where a block changes between mono and stereo, the width glides over 10 ms. With the
+  Mono output setting the chain runs exactly as it did before stereo existed, sample for sample. **Why:** stereo was
+  added without changing anyone's mono sound.
+- **Type changes fade.** Changing an effect's type fades the old engine out over 8 ms, then asks for the new one,
+  which comes in from silence (Mod, Delay, Reverb) or from the clean signal (OD/FX). **Why:** a new engine starts
+  with empty lines and filters; jumping to it would click.
+- **Every effect type is an engine.** `fx_engine.h` wraps each type in the same small interface (`start`, `process`).
+  On the pedal each engine is a module (see [Effect modules](#effect-modules)); on the desktop the same code is
+  compiled in (`fx_host_builtin.cpp`). **Why:** one source, so the pedal and the desktop sound the same, and the
+  `ONLY` template parameter builds just one type's code into each module.
+- **Tails at a preset change.** Delay and reverb tails ring out into the new preset by default; Settings can cut them
+  or keep the older behaviour (issue #1).
+- **Off blocks cost nothing.** A block that is off and has faded out (or whose tail is below -100 dB) skips its
+  processing. **Why:** the DSP budget is shared by the whole chain; an idle delay or EQ still cost about 0.5–0.7 % of
+  it each, every block.
+- **The safety limiter.** The last stage, after the output level and the global EQ, is a peak limiter at -1 dBFS,
+  linked across the two sides. It is transparent below that level and only catches mistakes (a runaway feedback
+  loop, a very loud model).
+- **The NAM amp.** `nam_a2.cpp` runs the A2-Lite part of a NAM model: one WaveNet layer array. The weights and the
+  layer history share one fixed arena; four samples share each tap's weights in registers. It is checked against
+  NeuralAmpModelerCore's output (`harness/nam_check`). **Why A2-Lite:** it is what fits in about half of the CPU.
+- **The Light amp.** `nam_light.cpp` is a cheap stand-in fitted to the loaded model on a computer
+  (`tools/namlight.py`): a 512-tap filter, a curve, another 512-tap filter, at about a quarter of the model's cost.
+  It lives in the memory the model leaves free. Native and Light crossfade over 20 ms.
+- **The cab.** `ir_conv.cpp` convolves with the IR by uniformly partitioned overlap-save: 32-sample partitions, a
+  64-point FFT, no latency beyond the block. Leading silence in an IR is trimmed at load. The Length setting uses
+  only the first part of the IR and fades its last 32 samples with a half cosine.
+- **Bit-exact refactors.** `tests/dsp_exact.sh` builds the chain from a git revision and from the working tree and
+  compares their output byte for byte, so a cleanup can prove it changed nothing (see the cleanup cycle).
+
+### The tuner
+
+`dsp/tuner.cpp`. The audio interrupt only filters and stores the dry input; the main loop analyses the newest 85 ms
+about every 10 ms, in three stages:
+
+1. the level, and a new attack (which restarts the history);
+2. the coarse period at 12 kHz, by McLeod's normalised square difference function: the first strong peak, so a
+   period twice too long is never taken (no octave errors);
+3. the fine period at 48 kHz on the fundamental alone (low-passed at 1.3 x the pitch), refined at several multiples
+   of the period to well under 0.1 cent.
+
+The reading changes note only past ±60 cents (twice in a row) or after a new attack; the cents glide; the note is
+held for 1.5 s after it stops. **Why the fine stage filters:** stiff strings (a bass's especially) have sharp upper
+partials that pull the measured period sharp by several cents and drift as they die away.
+
+### The looper and the drums
+
+- **Looper** (`dsp/looper.c`): one mono loop in two 16-bit buffers in SDRAM, with one level of undo / redo. An overdub
+  writes the loop plus the input into the other buffer for one lap, then the buffers swap: undo swaps back. A press
+  that starts an overdub and is then held (undo) keeps what the overdub's start wrote over, so it can be put back.
+- **Drums** (`dsp/drums.c`): five synthesised voices (kick, snare, two hi-hats, rim) of a few operations a sample,
+  playing patterns written as text (`X` accent, `x` hit, `o` ghost, `.` rest). **Why synthesised:** samples would
+  take flash and RAM; a few oscillators and noise take neither.
+
 ## The screen
 
 `drivers/lcd.c`, `drivers/lcd_text.c`. ST7789V 320 x 240 on the SEMC bus.
