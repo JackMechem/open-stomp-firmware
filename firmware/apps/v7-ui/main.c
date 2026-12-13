@@ -2990,8 +2990,9 @@ __attribute__((noinline)) static void command(const char *c)
     if ((r = word(c, "crashtest"))) {                     /* build 93: test the crash / hang screens on purpose. hang:
                                                              the main loop stops (the hang watch shows and saves it
                                                              after 2 s); fault: an undefined instruction (the fault handler) */
-        if (word(r, "hang")) { out_write("ok crashtest hang\r\n"); for (;;) { } }
-        if (word(r, "fault")) { out_write("ok crashtest fault\r\n"); __builtin_trap(); }
+        const char *a = *r ? r + 1 : r;
+        if (word(a, "hang")) { out_write("ok crashtest hang\r\n"); for (;;) { } }
+        if (word(a, "fault")) { out_write("ok crashtest fault\r\n"); __builtin_trap(); }
         o = put(o, "err crashtest hang|fault");
         goto done;
     }

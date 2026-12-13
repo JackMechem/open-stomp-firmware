@@ -2250,6 +2250,22 @@ if "command" in sym and "accept_upload" in sym:
     check("app (v63): 'version' = version.mk's VERSION and BUILD; vector words 10 / 13 hold them",
           re.fullmatch(r"ok version %s build %s model=\d" % (re.escape(vv), vb), vr) is not None
           and rd(40) == vmaj << 16 | vmin << 8 | vpat and rd(52) == int(vb), f"{vr!r} {rd(40):#x} {rd(52)}")
+    # build 94: 'crashtest hang' replies, then stops the main loop (here: the emulation stops at its reply); a wrong
+    # or missing word is an error (build 93 never saw the word after the space)
+    ct_bad = [reply("crashtest"), reply("crashtest boom")]
+    ct_pc = {"last": 0, "loop": 0}
+    def ct_spin(uc, a_, sz_, d_):                      # (the main loop stopped: one instruction branching to itself)
+        if a_ == ct_pc["last"]:
+            ct_pc["loop"] = 1; uc.reg_write(UC_ARM_REG_PC, STOP | 1); uc.emu_stop()   # (as if it returned)
+        ct_pc["last"] = a_
+    a_c = sym["command"] & ~1
+    hk_ct = mu.hook_add(UC_HOOK_CODE, ct_spin, begin=a_c, end=a_c + 0x4000)
+    mu.ctl_remove_cache(a_c, a_c + 0x4000)
+    ct_hang = reply("crashtest hang")
+    mu.hook_del(hk_ct)
+    check("app (build 94): 'crashtest hang' is recognised (it replies, then the main loop stops); others are errors",
+          ct_bad == ["err crashtest hang|fault"] * 2 and ct_hang == "ok crashtest hang" and ct_pc["loop"],
+          f"{ct_bad} {ct_hang!r} {ct_pc}")
     # v64: screen mirroring: 'fbsum' = 30 FNV-1a checksums of the 8-line bands, 'fb 3 2' = bands 3..4 as base64 RGB565
     import base64
     FBA = 0x80000000
