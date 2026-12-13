@@ -272,7 +272,9 @@ partials that pull the measured period sharp by several cents and drift as they 
 ## The app: controls, presets and settings
 
 `apps/v7-ui/main.c` and the headers it includes (`blocks.h`, `chain.h`, `fxtypes.h`, `ccmap.h`, `buttons.h`,
-`lights.h`, `expr.h`).
+`lights.h`, `expr.h`, `commands.h`, `crash.h`, `info.h`). The headers are included into `main.c`, not compiled on
+their own: everything stays one compilation unit, so the compiler can inline across them and splitting a feature out
+costs no code space.
 
 - **One table of parameters.** Every preset parameter is an entry in `keys[]` (its name, a pointer to its value and
   its range); every setting is one in `skeys[]`. Presets, USB (`<key> <value>`), MIDI CC targets and the status line
@@ -309,7 +311,7 @@ partials that pull the measured period sharp by several cents and drift as they 
   the tuner.
 - **Expression pedal** (`expr.h`). Read at 100 Hz, smoothed, calibrated heel to toe with a 3 % dead zone at each end.
   Two slots, A (volume) and B (the Wah's position), or any control through the CC maps.
-- **USB commands** (`command`). One line in, one line out. Long replies go out in pieces (`out_room`) so they never
+- **USB commands** (`command`, `commands.h`). One line in, one line out. Long replies go out in pieces (`out_room`) so they never
   overflow the stack. A feature's commands live in its header (`cc_usb`, `chain_usb`, `btn_usb`, `fsl_usb`), next to
   the code they drive.
 
