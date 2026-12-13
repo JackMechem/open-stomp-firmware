@@ -2498,6 +2498,10 @@ void ui_suspend(int on)
 int ui_suspended(void) { return suspended; }
 void ui_rbox(int x, int y, int w, int h, int r, uint16_t c, uint16_t out) { rbox(x, y, w, h, r, c, out); }
 uint16_t ui_mix(uint16_t b, uint16_t c, int k) { return mix(b, c, k); }
+char *ui_put(char *o, const char *s) { return put(o, s); }
+char *ui_put_u(char *o, uint32_t v) { return put_u(o, v); }
+int ui_iround(float f) { return iround(f); }
+uint32_t ui_hash(uint32_t h, uint32_t v) { return hu(h, v); }
 void ui_save_button(void)
 {
     if (suspended) return;

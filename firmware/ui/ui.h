@@ -258,6 +258,12 @@ const struct ui_theme *ui_theme_now(void);
 /* drawing helpers for such screens: a box with anti-aliased rounded corners on `out`; b..c by k / 16 (RGB565) */
 void ui_rbox(int x, int y, int w, int h, int r, uint16_t c, uint16_t out);
 uint16_t ui_mix(uint16_t b, uint16_t c, int k);
+/* text helpers for them: s, or v in decimal, at o (0-terminated; returns the end); f to the nearest int; one hash step
+ * (FNV-1a over v's four bytes: a part is redrawn when its hash changes) */
+char *ui_put(char *o, const char *s);
+char *ui_put_u(char *o, uint32_t v);
+int ui_iround(float f);
+uint32_t ui_hash(uint32_t h, uint32_t v);
 
 /* ---- the tuner screen (ui/tuner_ui.c): full screen, drawn while the UI is suspended ---- */
 struct ui_tuner {
