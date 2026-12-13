@@ -24,7 +24,7 @@ build/light_run: light_run.cpp ../dsp/nam_light.cpp ../dsp/nam_light.h ../dsp/na
 build/nam_run: nam_run.cpp ../dsp/nam_a2.cpp ../dsp/nam_a2.h
 	@mkdir -p build
 	$(CXX) -O2 -g -std=c++17 -Wall -Wextra -I../dsp nam_run.cpp ../dsp/nam_a2.cpp -o $@
-build/ui_preview: ui_preview.c ../ui/ui.c ../ui/tuner_ui.c ../ui/ui.h ../drivers/lcd.h ../drivers/lcd_text.c ../drivers/font_data.h ../apps/v7-ui/blocks.h ../dsp/eq_design.h ../dsp/drums.c ../dsp/drums.h
+build/ui_preview: ui_preview.c ../ui/ui.c ../ui/tuner_ui.c ../ui/ui.h ../drivers/lcd.h ../drivers/lcd_text.c ../drivers/font_data.h ../apps/v7-ui/blocks.h ../dsp/eq_design.h ../dsp/os_math.h ../dsp/drums.c ../dsp/drums.h
 	@mkdir -p build
 	$(CC) -O1 -g -Wall -Wextra -I../ui -I../drivers -I../include -I../dsp ui_preview.c ../ui/ui.c ../ui/tuner_ui.c ../drivers/lcd_text.c ../dsp/drums.c -lm -o $@
 build/mathtest: mathtest.cpp ../dsp/os_math.h
@@ -42,7 +42,7 @@ build/cab_check: cab_check.cpp $(filter-out build/main.o,$(OBJ))
 build/fx_check: fx_check.cpp fx_v33.h ../dsp/fx_types.h ../dsp/os_fx.h
 	@mkdir -p build
 	$(CXX) $(FLAGS) -std=c++17 -Wall -Wextra fx_check.cpp -lm -o $@
-build/eq_check: eq_check.cpp ../dsp/eq_design.h ../dsp/os_fx.h $(filter-out build/main.o,$(OBJ))
+build/eq_check: eq_check.cpp ../dsp/eq_design.h ../dsp/os_math.h ../dsp/os_fx.h $(filter-out build/main.o,$(OBJ))
 	@mkdir -p build
 	$(CXX) $(FLAGS) -std=c++17 -Wall -Wextra $(filter-out %.h,$^) -lm -o $@
 build/od_check: od_check.cpp ../dsp/od_fx.h $(filter-out build/main.o,$(OBJ))
