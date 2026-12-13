@@ -170,8 +170,8 @@ static void draw_strobe(const struct ui_tuner *t)
         float d = (float)i - phase;
         d -= STR_P * (float)(int)(d / STR_P);
         if (d < 0.0f) d += STR_P;
-        float h = 0.5f * STR_P, cv = 0.0f, a = d, b = d + 1.0f;
-        cv += (b < h ? b : h) - (a > 0.0f ? a : 0.0f) > 0.0f ? (b < h ? b : h) - (a > 0.0f ? a : 0.0f) : 0.0f;
+        float h = 0.5f * STR_P, b = d + 1.0f, in = (b < h ? b : h) - d;   /* (d: 0 .. STR_P) */
+        float cv = in > 0.0f ? in : 0.0f;
         cv += b > STR_P ? (b - STR_P < h ? b - STR_P : h) : 0.0f;   /* (wrapping into the next period) */
         row[i] = ui_mix(dark, light, iround(cv * 16.0f));
     }
