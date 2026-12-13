@@ -628,15 +628,17 @@ static void proc(const float *in, float *out_l, float *out_r, int n)
             in = tin;
         }
         ovl_guard(chain_len);                              /* v58: (before the switches are read) */
-        struct dsp_params p = {gate_on, gate_thr, drive_on, drive, tone, mix, amp_on, amp_in, amp_out + amp_norm_db,
-                               delay_on, delay_time, 0, 0, level * cc_vol * exp_vol, cab_on, cab_level,
-                               eq_on, {0, 0, 0, 0}, mod_on, 0, 0, 0,
-                               rev_on, 0, 0, 0, {0}, rec_tap, od_type, {0, 0, 0, 0},
-                               0, {0}, 0, {0}, 0, {0}, 0, {0}, 0, {0},     /* (EQ, global EQ, mod / delay / reverb: below) */
-                               cab_lcut, cab_hcut, 0, {0}, {{0, 0, {0}}}, 0, amp_light_run,
-                               two ? 1.0f : 0.0f, two ? out_r : 0, two ? rec_tap_r : 0, {{0}}, {0}, {0},
-                               (uint8_t)(s_tails + 0.5f), p_vol, mo ? mtr_pk : 0};   /* (mk, row, st_mono: below; build 92:
-                                                              the preset's volume, the meters) */
+        struct dsp_params p = {                            /* (the types and their knobs, the chain: below; the fields
+                                                              unused since v34: 0) */
+            .gate_on = gate_on, .gate_thresh_db = gate_thr, .drive_on = drive_on, .drive = drive, .tone = tone, .mix = mix,
+            .amp_on = amp_on, .amp_in_db = amp_in, .amp_out_db = amp_out + amp_norm_db, .amp_light = amp_light_run,
+            .cab_on = cab_on, .cab_level_db = cab_level, .cab_lcut = cab_lcut, .cab_hcut = cab_hcut,
+            .delay_on = delay_on, .delay_ms = delay_time, .eq_on = eq_on, .mod_on = mod_on, .rev_on = rev_on,
+            .od_type = od_type, .level = level * cc_vol * exp_vol, .tap = rec_tap,
+            .out_stereo = two ? 1.0f : 0.0f, .out_r = two ? out_r : 0, .tap_r = two ? rec_tap_r : 0,
+            .tails = (uint8_t)(s_tails + 0.5f), .vol_db = p_vol, .meter = mo ? mtr_pk : 0,   /* (build 92: the preset's
+                                                              volume, the meters) */
+        };
         for (int b = 0; b < 4; b++)                        /* v77: installed modules' knobs on the main blocks */
             for (int j = 0; j < OSFX_MAX_KNOBS; j++) p.mk[b][j] = mk[b][j];
         if (preset_cut) { p.cut = 1; preset_cut = 0; }     /* v59e: the first block after a preset change */
@@ -650,7 +652,7 @@ static void proc(const float *in, float *out_l, float *out_r, int n)
             for (int j = 0; j < DSP_XK; j++) p.x[i].k[j] = xk[i][j];
         }
         int t = (int)(od_type + 0.5f);
-        if (t < 0 || t > 9) t = 0;
+        if (t < 0 || t >= OD_TYPES) t = 0;
         for (int k = 0; k < 4; k++) p.od_k[k] = od_k[t][k];
         int et = eq_t();
         p.eq_type = (float)et;
@@ -658,7 +660,7 @@ static void proc(const float *in, float *out_l, float *out_r, int n)
         p.geq_on = geq_on;
         for (int k = 0; k < EQ_K; k++) p.geq_k[k] = geq[k];
         int mt = (int)(mod_type + 0.5f), dt = (int)(delay_type + 0.5f), rt = (int)(rev_type + 0.5f);
-        mt = mt < 0 || mt > 8 ? 0 : mt; dt = dt < 0 || dt > 4 ? 0 : dt; rt = rt < 0 || rt > 4 ? 0 : rt;
+        mt = mt < 0 || mt >= MOD_N ? 0 : mt; dt = dt < 0 || dt >= DLY_N ? 0 : dt; rt = rt < 0 || rt >= REV_N ? 0 : rt;
         p.mod_type = (float)mt; p.delay_type = (float)dt; p.rev_type = (float)rt;
         if (mod_type >= (float)OSFX_NUM_BASE) p.mod_type = mod_type;    /* v77: an installed module (its number) */
         if (delay_type >= (float)OSFX_NUM_BASE) p.delay_type = delay_type;

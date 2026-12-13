@@ -22,6 +22,9 @@ static const struct ui_param gate_params[] = {
 #define MOD_N 9                                            /* the factory Mod, Delay and Reverb types (dsp/fx_types.h) */
 #define DLY_N 5
 #define REV_N 5
+_Static_assert(sizeof od_k / sizeof od_k[0] == OD_TYPES && sizeof mod_kv / sizeof mod_kv[0] == MOD_N &&
+               sizeof dly_kv / sizeof dly_kv[0] == DLY_N && sizeof rev_kv / sizeof rev_kv[0] == REV_N,
+               "the knob arrays (main.c, harness/ui_preview.c): one row per type");
 static const char *od_label(int i)
 {
     static const char *const n[OD_TYPES] = {"Drive", "Red Comp", "RS Comp", "Yellow Dist", "Boost RC", "Boost AC",
