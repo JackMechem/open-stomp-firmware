@@ -144,6 +144,7 @@ static char *put_u(char *o, uint32_t v)
 }
 static char *put_i(char *o, int32_t v) { if (v < 0) { *o++ = '-'; v = -v; } return put_u(o, (uint32_t)v); }
 static int iround(float f) { return f >= 0 ? (int)(f + 0.5f) : -(int)(-f + 0.5f); }
+static char *put_d1(char *o, int t) { o = put_u(o, (uint32_t)(t / 10)); *o++ = '.'; return put_u(o, (uint32_t)(t % 10)); }   /* t/10, "4.2" */
 static void two(char *o, int v)                            /* 07, 42, 100 (presets go to 100) */
 {
     if (v >= 100) *o++ = (char)('0' + v / 100 % 10);
@@ -159,7 +160,7 @@ const struct ui_param *ui_label_p;
 static void fmt_value(char *o, const struct ui_param *p, float v)
 {
     switch (p->fmt) {
-    case UI_TENTH: { int t = iround(v * 100.0f); o = put_u(o, (uint32_t)(t / 10)); *o++ = '.'; put_u(o, (uint32_t)(t % 10)); break; }
+    case UI_TENTH: put_d1(o, iround(v * 100.0f)); break;
     case UI_PCT:   o = put_u(o, (uint32_t)iround(v * 100.0f)); put(o, "%"); break;
     case UI_DB:    o = put_i(o, iround(v)); put(o, " dB"); break;
     case UI_DBOFF:                                         /* build 92: whole dB, Off at the bottom (the Mixer's Guitar) */
@@ -176,9 +177,9 @@ static void fmt_value(char *o, const struct ui_param *p, float v)
     }
     case UI_MS:    o = put_u(o, (uint32_t)iround(v)); put(o, " ms"); break;
     case UI_HZ:
-        if (v < 9.95f) { int t = iround(v * 10.0f); o = put_u(o, (uint32_t)(t / 10)); *o++ = '.'; o = put_u(o, (uint32_t)(t % 10)); put(o, " Hz"); }
-        else if (v < 999.5f) { o = put_u(o, (uint32_t)iround(v)); put(o, " Hz"); }
-        else { int t = iround(v / 100.0f); o = put_u(o, (uint32_t)(t / 10)); *o++ = '.'; o = put_u(o, (uint32_t)(t % 10)); put(o, " kHz"); }
+        if (v < 9.95f) put(put_d1(o, iround(v * 10.0f)), " Hz");
+        else if (v < 999.5f) put(put_u(o, (uint32_t)iround(v)), " Hz");
+        else put(put_d1(o, iround(v / 100.0f)), " kHz");
         break;
     case UI_ONOFF: put(o, v > 0.5f ? "On" : "Off"); break;
     case UI_CENT:  o = put_u(o, (uint32_t)iround(v < 0 ? 0 : v)); put(o, " cents"); break;
@@ -202,7 +203,7 @@ static void fmt_value(char *o, const struct ui_param *p, float v)
     case UI_Q: {                                           /* 0.71, 1.4, 12.0 */
         int t = iround(v * 100.0f);
         if (t < 100) { *o++ = '0'; *o++ = '.'; two(o, t); }
-        else { t = iround(v * 10.0f); o = put_u(o, (uint32_t)(t / 10)); *o++ = '.'; put_u(o, (uint32_t)(t % 10)); }
+        else put_d1(o, iround(v * 10.0f));
         break;
     }
     case UI_LCUT: case UI_HCUT:
@@ -221,8 +222,6 @@ static void fmt_value(char *o, const struct ui_param *p, float v)
 }
 
 static int is_on(int b) { return !B[b].on || *B[b].on > 0.5f; }
-/* a list label without its slot number ("10 SVT-VR Normal" -> "SVT-VR Normal"), where space is short */
-static const char *no_slot(const char *s) { return s; }   /* (v37: the Model lists have no slot numbers to drop any more) */
 static int kindof(int b) { return B[b].kind ? B[b].kind - 1 : b; }
 static uint16_t bcol(int b) { int t = kindof(b); return t < 8 && T.block[t] ? T.block[t] : B[b].color ? B[b].color : ACCENT; }
 static float log2_(float x)                               /* ~0.01 accurate: enough for a bar */
@@ -616,6 +615,13 @@ static int step_preset(int dir)                           /* the preset that foo
     }
     return -1;
 }
+/* v45: what a press of the looper's left (A) or right (B) footswitch does now */
+static const char *loop_label(int right)
+{
+    static const char *const la[5] = {"Record", "Play", "Overdub", "Play", "Play"}, *const lb[5] = {"Stop", "Stop", "Stop", "Stop", "Play"};
+    int st = LPU.state % 5;
+    return right ? lb[st] : st == 1 && LPU.after_dub ? "Overdub" : la[st];
+}
 /* footswitch side s (0 left, 1 right): 0 = a preset (num, name), 1 = a block (name, *on), -1 = nothing to go to */
 static int fs_text(int s, char *num, char *name, int *on)
 {
@@ -626,12 +632,7 @@ static int fs_text(int s, char *num, char *name, int *on)
         if (PF.bpm) put_u(num, PF.bpm < 999 ? PF.bpm : 999);
         return 0;
     }
-    if (loop_job(a)) {                                     /* v45: the looper: what a press does now */
-        static const char *const la[5] = {"Record", "Play", "Overdub", "Play", "Play"}, *const lb[5] = {"Stop", "Stop", "Stop", "Stop", "Play"};
-        int st = LPU.state % 5;
-        put(name, a == UI_FS_LOOP_A(NB) ? (st == 1 && LPU.after_dub ? "Overdub" : la[st]) : lb[st]);
-        return 0;
-    }
+    if (loop_job(a)) { put(name, loop_label(a != UI_FS_LOOP_A(NB))); return 0; }   /* v45: the looper */
     if (a >= UI_FS_SCENE_PREV(NB) && a < UI_FS_SCENE_1(NB) + UI_SCENES) {   /* scenes: the one it goes to */
         int cur = PF.scene ? PF.scene - 1 : 0, to = a == UI_FS_SCENE_PREV(NB) ? (cur + UI_SCENES - 1) % UI_SCENES
                 : a == UI_FS_SCENE_NEXT(NB) ? (cur + 1) % UI_SCENES : a - UI_FS_SCENE_1(NB);
@@ -1082,7 +1083,7 @@ static void tile_info(int b, char *o, int w)
     if (!NP(b)) { put(o, "On"); return; }
     char v[36];
     fmt_value(v, &PRM(b)[0], *PRM(b)[0].v);
-    fit(o, PRM(b)[0].fmt == UI_LIST ? no_slot(v) : v, F_SMALL, w - 14);
+    fit(o, v, F_SMALL, w - 14);
 }
 static void tile_info2(int b, char *o, int w)              /* v58: a big tile's second line: the next control */
 {
@@ -1234,7 +1235,7 @@ static int vis_rows(void) { return has_panel(page) ? 3 : VIS_ROWS; }
 
 /* ---- v52: the Looper and Drums pages' panels (in the curve's place) ------------------------------------------ */
 static const char *const loop_st[5] = {"Empty", "Recording", "Playing", "Overdubbing", "Stopped"};
-static void tenths_s(char *o, unsigned t) { o = put_u(o, t / 10); *o++ = '.'; o = put_u(o, t % 10); put(o, " s"); }
+static void tenths_s(char *o, unsigned t) { put(put_d1(o, (int)t), " s"); }
 static void draw_looper_panel(void)
 {
     int b = page, on = is_on(b), st = LPU.state % 5, y = CURVE_Y;
@@ -1255,10 +1256,9 @@ static void draw_looper_panel(void)
     int f = st == 1 ? (LPU.max ? (int)((uint32_t)bw * LPU.tenths / (10u * LPU.max)) : 0) : st ? bw * (LPU.pos + 1) / 256 : 0;
     if (f > bw) f = bw;
     if (f >= 6) rbox(bx, by, f, 6, 3, st == 1 ? RED : st == 4 ? DIM : bcol(b), TRACK);
-    static const char *const la[5] = {"Record", "Play", "Overdub", "Play", "Play"}, *const lb[5] = {"Stop", "Stop", "Stop", "Stop", "Play"};
-    char l[32], r[32], *o;
-    o = put(l, "Left: "); put(o, st == 1 && LPU.after_dub ? "Overdub" : la[st]);
-    o = put(r, "Right: "); put(o, lb[st]);
+    char l[32], r[32];
+    put(put(l, "Left: "), loop_label(0));
+    put(put(r, "Right: "), loop_label(1));
     uint16_t hc = on ? TEXT : DIM;                         /* what the footswitches do (dim: not in Looper mode) */
     int xl = text(18, y + 50, l, hc, PANEL, F_SMALL), wr = lcd_text_width(r, F_SMALL);
     text(302 - wr, y + 50, r, hc, PANEL, F_SMALL);
@@ -1332,7 +1332,7 @@ static void card_meters(int b)
 static void card_title(int b, char *o)                     /* the card's big line: a type / model / IR, else "" */
 {
     *o = 0;
-    if (NP(b) && PRM(b)[0].fmt == UI_LIST) { char v[36]; fmt_value(v, &PRM(b)[0], *PRM(b)[0].v); fit(o, no_slot(v), F_BODY, card_tw(b, KO(UI_KO_ON) ? 160 : 200)); }
+    if (NP(b) && PRM(b)[0].fmt == UI_LIST) { char v[36]; fmt_value(v, &PRM(b)[0], *PRM(b)[0].v); fit(o, v, F_BODY, card_tw(b, KO(UI_KO_ON) ? 160 : 200)); }
 }
 static void draw_card(void)
 {
@@ -1598,7 +1598,7 @@ static void pick_row(int i)
     else two(num, i + 1);
     text(14, y + 6, num, s ? ACCENT : DIM, bg, F_SMALL);
     if (pick_empty(i)) text(42, y + 4, "Empty", OFF, bg, F_BODY);
-    else { fit(buf, no_slot(l), F_BODY, 230); text(42, y + 4, buf, TEXT, bg, F_BODY); }
+    else { fit(buf, l, F_BODY, 230); text(42, y + 4, buf, TEXT, bg, F_BODY); }
     if (cur) lcd_fill(296, y + 11, 6, 6, ACCENT);
 }
 static void draw_pick(void)
