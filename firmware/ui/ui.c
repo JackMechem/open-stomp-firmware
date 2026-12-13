@@ -2095,11 +2095,138 @@ static void settings_input(int turn, int press, int back)
     else sedit = 1;
 }
 
+static void redraw(void) { if (need_full) draw_all(); else ui_refresh(); }   /* (what changed, or everything) */
+
+/* Home with a scene being picked: turn = the scene, press / Back = done */
+static void scene_input(int turn, int press, int back)
+{
+    if (!PF.scene) on_preset = 1;
+    else {
+        if (turn) {
+            scene_sel += turn;
+            if (scene_sel < 0) scene_sel = 0;
+            if (scene_sel > UI_SCENES - 1) scene_sel = UI_SCENES - 1;
+            if (scene_go) scene_go(scene_sel);
+        }
+        if (press || back) on_preset = 2;
+        need_full = 1;
+    }
+}
+
+/* build 83: the Split view (its two rows) */
+static void split_view_input(int turn, int press, int back)
+{
+    fix_sel();
+    if (back && sv) { sv = 0; if (SP() >= 0) sel = SP(); need_full = 1; press = 0; turn = 0; }
+    if (turn && sv) {
+        int k = sv_pos(sel) + turn, n = sv_n();
+        if (k < 0) k = 0;
+        if (k > n - 1) k = n - 1;
+        int b = sv_at(k);
+        if (b >= 0) sel = b;
+    }
+    if (press && sv) {
+        if (sel == SEL_BACK) { sv = 0; if (SP() >= 0) sel = SP(); need_full = 1; }
+        else if (sel == SEL_ADDA || sel == SEL_ADDB) { add_where = sel == SEL_ADDA ? 2 : 3; pick_open(CH.add, 0); }
+        else if (sel >= 0 && sel < NI) open_page(sel);   /* (its title: the Split's page) */
+    }
+}
+
+/* Home: the preset name, the menu, the gear, the scenes, then the chain's tiles */
+static void home_input(int turn, int press)
+{
+    if (turn) {                                        /* the preset name, the menu (v62), its gear (v59), the scenes (if
+                                                          shown), then the chain (v62c: the icon: top left) */
+        int m = MICON() != 0, mi = m ? 0 : -9, gi = PG ? 1 + m : -9, si = PF.scene ? 1 + m + (PG != 0) : -9;
+        int nh = 1 + m + (PG != 0) + (PF.scene != 0);    /* (v62b: the menu icon first, left of the name) */
+        fix_sel();
+        int k = (on_preset == 1 ? m : on_preset == 5 ? mi : on_preset == 4 ? gi : on_preset == 2 ? si : nh + tpos(sel)) + turn;
+        if (k < 0) k = 0;
+        int nt = nstops();                             /* (v59b: the "+ before" too) */
+        if (k >= nh + nt) k = nh + nt - 1;
+        if (k == m) on_preset = 1;
+        else if (k == mi) on_preset = 5;
+        else if (k == gi) on_preset = 4;
+        else if (k == si) on_preset = 2;
+        else { int nb = tile_at(k - nh); if (nb >= 0) sel = nb; on_preset = 0; }
+    }
+    if (press) {
+        if (on_preset == 1) { if (P) list_open(MODE_LOAD); }
+        else if (on_preset == 4) pp_open();            /* v59: the Preset page */
+        else if (on_preset == 5) menu_open();          /* v62: the menu */
+        else if (on_preset == 2) { on_preset = 3; scene_sel = PF.scene ? PF.scene - 1 : 0; need_full = 1; }
+        else if (is_add(sel)) { if (has_add()) { add_where = sel == SEL_ADD; pick_open(CH.add, 0); } }   /* v58: the
+                                                          block list (v59b: added before / after the chain) */
+        else if (placeholder(sel)) not_built(B[sel].name);
+        else if (sel == SP()) {                        /* build 83: the Split: its view (the rows) */
+            sv = 1; on_preset = 0;
+            int b = sv_at(2);
+            sel = b >= 0 ? b : SP();
+            need_full = 1;
+        }
+        else open_page(sel);
+    }
+}
+
+/* a block page's row being edited: turn = the value, press = done */
+static void edit_input(int turn, int press)
+{
+    const struct ui_param *p = &PRM(page)[row_param(page, sel)];
+    if (turn) {
+        int a = turn < 0 ? -turn : turn;               /* fast turns go further (Settings: Fast turning) */
+        int t = PF.accel == 2 && a > 1 ? turn * 5 : PF.accel && a > 2 ? turn * 3 : turn;
+        float v = *p->v + (float)t * p->step;
+        if (is_log(p->fmt)) {
+            v = *p->v;
+            for (int k = 0; k < (t < 0 ? -t : t); k++) v = t > 0 ? v * (1.0f + p->step) : v / (1.0f + p->step);
+        }
+        if (v < p->min) v = p->min;
+        if (v > p->max) v = p->max;
+        *p->v = v;
+    }
+    if (press) editing = 0;
+}
+
+/* a block page: turn = the row, press = act on it. 1: drawn already (it went Home) */
+static int page_input(int turn, int press)
+{
+    if (turn) {
+        sel += turn;
+        if (sel < LO()) sel = LO();
+        if (sel >= rows(page)) sel = rows(page) - 1;
+        int pi = row_param(page, sel);
+        if (pi >= 0 && (pi < rtop || pi >= rtop + vis_rows())) need_full = 1;   /* scrolls */
+    }
+    if (press && sel < 0) { go_home(); press = 0; }   /* v62b: Back */
+    if (press) {
+        int pi = row_param(page, sel);
+        if (pi == NP(page) && has_rm(page)) {          /* v58: Remove from chain: Home, then the app removes it */
+            int b = page, k = tpos(b);
+            page = -1; editing = 0; on_preset = 0; need_full = 1;
+            CH.remove(b);
+            sel = b;                                   /* (sel held the page's row; fix_sel moves it to a tile) */
+            fix_sel();
+            if (!on_preset && k >= 0) {                /* the tile that took its place (or the last) */
+                int nt = nstops(), t = tile_at(k < nt ? k : nt - 1);
+                if (t >= 0) sel = t;
+            }
+            draw_all();
+            return 1;
+        }
+        if (pi < 0) *B[page].on = is_on(page) ? 0.0f : 1.0f;
+        else if (PRM(page)[pi].readonly) { }
+        else if (PRM(page)[pi].fmt == UI_ONOFF) *PRM(page)[pi].v = *PRM(page)[pi].v > 0.5f ? 0.0f : 1.0f;
+        else if (PRM(page)[pi].fmt == UI_LIST && !PF.list_hold) { pick_open(&PRM(page)[pi], mode); need_full = 1; }   /* v43 */
+        else editing = 1;
+    }
+    return 0;
+}
+
 void ui_input(int turn, int press, int back)
 {
     if (suspended) return;
-    if (mode == MODE_SETTINGS) { settings_input(turn, press, back); if (need_full) draw_all(); else ui_refresh(); return; }
-    if (mode == MODE_PICK) { pick_input(turn, press, back); if (need_full) draw_all(); else ui_refresh(); return; }
+    if (mode == MODE_SETTINGS) { settings_input(turn, press, back); redraw(); return; }
+    if (mode == MODE_PICK) { pick_input(turn, press, back); redraw(); return; }
     if (mode == MODE_MOVE) {
         if (turn) move_turn(turn);
         if (back) move_cancel();
@@ -2125,113 +2252,12 @@ void ui_input(int turn, int press, int back)
     }
     if (back) { if (editing) editing = 0; else if (page >= 0) { go_home(); back = 0; } }   /* (build 83: once: not the Split
                                                               view's back too) */
-    if (page < 0 && on_preset == 3) {                      /* picking a scene: turn = scene, press / HOME = done */
-        if (!PF.scene) on_preset = 1;
-        else {
-            if (turn) {
-                scene_sel += turn;
-                if (scene_sel < 0) scene_sel = 0;
-                if (scene_sel > UI_SCENES - 1) scene_sel = UI_SCENES - 1;
-                if (scene_go) scene_go(scene_sel);
-            }
-            if (press || back) on_preset = 2;
-            need_full = 1;
-        }
-    } else if (page < 0 && sv) {                           /* build 83: the Split view */
-        fix_sel();
-        if (back && sv) { sv = 0; if (SP() >= 0) sel = SP(); need_full = 1; press = 0; turn = 0; }
-        if (turn && sv) {
-            int k = sv_pos(sel) + turn, n = sv_n();
-            if (k < 0) k = 0;
-            if (k > n - 1) k = n - 1;
-            int b = sv_at(k);
-            if (b >= 0) sel = b;
-        }
-        if (press && sv) {
-            if (sel == SEL_BACK) { sv = 0; if (SP() >= 0) sel = SP(); need_full = 1; }
-            else if (sel == SEL_ADDA || sel == SEL_ADDB) { add_where = sel == SEL_ADDA ? 2 : 3; pick_open(CH.add, 0); }
-            else if (sel >= 0 && sel < NI) open_page(sel);   /* (its title: the Split's page) */
-        }
-    } else if (page < 0) {
-        if (turn) {                                        /* the preset name, the menu (v62), its gear (v59), the scenes (if
-                                                              shown), then the chain (v62c: the icon: top left) */
-            int m = MICON() != 0, mi = m ? 0 : -9, gi = PG ? 1 + m : -9, si = PF.scene ? 1 + m + (PG != 0) : -9;
-            int nh = 1 + m + (PG != 0) + (PF.scene != 0);    /* (v62b: the menu icon first, left of the name) */
-            fix_sel();
-            int k = (on_preset == 1 ? m : on_preset == 5 ? mi : on_preset == 4 ? gi : on_preset == 2 ? si : nh + tpos(sel)) + turn;
-            if (k < 0) k = 0;
-            int nt = nstops();                             /* (v59b: the "+ before" too) */
-            if (k >= nh + nt) k = nh + nt - 1;
-            if (k == m) on_preset = 1;
-            else if (k == mi) on_preset = 5;
-            else if (k == gi) on_preset = 4;
-            else if (k == si) on_preset = 2;
-            else { int nb = tile_at(k - nh); if (nb >= 0) sel = nb; on_preset = 0; }
-        }
-        if (press) {
-            if (on_preset == 1) { if (P) list_open(MODE_LOAD); }
-            else if (on_preset == 4) pp_open();            /* v59: the Preset page */
-            else if (on_preset == 5) menu_open();          /* v62: the menu */
-            else if (on_preset == 2) { on_preset = 3; scene_sel = PF.scene ? PF.scene - 1 : 0; need_full = 1; }
-            else if (is_add(sel)) { if (has_add()) { add_where = sel == SEL_ADD; pick_open(CH.add, 0); } }   /* v58: the
-                                                              block list (v59b: added before / after the chain) */
-            else if (placeholder(sel)) not_built(B[sel].name);
-            else if (sel == SP()) {                        /* build 83: the Split: its view (the rows) */
-                sv = 1; on_preset = 0;
-                int b = sv_at(2);
-                sel = b >= 0 ? b : SP();
-                need_full = 1;
-            }
-            else open_page(sel);
-        }
-    } else if (editing) {
-        const struct ui_param *p = &PRM(page)[row_param(page, sel)];
-        if (turn) {
-            int a = turn < 0 ? -turn : turn;               /* fast turns go further (Settings: Fast turning) */
-            int t = PF.accel == 2 && a > 1 ? turn * 5 : PF.accel && a > 2 ? turn * 3 : turn;
-            float v = *p->v + (float)t * p->step;
-            if (is_log(p->fmt)) {
-                v = *p->v;
-                for (int k = 0; k < (t < 0 ? -t : t); k++) v = t > 0 ? v * (1.0f + p->step) : v / (1.0f + p->step);
-            }
-            if (v < p->min) v = p->min;
-            if (v > p->max) v = p->max;
-            *p->v = v;
-        }
-        if (press) editing = 0;
-    } else if (page >= 0) {
-        if (turn) {
-            sel += turn;
-            if (sel < LO()) sel = LO();
-            if (sel >= rows(page)) sel = rows(page) - 1;
-            int pi = row_param(page, sel);
-            if (pi >= 0 && (pi < rtop || pi >= rtop + vis_rows())) need_full = 1;   /* scrolls */
-        }
-        if (press && sel < 0) { go_home(); press = 0; }   /* v62b: Back */
-        if (press) {
-            int pi = row_param(page, sel);
-            if (pi == NP(page) && has_rm(page)) {          /* v58: Remove from chain: Home, then the app removes it */
-                int b = page, k = tpos(b);
-                page = -1; editing = 0; on_preset = 0; need_full = 1;
-                CH.remove(b);
-                sel = b;                                   /* (sel held the page's row; fix_sel moves it to a tile) */
-                fix_sel();
-                if (!on_preset && k >= 0) {                /* the tile that took its place (or the last) */
-                    int nt = nstops(), t = tile_at(k < nt ? k : nt - 1);
-                    if (t >= 0) sel = t;
-                }
-                draw_all();
-                return;
-            }
-            if (pi < 0) *B[page].on = is_on(page) ? 0.0f : 1.0f;
-            else if (PRM(page)[pi].readonly) { }
-            else if (PRM(page)[pi].fmt == UI_ONOFF) *PRM(page)[pi].v = *PRM(page)[pi].v > 0.5f ? 0.0f : 1.0f;
-            else if (PRM(page)[pi].fmt == UI_LIST && !PF.list_hold) { pick_open(&PRM(page)[pi], mode); need_full = 1; }   /* v43 */
-            else editing = 1;
-        }
-    }
-    if (need_full) draw_all();
-    else ui_refresh();
+    if (page < 0 && on_preset == 3) scene_input(turn, press, back);
+    else if (page < 0 && sv) split_view_input(turn, press, back);
+    else if (page < 0) home_input(turn, press);
+    else if (editing) edit_input(turn, press);
+    else if (page >= 0 && page_input(turn, press)) return;
+    redraw();
 }
 
 void ui_splash(const char *line)
