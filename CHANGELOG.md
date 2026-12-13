@@ -12,6 +12,13 @@ New features come out first in betas: pre-releases like `1.1.0-beta.1`, for tryi
 
 ### Fixed
 
+- The overload guard (Settings > Chain) now knows what an installed effect module costs, from the cost measured when
+  the module was built. Before, it counted any installed module as its kind's first factory type (a Chorus, a Room
+  reverb), so a heavy module could be switched on with the DSP already near its limit. The DSP then took almost all
+  of the processor and the screen stopped updating, which the pedal reported as a HANG. Probably what happened in
+  [#34](https://github.com/JackMechem/open-stomp-firmware/issues/34).
+- The HANG screen (and its saved record) now shows the DSP load, so a pedal that was overloaded can be told apart from
+  one that was stuck.
 - USB command `ui cw` / `ui ccw` without a count turns the knob one step again. It turned it by none, so the turn
   buttons on the Manager's Screen page did nothing ([Manager #56](https://github.com/JackMechem/open-stomp-manager/issues/56)).
 
