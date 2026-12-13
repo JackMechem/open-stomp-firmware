@@ -67,31 +67,13 @@ static int cc_kind(int t)
     float lo = cc_tlo(t), hi = cc_thi(t);
     return lo > 0.0f && hi >= 10.0f * lo ? CK_LOG : CK_LIN;
 }
-static float cc_log2(float x)                              /* (no libm) ~1e-6: m in [1, 2), ln m by atanh's series */
-{
-    union { float f; uint32_t u; } a = {x};
-    int e = (int)((a.u >> 23) & 255u) - 127;
-    a.u = (a.u & 0x7FFFFFu) | 0x3F800000u;
-    float t = (a.f - 1.0f) / (a.f + 1.0f), t2 = t * t;    /* t <= 1/3 */
-    float ln = 2.0f * t * (1.0f + t2 * (1.0f / 3 + t2 * (1.0f / 5 + t2 * (1.0f / 7 + t2 * (1.0f / 9)))));
-    return (float)e + ln * 1.44269504f;
-}
-static float cc_exp2(float x)
-{
-    int i = (int)(x < 0.0f ? x - 1.0f : x);
-    float f = x - (float)i;
-    float p = 1.0f + f * (0.6931472f + f * (0.2402265f + f * (0.0555041f + f * (0.0096181f + f * 0.0013334f))));
-    union { float f; uint32_t u; } a = {p};
-    a.u += (uint32_t)i << 23;
-    return a.f;
-}
 static float cc_valuef(const struct ccent *e, float r)     /* r 0..1 (a CC / 127, the expression pedal) -> the target's */
 {
     int t = e->t, k = cc_kind(t);
     float lo = cc_tlo(t), hi = cc_thi(t);
     if (k == CK_SW) return r >= 0.5f ? hi : lo;            /* (CC >= 64) */
     float f = ((float)e->lo + (float)(e->hi - e->lo) * r) * 0.01f;
-    if (k == CK_LOG) return lo * cc_exp2(f * cc_log2(hi / lo));
+    if (k == CK_LOG) return lo * osm_exp2(f * osm_log2(hi / lo));
     float x = lo + f * (hi - lo);
     if (k == CK_INT) x = (float)(int)(x + 0.5f);
     return x < lo ? lo : x > hi ? hi : x;
@@ -106,7 +88,7 @@ static int cc_out_value(const struct ccent *e, float x)    /* the target's value
     float lo = cc_tlo(t), hi = cc_thi(t);
     if (k == CK_SW) return x > 0.5f * (lo + hi) ? 127 : 0;
     if (e->hi == e->lo || hi == lo) return 0;
-    float f = k == CK_LOG ? (x > 0.0f ? cc_log2(x / lo) / cc_log2(hi / lo) : 0.0f) : (x - lo) / (hi - lo);
+    float f = k == CK_LOG ? (x > 0.0f ? osm_log2(x / lo) / osm_log2(hi / lo) : 0.0f) : (x - lo) / (hi - lo);
     float r = (f * 100.0f - (float)e->lo) / (float)(e->hi - e->lo);
     r = r < 0.0f ? 0.0f : r > 1.0f ? 1.0f : r;
     return (int)(r * 127.0f + 0.5f);

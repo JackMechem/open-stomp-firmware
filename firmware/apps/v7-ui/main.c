@@ -2393,7 +2393,7 @@ __attribute__((noipa)) static void meters_poll(uint32_t ms) /* every main-loop p
     for (int k = 0; k < MTR_PK; k++) { pk[k] = mtr_pk[k]; mtr_pk[k] = 0.0f; }
     irq_on();
     for (int k = 0; k < MTR_PK; k++) {
-        float p = pk[k], d = p > 3.2e-5f && p < 1e6f ? 6.0206f * cc_log2(p) : MTR_SILENT;   /* (below -90 dB: silence; NaN) */
+        float p = pk[k], d = p > 3.2e-5f && p < 1e6f ? 6.0206f * osm_log2(p) : MTR_SILENT;   /* (below -90 dB: silence; NaN) */
         float v = mtr.db[k] - fall;
         v = d > v ? d : v;
         mtr.db[k] = v < -90.0f ? MTR_SILENT : v;

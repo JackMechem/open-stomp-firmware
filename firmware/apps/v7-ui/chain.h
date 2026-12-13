@@ -162,9 +162,8 @@ static void x_sync(void)
 {
     for (int i = 0; i < DSP_NX; i++) x_seen[i] = x_type[i];
     for (int b = 0; b < NINST; b++) row_was[b] = chain_row[b];   /* build 83: (a load: the rows as saved, in order) */
-    tv_knobs_sync();
-}   /* (v77: the main
-                                                              blocks' too) */
+    tv_knobs_sync();                                       /* (v77: the main blocks' too) */
+}
 __attribute__((noipa)) static void x_init(void)            /* at start-up, before key_default is taken */
 {
     for (int i = 0; i < DSP_NX; i++) {
@@ -235,6 +234,7 @@ static const char *add_label(int k)                        /* "Delay", "Delay (2
 }
 static const struct ui_param add_param = {"Add a block", &add_req, 0, NKIND - 1, 1, UI_LIST, 0, add_label};
 /* where: 0 at the end, 1 at the start; build 83: 2 / 3 at the end of the Split's row A / B */
+_Static_assert(DSP_CHAIN == 12 && ROW_MAX == 4, "chain_add's messages say 12 and 4 blocks");
 __attribute__((noipa)) static int chain_add(int kind, int where)   /* the block added (on), or -1 */
 {
     if (kind < 0 || kind >= NKIND) return -1;
