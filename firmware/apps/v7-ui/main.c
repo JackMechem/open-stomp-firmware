@@ -131,7 +131,6 @@ static uint8_t rx_buf[UPLOAD_MAX] OCRAM_BUF;             /* uploads; also slot l
 static uint8_t usb_nam_image[NAM_IMAGE_MAX] OCRAM_BUF;
 static uint8_t usb_ir_image[IR_IMAGE_MAX] OCRAM_BUF;
 static struct { int active; uint32_t len, got, crc, last_ms; int ble; uint32_t dw; int fx; } up;   /* fx: v77 fxput */   /* ble: the data comes through the tunnel (v48); dw: v67 datawrite, its offset + 1 */
-static uint32_t rd32le(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
 static int data_restored;                                 /* v67: after a datawrite: settings are no longer saved (restart) */
 static int out_ble;                                         /* v48: the command running came through the tunnel */
 /* v49b: the status line over Bluetooth: only the fields that changed since the last one sent ("t=" always), all of
@@ -3023,17 +3022,6 @@ done:
 }
 
 
-/* v67: 4 KB of flash at `a` == `d`? (read through the flash driver, 1 KB at a time) */
-static int sector_same(uint32_t a, const uint8_t *d)
-{
-    static uint8_t b[1024];
-    for (uint32_t k = 0; k < 4096u; k += sizeof b) {
-        if (flash_read(a + k, b, sizeof b)) return 0;
-        for (uint32_t i = 0; i < sizeof b; i++) if (b[i] != d[k + i]) return 0;
-    }
-    return 1;
-}
-
 /* v67: write a received datawrite block (see the command). Returns 0 or an error reply. */
 __attribute__((noinline)) static const char *accept_datawrite(void)
 {
@@ -3042,9 +3030,9 @@ __attribute__((noinline)) static const char *accept_datawrite(void)
     audio_dsp_pause(0);
     if (a <= 0xF59000u && a + up.len > 0xF59000u) data_restored = 1;   /* the settings sector (presets.h): restart first */
     for (uint32_t s = 0; s < up.len; s += 4096u) {
-        if (sector_same(a + s, rx_buf + s)) continue;
+        if (flash_same(a + s, rx_buf + s, 4096u)) continue;
         if (flash_erase_4k(a + s) || flash_program(a + s, rx_buf + s, 4096u)) return "err datawrite flash";
-        if (!sector_same(a + s, rx_buf + s)) return "err datawrite verify";
+        if (!flash_same(a + s, rx_buf + s, 4096u)) return "err datawrite verify";
     }
     pk_nam.slot_gen++;                                    /* v73: (Light data, tools/oslink.py light: reload the model) */
     return 0;
