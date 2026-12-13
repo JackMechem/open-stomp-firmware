@@ -339,7 +339,7 @@ costs no code space.
 `usb/usb_board.c`, `usb/usb_audio.c`, TinyUSB.
 
 - **Serial (CDC): the command channel.** The Manager, `tools/` scripts and the tests talk to the pedal through text
-  commands (`command()` in `main.c`). `usb_write` sends long replies in pieces for at most 100 ms. **Why:** a reply
+  commands (`command()` in `apps/v7-ui/commands.h`). `usb_write` sends long replies in pieces for at most 100 ms. **Why:** a reply
   longer than the 2 KB FIFO used to be cut off, and a host that stopped reading must not stall the pedal.
 - **MIDI.** USB-MIDI packets, handled like Bluetooth MIDI.
 - **Audio (UAC2).** The chain's output goes to the computer and the computer's playback is mixed into the output, as
