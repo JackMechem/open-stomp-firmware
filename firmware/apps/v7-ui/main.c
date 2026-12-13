@@ -3744,7 +3744,7 @@ static void inputs_poll(uint32_t ms)                        /* 100 times a secon
     }
     IN.bt_ticks_seen = bt_ticks;
     volume_poll();
-    exp_poll(ms);                                          /* v60: the expression pedal and its button (expr.h) */
+    exp_poll();                                            /* v60: the expression pedal and its button (expr.h) */
     exp_map_poll();                                        /* build 89: Settings > Expression pedal's mapping rows */
     footswitch_poll(ms);
     module_lights();
