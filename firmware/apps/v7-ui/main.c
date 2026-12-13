@@ -1151,6 +1151,11 @@ static int p_edited(void)
  * always (one at -1 goes last), no copies. Free (v58): the instances at a position >= 0, at most DSP_CHAIN (the rest
  * leave); the others -1. The DSP's copy changes with interrupts off, so the audio interrupt never sees half an order.
  * Returns 1 if it changed. */
+static void sort_by_key(int8_t *o, int n, const float *key)   /* o[0..n) by key[o[i]]: insertion sort, stable */
+{
+    for (int i = 1; i < n; i++)
+        for (int j = i; j > 0 && key[o[j]] < key[o[j - 1]]; j--) { int8_t t = o[j]; o[j] = o[j - 1]; o[j - 1] = t; }
+}
 __attribute__((noipa)) static int chain_normalize(void)
 {
     int8_t o[NINST];
@@ -1160,8 +1165,9 @@ __attribute__((noipa)) static int chain_normalize(void)
         float v = chain_pos[b];
         int fx = b >= DSP_BLOCKS && !(b == WAH_I && s_wah_fixed > 0.5f);   /* (v60e: a fixed chain holds the Wah) */
         if (fr ? !(v >= -0.5f) : fx) { if (v != -1.0f) chain_pos[b] = -1.0f; continue; }
-        key[b] = v == -1.0f || v != v ? (b == WAH_I ? -0.5f : 100.0f + (float)b) : v;   /* (the Wah new: first) */   /* (fixed: any value sorts, as before v58; v59h:
-                                                              one taken out of a free chain (-1), or NaN, goes last) */
+        key[b] = v == -1.0f || v != v ? (b == WAH_I ? -0.5f : 100.0f + (float)b) : v;   /* (fixed: any value sorts, as
+                                                              before v58; v59h: one taken out of a free chain (-1), or
+                                                              NaN, goes last; the Wah new: first) */
         o[n++] = (int8_t)b;
     }
     /* build 83: the Split's rows right after it (A: + 0.25.., B: + 0.5..; in a row by their places, so one that joins
@@ -1178,15 +1184,13 @@ __attribute__((noipa)) static int chain_normalize(void)
         if (r) key[b] = ks + 0.25f * (float)r + ps * 0.001f;
         else if (row_was[b] > 0.5f && b != SPLIT_I) key[b] = ks + 0.9f;
     }
-    for (int i = 1; i < n; i++)                             /* insertion sort, stable */
-        for (int j = i; j > 0 && key[o[j]] < key[o[j - 1]]; j--) { int8_t t = o[j]; o[j] = o[j - 1]; o[j - 1] = t; }
+    sort_by_key(o, n, key);
     for (int i = 0; i < n; i++) {                           /* (in order: the first ROW_MAX of a row stay) */
         int b = o[i], r = (int)chain_row[b];
         if (r && ++in_row[r] > ROW_MAX) { chain_row[b] = 0.0f; key[b] = key[SPLIT_I] + 0.9f; }
     }
     for (int b = 0; b < NINST; b++) { if (!(chain_pos[b] >= -0.5f) || !fr) chain_row[b] = 0.0f; row_was[b] = chain_row[b]; }
-    for (int i = 1; i < n; i++)                             /* (again: a row's extra blocks out of it) */
-        for (int j = i; j > 0 && key[o[j]] < key[o[j - 1]]; j--) { int8_t t = o[j]; o[j] = o[j - 1]; o[j - 1] = t; }
+    sort_by_key(o, n, key);                                 /* (again: a row's extra blocks out of it) */
     for (; n > DSP_CHAIN; n--) chain_pos[o[n - 1]] = -1.0f;
     int changed = n != chain_len;
     for (int k = 0; k < n; k++) {
@@ -1318,7 +1322,6 @@ __attribute__((noipa)) static int preset_step(int dir)       /* noipa: tests cal
 
 /* v59c: a new preset in the empty slot i (the preset list: press an empty one): every value at its default, a free
  * chain with no blocks, or the fixed chain; named "Preset NN", saved, and in use */
-static int chain_normalize(void);
 static void names_update(void);
 static void x_sync(void);
 __attribute__((noipa)) static int p_create(int i, int fr)   /* noipa: tests call it */
