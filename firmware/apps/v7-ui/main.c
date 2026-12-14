@@ -432,6 +432,12 @@ static volatile float mk[4][OSFX_MAX_KNOBS];             /* v77: an installed mo
 static volatile float s_ovl_guard = 1;                      /* Settings > Chain > Overload guard */
 static volatile float s_def_amp = 0, s_def_cab = 0;         /* v73: Settings > Amp and Cab: new blocks' Mode / Length */
 static volatile float s_ovl_grace = 1;                      /* v59g: Settings > Chain > Overload: wait after a switch */
+static volatile float s_ovl_lim = 4, s_grace_t = 2;         /* build 101: the guard's limit, the wait's length (indices) */
+static volatile float s_ovl_delay = 0, s_warn_t = 1;        /* build 101: Overload protection: act after; warning: after */
+static const uint8_t ovl_lim_tab[] ITCM_RO = {80, 85, 88, 90, 92, 95};          /* % (92: as before) */
+static const uint16_t grace_tab[] = {500, 1000, 1500, 2000, 3000};      /* ms (1500: as before) */
+static const uint16_t ovl_delay_tab[] = {0, 500, 1000, 2000, 3000};     /* ms (0, at once: as before) */
+static const uint16_t warn_t_tab[] = {1000, 2000, 3000, 5000, 10000};   /* ms (2000: as before) */
 static volatile uint32_t main_ms;
 static uint32_t preset_ms = 0xFFFFFFFFu;                   /* v59g: main_ms of the last preset load / new preset */
 static uint32_t ovl_excused = 0xFFFFFFFFu;                 /* issue #49: the preset_ms whose one overload was excused */
@@ -536,7 +542,7 @@ static int dr_on;                                          /* the main loop's vi
  * by kind and type, measured on the pedal (v59h, USB `prof`: each block's share of the worst block, so already on the
  * high side; analysis/free-chain.md); copies run a little slower, the extra reverb (its arena in SDRAM) about twice as
  * slow. A preset change is not guarded: the preset ran when it was saved, and the costs' sum is above its real load. */
-#define OVL_LIMIT 92.0f
+#define OVL_LIMIT ((float)ovl_lim_tab[(unsigned)(s_ovl_lim + 0.5f) % 6u])   /* build 101: Settings > Chain > Overload guard: limit */
 static int ovl_t(float v, int n) { int t = (int)(v + 0.5f); return t >= 0 && t < n ? t : 0; }
 /* An installed module's cost, by instance (0: none, a factory type: the tables below). The main loop sets it from the
  * module file's own measured cost (tools/osfx.py: instructions per block; OVL_INSTR_PCT of them are about 1 % of the
@@ -1427,6 +1433,10 @@ LABELS(lab_boot, "Last used", "First saved", "None")
 LABELS(lab_rec, "Processed", "Dry (DI)", "Both (L/R)")
 LABELS(lab_out, "Mono", "Stereo")                          /* build 77 */
 LABELS(lab_ovl, "Off", "Lighten first", "Switch blocks off")   /* issue #49 (1: "On" before) */
+LABELS(lab_ovl_lim, "80 %", "85 %", "88 %", "90 %", "92 %", "95 %")   /* build 101: ovl_lim_tab */
+LABELS(lab_grace_t, "0.5 s", "1 s", "1.5 s", "2 s", "3 s")            /* build 101: grace_tab */
+LABELS(lab_ovl_delay, "At once", "0.5 s", "1 s", "2 s", "3 s")        /* build 101: ovl_delay_tab */
+LABELS(lab_warn_t, "1 s", "2 s", "3 s", "5 s", "10 s")                /* build 101: warn_t_tab */
 LABELS(lab_low_bat, "Off", "5%", "10%", "20%")
 LABELS(lab_tun_out, "Dry signal (DI)", "Mute")
 LABELS(lab_fs_mode, "Presets", "Scenes", "Stomp", "Looper")
@@ -1606,7 +1616,9 @@ static const struct ui_param g_footswitch[] = {
 static const struct ui_param g_audio[] = {
     {"Input trim", &s_in_trim, -12, 12, 1, UI_DB, 0, 0},
     {"Overload protection", &s_ovl, 0, 2, 1, UI_LIST, 0, lab_ovl},   /* issue #49: Off, Lighten first, Switch blocks off */
+    {"Protection: act after", &s_ovl_delay, 0, 4, 1, UI_LIST, 0, lab_ovl_delay},   /* build 101 */
     {"DSP limit warning", &s_ovl_warn, 0, 1, 1, UI_ONOFF, 0, 0},       /* issue #49 */
+    {"Warning: after", &s_warn_t, 0, 4, 1, UI_LIST, 0, lab_warn_t},  /* build 101 */
     {"Pedal sound to outputs", &s_monitor, 0, 1, 1, UI_ONOFF, 0, 0},
     {"Output", &s_out_stereo, 0, 1, 1, UI_LIST, 0, lab_out},   /* build 77 */
 };
@@ -1692,7 +1704,9 @@ static struct ui_param cc_rows[CC_ROW0 + CC_G + CC_P] SDRAM_CC;   /* (DTCM and O
 /* v58: Settings > Chain (chain.h) */
 static const struct ui_param g_chain[] = {                  /* (v59: the preset's chain: the Preset page) */
     {"Overload guard", &s_ovl_guard, 0, 1, 1, UI_ONOFF, 0, 0},
+    {"Guard: limit", &s_ovl_lim, 0, 5, 1, UI_LIST, 0, lab_ovl_lim},   /* build 101 */
     {"Overload: wait after switch", &s_ovl_grace, 0, 1, 1, UI_ONOFF, 0, 0},   /* v59g (off: as before) */
+    {"Wait: length", &s_grace_t, 0, 4, 1, UI_LIST, 0, lab_grace_t},  /* build 101 */
     {"Wah in fixed chains", &s_wah_fixed, 0, 1, 1, UI_ONOFF, 0, 0},   /* v60e (off: the eight, as before) */
     {"Tails across presets", &s_tails, 0, 2, 1, UI_LIST, 0, lab_tails},   /* build 88 (#1; As before: v59e..87) */
 };
@@ -1806,6 +1820,8 @@ static const struct { const char *key; volatile float *v; float lo, hi; } skeys[
     {"fs_col_mode", &s_fs_colmode, 0, 1}, {"fs_bright", &s_fs_bright, 0, 2}, {"fs_off_dim", &s_fs_dim, 0, 1},
     {"fs_loop_col", &s_fs_loopc, 0, 1}, {"fs_tun_col", &s_fs_tunc, 0, 1},
     {"ovl_guard", &s_ovl_guard, 0, 1}, {"ovl_grace", &s_ovl_grace, 0, 1},                           /* v58, v59g */
+    {"ovl_limit", &s_ovl_lim, 0, 5}, {"ovl_grace_t", &s_grace_t, 0, 4},                             /* build 101 */
+    {"ovl_delay", &s_ovl_delay, 0, 4}, {"ovl_warn_t", &s_warn_t, 0, 4},                             /* build 101 */
     {"def_amp_mode", &s_def_amp, 0, 1}, {"def_cab_len", &s_def_cab, 0, CAB_LENS - 1},               /* v73 */
     {"exp_en", &s_exp_en, 0, 2}, {"exp_slot", &s_exp_slot, 0, 1}, {"exp_lo", &s_exp_lo, 0, 4095},       /* v60: expr.h */
     {"exp_hi", &s_exp_hi, 0, 4095}, {"exp_btn", &s_exp_btn, 0, 9},
@@ -3141,6 +3157,7 @@ int main(void)
             audio_take(&s);
             if (s.overloads != ovl_seen && ms - ovl_ms >= 250) {   /* the DSP fell behind: shed the heaviest block */
                 uint32_t nw = s.overloads - ovl_seen;
+                if (ms - ovl_ms > 1000u) ovl_run_ms = ms;   /* build 101: overloads since (a gap of 1 s: a new run) */
                 ovl_seen = s.overloads; ovl_ms = ms;
                 ovl_after_ms = ms - preset_ms;
                 /* v59g: within 1.5 s of a preset change an overload is the switch itself (the 50 ms of silence covers
@@ -3148,10 +3165,13 @@ int main(void)
                  * Issue #49: only the first one is the switch; a second means the preset itself is too heavy, so it
                  * acts at once (waiting out the 1.5 s, then 1 s between switch-offs, stuttered for seconds). Every
                  * overload counted after a switch-off is a chain still too heavy, so the next check is 250 ms later. */
-                int excuse = s_ovl_grace > 0.5f && ovl_after_ms < 1500u && nw == 1 && ovl_excused != preset_ms;
+                int excuse = s_ovl_grace > 0.5f && ovl_after_ms < grace_tab[sidx(&s_grace_t) % 5u] && nw == 1
+                             && ovl_excused != preset_ms;  /* (build 101: the wait's length, Settings > Chain) */
                 if (excuse) { ovl_excused = preset_ms; ui_message("DSP overload (preset change)", ""); }
-                else if (s_ovl > 0.5f) overload_relief();          /* (Settings > Audio > Overload protection) */
-                else ui_message("DSP overload", "");
+                else if (s_ovl > 0.5f && ms - ovl_run_ms >= ovl_delay_tab[sidx(&s_ovl_delay) % 5u])
+                    overload_relief();          /* (Settings > Audio > Overload protection; build 101: after overloads
+                                                   went on this long, its "Act after") */
+                else ui_message("DSP overload", "");   /* (Off, or waiting: only says so) */
             }
             if (s.peak[0] > pk_in) pk_in = s.peak[0];
             for (int c = 0; c < AUDIO_CH; c++) if (s.peak[c] > pk4[c]) pk4[c] = s.peak[c];

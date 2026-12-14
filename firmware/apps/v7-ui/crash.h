@@ -157,7 +157,7 @@ __attribute__((noipa)) static void crash_show_saved(void)
 /* DSP overload (audio.c falls more than AUDIO_OVL_BLOCKS behind, then rests 50 ms): switch off the heaviest block
  * that is on (the NAM amp costs about half the budget; off blocks cost nothing once faded), and say so. One per
  * second at most, so the load can drop first. */
-static uint32_t ovl_seen, ovl_ms;
+static uint32_t ovl_seen, ovl_ms, ovl_run_ms;            /* (build 101: ovl_run_ms, the first of a run of overloads) */
 /* Issue #49: Settings > Audio > Overload protection 1, Lighten first (the default): before a block goes off, the Amp
  * goes to Light, the Fitted Filter engine (only when its model has Light data: 14 % instead of 48 %), then a Cab
  * longer than 21 ms is cut to 21 ms (its IR's cost follows its length). The sound stays close instead of the amp disappearing. Returns 1 if it
@@ -199,8 +199,8 @@ __attribute__((noipa)) static void overload_relief(void)     /* noipa: tests cal
     ui_message("DSP overload", "");
 }
 
-/* Issue #49: Settings > Audio > DSP limit warning: a load above 92 % (the guard's limit: a little more and the pedal
- * drops out) for 2 s is named once; again after it went below 85 % or after another preset loaded. Every 100 ms, after
+/* Issue #49: Settings > Audio > DSP limit warning: a load above 92 % (a little more and the pedal drops out; fixed,
+ * whatever the guard's limit) for 2 s (build 101: "DSP limit warning: after") is named once; again after it went below 85 % or after another preset loaded. Every 100 ms, after
  * ovl_load10. */
 static void near_limit(uint32_t ms)
 {
@@ -208,7 +208,7 @@ static void near_limit(uint32_t ms)
     static uint8_t warned;
     if (preset_ms != preset_seen || ovl_load10 < 850u) { preset_seen = preset_ms; warned = 0; }
     if (ovl_load10 <= 920u) { high_ms = ms; return; }
-    if (warned || s_ovl_warn < 0.5f || ms - high_ms < 2000u) return;
+    if (warned || s_ovl_warn < 0.5f || ms - high_ms < warn_t_tab[(unsigned)(s_warn_t + 0.5f) % 5u]) return;
     warned = 1;
     char b[8];
     put(fmt_u(b, (ovl_load10 + 5u) / 10u), " %");

@@ -19,6 +19,11 @@ New features come out first in betas: pre-releases like `1.1.0-beta.1`, for tryi
   ([#49](https://github.com/JackMechem/open-stomp-firmware/issues/49))
 - **DSP limit warning** (Settings > Audio, on): when a preset's load stays above 92 % for 2 s, the pedal says so
   ("DSP near its limit: 95 %"), before it starts dropping out. ([#49](https://github.com/JackMechem/open-stomp-firmware/issues/49))
+- The overload timings and the guard's limit can be set, each defaulting to the way before: **Guard: limit**
+  (Settings > Chain, 80 to 95 %, 92 %), **Wait: length** (how long after a preset change one overload is excused,
+  0.5 to 3 s, 1.5 s), **Protection: act after** (Settings > Audio, how long overloads go on before Overload
+  protection acts, at once to 3 s) and **Warning: after** (1 to 10 s, 2 s).
+  ([#49](https://github.com/JackMechem/open-stomp-firmware/issues/49))
 
 ### Changed
 

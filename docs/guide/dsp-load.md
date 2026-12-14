@@ -26,15 +26,20 @@ These settings decide what happens:
   - **Off**: the pedal only shows **DSP overload** and changes nothing; it keeps dropping out while the preset is too
     heavy.
 
-  It acts at most every 250 ms, so the load can settle.
+  It acts at most every 250 ms, so the load can settle. **Protection: act after** (Settings > Audio, **At once**)
+  makes it wait until overloads have gone on for 0.5, 1, 2 or 3 s: a short burst (a busy passage) then only drops out
+  briefly and changes nothing, but a preset that keeps overloading drops out until then.
 - **Overload guard** (Settings > Chain, on): before a block you switch on (or add) starts, the pedal estimates its
   cost. If the load would pass 92 %, the block stays off and the pedal says **Block: kept off, the DSP would be at
   N %**. Loading a preset is not guarded: a saved preset comes up as it was saved. Off: blocks always switch on.
-- **Overload: wait after switch** (Settings > Chain, on): the first overload within 1.5 s of a preset change only
-  mutes briefly (**DSP overload (preset change)**) and changes nothing, because a preset change can cause a short
-  peak that is not a real problem. A second one means the preset is too heavy, and Overload protection acts at once.
+  **Guard: limit** (Settings > Chain, **92 %**) moves that line: 80 to 90 % keeps more headroom, 95 % lets heavier
+  chains on but leaves little room before the pedal drops out.
+- **Overload: wait after switch** (Settings > Chain, on): the first overload within 1.5 s of a preset change
+  (**Wait: length**, 0.5 to 3 s) only mutes briefly (**DSP overload (preset change)**) and changes nothing, because a
+  preset change can cause a short peak that is not a real problem. A second one means the preset is too heavy, and Overload protection acts at once.
   Off: every overload right after a preset change is handled like any other.
-- **DSP limit warning** (Settings > Audio, on): when the load stays above 92 % for 2 s, the pedal shows **DSP near
+- **DSP limit warning** (Settings > Audio, on): when the load stays above 92 % for 2 s (**Warning: after**: 1 to
+  10 s), the pedal shows **DSP near
   its limit** and the load. A little more (a block switched on, a busier passage) and it drops out. The warning comes
   once, and again after the load went below 85 % or another preset loaded.
 

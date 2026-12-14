@@ -2443,6 +2443,16 @@ if "command" in sym and "accept_upload" in sym:
     mu.mem_write(sym["ovl_load10"], struct.pack("<I", 915)); wf(sym["s_ovl_guard"], 0.0); setf("delay2", 1)
     call("ovl_guard", rd(sym["chain_len"]) & 0xFF); g3 = getf("delay2"); wf(sym["s_ovl_guard"], 1.0)
     mu.mem_write(sym["ovl_load10"], struct.pack("<I", 0))
+    # build 101: Settings > Chain > Guard: limit (index 0: 80 %): at 80 % a block stays off, at 50 % it goes on; 92 % again
+    wf(sym["s_ovl_lim"], 0.0); setf("delay2", 0); call("ovl_guard", rd(sym["chain_len"]) & 0xFF)
+    mu.mem_write(sym["ovl_load10"], struct.pack("<I", 800)); setf("delay2", 1)
+    call("ovl_guard", rd(sym["chain_len"]) & 0xFF); l80 = getf("delay2"); setf("delay2", 0); call("ovl_guard", rd(sym["chain_len"]) & 0xFF)
+    mu.mem_write(sym["ovl_load10"], struct.pack("<I", 500)); setf("delay2", 1)
+    call("ovl_guard", rd(sym["chain_len"]) & 0xFF); l50 = getf("delay2"); setf("delay2", 0); call("ovl_guard", rd(sym["chain_len"]) & 0xFF)
+    wf(sym["s_ovl_lim"], 4.0); mu.mem_write(sym["ovl_load10"], struct.pack("<I", 800)); setf("delay2", 1)
+    call("ovl_guard", rd(sym["chain_len"]) & 0xFF); l92 = getf("delay2"); mu.mem_write(sym["ovl_load10"], struct.pack("<I", 0))
+    check("app (build 101): Guard: limit 80 %: at 80 % a Delay stays off, at 50 % it goes on; at 92 % (the default) 80 % goes on",
+          l80 == 0 and l50 == 1 and l92 == 1, f"{l80} {l50} {l92}")
     check("app (v58): overload guard: at 91.5 % a Delay switched on stays off ('Delay 2: kept off, the DSP would be at "
           "9x %'); at 50 % it goes on; guard off: on", g1 == 0 and "kept off, the DSP would be at 9" in gm and g2 == 1 and g3 == 1,
           f"{g1} {gm!r} {g2} {g3}")
