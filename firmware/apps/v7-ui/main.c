@@ -3179,6 +3179,7 @@ int main(void)
             o = put(o, " ovl_gap="); o = fmt_fix(o, (int32_t)((uint64_t)s.ovl_gap * 1000u / period), 1);   /* v59g: % of */
             o = put(o, " ovl_cyc="); o = fmt_fix(o, (int32_t)((uint64_t)s.ovl_cyc * 1000u / period), 1);   /* a block */
             o = put(o, " ovl_after="); o = fmt_u(o, ovl_after_ms);
+            o = put(o, " ovl_starved="); o = fmt_u(o, s.ovl_starved);   /* issue #49: of ovl, the main loop starved */
             o = put(o, " starve=");  o = fmt_u(o, s.starved[0] + s.starved[1]);
             o = put(o, " err="); o = fmt_u(o, s.errors[0] + s.errors[1]);
             o = put(o, " rate="); o = fmt_u(o, rate);
