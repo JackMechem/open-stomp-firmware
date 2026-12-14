@@ -131,7 +131,10 @@ The guard can be switched off in Settings > Chain > Overload guard.
 
 If the DSP falls more than 4 blocks behind anyway, `drivers/audio.c` drops the backlog, outputs 50 ms of silence
 without calling the processor, then fades the next block in. The main loop then switches off the heaviest block that
-is on (`overload_relief`), at most every 250 ms. Within 1.5 s of a preset change the first overload is taken for the
+is on (`overload_relief`), at most every 250 ms. With Settings > Audio > Overload protection on **Lighten first**
+(the default, `s_ovl` 1) it first tries `overload_lighten`: the Amp to Light (Fitted Filter, when the model has Light
+data) and a Cab longer than 21 ms to 21 ms, one step per overload; **Switch blocks off** (2) skips that, **Off** (0)
+only shows the message. The saved value 1 was "On" before, so everyone who had it on gets Lighten first. Within 1.5 s of a preset change the first overload is taken for the
 switch itself and only shown ("DSP overload (preset change)"); a second one means the preset is too heavy and is
 acted on at once (Settings > Chain > Overload: wait after switch; off: every overload is acted on).
 
@@ -139,6 +142,18 @@ acted on at once (Settings > Chain > Overload: wait after switch; off: every ove
 the main loop so the pedal stays controllable. The fade-in avoids a click when the processor resumes. Before issue
 #49 the pedal excused every overload in the 1.5 s and then waited 1 s between switch-offs: a preset far too heavy
 stuttered for seconds. Every overload after a switch-off comes from a chain still too heavy, so 250 ms is enough.
+
+**Why Lighten first:** switching the Amp off changes the sound completely, while its Fitted Filter keeps it close at
+about a third of the cost; the Cab's cost follows its length, and 21 ms keeps most of a cab's character.
+
+### The DSP limit warning
+
+`near_limit` (in `crash.h`, every 100 ms after the load is measured): a load above 92 % for 2 s shows "DSP near its
+limit" once; it can warn again after the load went below 85 % or another preset loaded. Settings > Audio > DSP limit
+warning switches it off.
+
+**Why:** 92 % is the guard's limit. Above it, a busier passage or one more block and the pedal drops out or starves
+its screen; saying so early lets the player lighten the preset before it matters.
 
 ### Shedding for a starved main loop
 

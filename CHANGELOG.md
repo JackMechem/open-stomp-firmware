@@ -10,6 +10,16 @@ New features come out first in betas: pre-releases like `1.1.0-beta.1`, for tryi
 
 ## [Unreleased]
 
+### Added
+
+- **Overload protection** (Settings > Audio) has three choices. **Lighten first**, the new default, makes a preset
+  that overloads lighter to run before anything is switched off: the Amp's Engine goes to Fitted Filter (if its
+  model has one), then a long Cab is set to 21 ms, and only then are blocks switched off. **Switch blocks off** is
+  the way before (the heaviest block goes off at once), and **Off** only shows the message.
+  ([#49](https://github.com/JackMechem/open-stomp-firmware/issues/49))
+- **DSP limit warning** (Settings > Audio, on): when a preset's load stays above 92 % for 2 s, the pedal says so
+  ("DSP near its limit: 95 %"), before it starts dropping out. ([#49](https://github.com/JackMechem/open-stomp-firmware/issues/49))
+
 ### Changed
 
 - A cleanup pass over the whole firmware (drivers, DSP, screen, app), with no change in what the pedal does: the sound
