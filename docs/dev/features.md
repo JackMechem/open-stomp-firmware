@@ -131,10 +131,14 @@ The guard can be switched off in Settings > Chain > Overload guard.
 
 If the DSP falls more than 4 blocks behind anyway, `drivers/audio.c` drops the backlog, outputs 50 ms of silence
 without calling the processor, then fades the next block in. The main loop then switches off the heaviest block that
-is on (`overload_relief`), at most once a second.
+is on (`overload_relief`), at most every 250 ms. Within 1.5 s of a preset change the first overload is taken for the
+switch itself and only shown ("DSP overload (preset change)"); a second one means the preset is too heavy and is
+acted on at once (Settings > Chain > Overload: wait after switch; off: every overload is acted on).
 
 **Why:** this is the second line of defence, for loads the guard didn't predict. Silence for 50 ms frees the CPU for
-the main loop so the pedal stays controllable. The fade-in avoids a click when the processor resumes.
+the main loop so the pedal stays controllable. The fade-in avoids a click when the processor resumes. Before issue
+#49 the pedal excused every overload in the 1.5 s and then waited 1 s between switch-offs: a preset far too heavy
+stuttered for seconds. Every overload after a switch-off comes from a chain still too heavy, so 250 ms is enough.
 
 ### Shedding for a starved main loop
 

@@ -29,6 +29,10 @@ New features come out first in betas: pre-releases like `1.1.0-beta.1`, for tryi
   heaviest block off, with the usual "DSP overload: switched off" message.
   ([#49](https://github.com/JackMechem/open-stomp-firmware/issues/49),
   [#34](https://github.com/JackMechem/open-stomp-firmware/issues/34))
+- A preset too heavy for the DSP no longer stutters for seconds after it loads. The pedal ignored every overload in
+  the first 1.5 s after a preset change (meant for the switch itself) and then switched off one block a second, so it
+  kept dropping out until enough was off. Now only the first overload after a change is ignored, and the next check
+  comes 250 ms after a switch-off: one or two short dropouts. ([#49](https://github.com/JackMechem/open-stomp-firmware/issues/49))
 - The DSP load on the screen, in the Manager and on the HANG screen is now right near 100 %. It was measured per
   audio interrupt, which near 100 % runs many blocks in a row, so it jumped between 0 and thousands of %; the HANG
   screen showed the load from before the pedal got stuck.
