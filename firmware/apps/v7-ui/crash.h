@@ -166,6 +166,8 @@ static int overload_lighten(void)
 {
     if (inst_in(2) && amp_on > 0.5f && amp_mode < 0.5f && light_loaded()) {
         amp_mode = 1.0f;
+        amp_sync();                                        /* (amp_light for the DSP's next block, then: */
+        dsp_amp_light_jump();                              /*  no 20 ms of both engines, which overloaded again) */
         ui_message("DSP overload: Amp to Fitted Filter", "");
         return 1;
     }

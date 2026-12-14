@@ -134,7 +134,9 @@ without calling the processor, then fades the next block in. The main loop then 
 is on (`overload_relief`), at most every 250 ms. With Settings > Audio > Overload protection on **Lighten first**
 (the default, `s_ovl` 1) it first tries `overload_lighten`: the Amp to Light (Fitted Filter, when the model has Light
 data) and a Cab longer than 21 ms to 21 ms, one step per overload; **Switch blocks off** (2) skips that, **Off** (0)
-only shows the message. The saved value 1 was "On" before, so everyone who had it on gets Lighten first. Within 1.5 s of a preset change the first overload is taken for the
+only shows the message. The saved value 1 was "On" before, so everyone who had it on gets Lighten first. The Amp's
+switch to Light is a jump (`dsp_amp_light_jump`), not the usual 20 ms crossfade: during a crossfade both engines run,
+which right after an overload overloaded again; the overload's silence and fade-in cover the jump. Within 1.5 s of a preset change the first overload is taken for the
 switch itself and only shown ("DSP overload (preset change)"); a second one means the preset is too heavy and is
 acted on at once (Settings > Chain > Overload: wait after switch; off: every overload is acted on).
 
