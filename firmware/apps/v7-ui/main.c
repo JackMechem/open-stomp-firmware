@@ -1390,7 +1390,7 @@ static volatile float s_list_hold = 0;
  * is in use or the footswitches are on scenes */
 static volatile float s_show_scn = 0;
 /* Audio */
-static volatile float s_in_trim = 0, s_ovl = 1, s_monitor = 1;
+static volatile float s_in_trim = 0, s_ovl = 1, s_monitor = 1, s_ovl_warn = 1;
 static volatile float s_out_stereo = 1;                    /* build 77: Settings > Audio > Output: 0 Mono, 1 Stereo
                                                               (Stereo by default since build 81) */
 /* display speed (v35, analysis/ui-speed.md; USB only): the SDRAM's memory types (mem.h: 0 Device as the boot program
@@ -1426,6 +1426,7 @@ LABELS(lab_module, "Open the page", "Switch on/off")
 LABELS(lab_boot, "Last used", "First saved", "None")
 LABELS(lab_rec, "Processed", "Dry (DI)", "Both (L/R)")
 LABELS(lab_out, "Mono", "Stereo")                          /* build 77 */
+LABELS(lab_ovl, "Off", "Lighten first", "Switch blocks off")   /* issue #49 (1: "On" before) */
 LABELS(lab_low_bat, "Off", "5%", "10%", "20%")
 LABELS(lab_tun_out, "Dry signal (DI)", "Mute")
 LABELS(lab_fs_mode, "Presets", "Scenes", "Stomp", "Looper")
@@ -1604,7 +1605,8 @@ static const struct ui_param g_footswitch[] = {
 };
 static const struct ui_param g_audio[] = {
     {"Input trim", &s_in_trim, -12, 12, 1, UI_DB, 0, 0},
-    {"Overload protection", &s_ovl, 0, 1, 1, UI_ONOFF, 0, 0},
+    {"Overload protection", &s_ovl, 0, 2, 1, UI_LIST, 0, lab_ovl},   /* issue #49: Off, Lighten first, Switch blocks off */
+    {"DSP limit warning", &s_ovl_warn, 0, 1, 1, UI_ONOFF, 0, 0},       /* issue #49 */
     {"Pedal sound to outputs", &s_monitor, 0, 1, 1, UI_ONOFF, 0, 0},
     {"Output", &s_out_stereo, 0, 1, 1, UI_LIST, 0, lab_out},   /* build 77 */
 };
@@ -1827,7 +1829,7 @@ static const struct { const char *key; volatile float *v; float lo, hi; } skeys[
     {"fs_to_scenes", &s_jump_scn, 0, 1}, {"list_hold", &s_list_hold, 0, 1},
     {"show_scenes", &s_show_scn, 0, 1}, {"fs_wrap", &s_wrap, 0, 1},
     {"fs_lights", &s_fs_lights, 0, 1}, {"boot_preset", &s_boot_preset, 0, 2},
-    {"in_trim", &s_in_trim, -12, 12}, {"ovl_auto", &s_ovl, 0, 1}, {"monitor", &s_monitor, 0, 1},
+    {"in_trim", &s_in_trim, -12, 12}, {"ovl_auto", &s_ovl, 0, 2}, {"ovl_warn", &s_ovl_warn, 0, 1}, {"monitor", &s_monitor, 0, 1},
     {"out_stereo", &s_out_stereo, 0, 1},                   /* build 77 */
     {"rec_src", &s_rec_src, 0, 2}, {"rec_db", &s_rec_db, -12, 12}, {"play_level", &s_play, 0, 1},
     {"play_knob", &s_play_knob, 0, 1}, {"low_bat", &s_low_bat, 0, 3},
@@ -3158,6 +3160,7 @@ int main(void)
             irq_off();          /* (v59h: the guard adds to ovl_pend[1] in the interrupt) */
             ovl_pend[0] = ovl_pend[1]; ovl_pend[1] = 0.0f;
             irq_on();
+            near_limit(ms);                                /* issue #49 */
             info_dsp = (int)((uint64_t)s.dsp_cycles * 1000u / period);
             ui_footer(info_dsp);
             if (info_dsp > info_dsp_max) info_dsp_max = info_dsp;

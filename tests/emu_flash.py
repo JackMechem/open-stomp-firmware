@@ -2742,10 +2742,39 @@ if "command" in sym and "accept_upload" in sym:
         mu.hook_del(h)
 
     # 9. DSP overload: the heaviest block that is on goes off first (Amp, then Cab, then Reverb ...)
+    sovl = lambda v: mu.mem_write(sym["s_ovl"], struct.pack("<f", v))
+    sovl(2.0)                                                 # (issue #49: Switch blocks off, the old way)
     setf("amp", 1); setf("cab", 1); setf("rev", 0)
     call("overload_relief"); a1, c1 = getf("amp"), getf("cab")
     call("overload_relief"); c2 = getf("cab")
     check("app: overload switches off the Amp first, then the Cab", a1 == 0 and c1 == 1 and c2 == 0, f"{a1} {c1} {c2}")
+    # issue #49: Overload protection 0 Off: nothing goes off; 1 Lighten first: the Amp to Light (its model has Light
+    # data), then a Cab longer than 21 ms to 21 ms, then blocks as before; no Light data, a short IR: blocks at once
+    def returns(name, v):                                     # the firmware function returns v
+        def h(uc, a, sz, d):
+            uc.reg_write(UC_ARM_REG_R0, v); uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
+        a0 = sym[name] & ~1
+        hd = mu.hook_add(UC_HOOK_CODE, h, begin=a0, end=a0)
+        mu.ctl_remove_cache(a0, a0 + 4)
+        return hd
+    sovl(0.0); setf("amp", 1); setf("cab", 1)
+    call("overload_relief"); o0 = (getf("amp"), getf("cab"), um())
+    sovl(1.0); setf("amp_mode", 0); setf("cab_len", 0)
+    hl = [returns("light_loaded", 1), returns("ir_used", 2048)]
+    call("overload_relief"); l1 = (getf("amp"), getf("amp_mode"), getf("cab_len"), um())
+    call("overload_relief"); l2 = (getf("amp"), getf("cab"), getf("cab_len"), um())
+    call("overload_relief"); l3 = (getf("amp"), getf("cab"))
+    for h in hl: mu.hook_del(h)
+    setf("amp", 1); setf("amp_mode", 0); setf("cab_len", 0)
+    hl = [returns("light_loaded", 0), returns("ir_used", 1024)]
+    call("overload_relief"); l4 = (getf("amp"), getf("amp_mode"), getf("cab_len"))
+    for h in hl: mu.hook_del(h)
+    check("app (issue #49): Overload protection Off: nothing goes off; Lighten first: the Amp to Fitted Filter, then the Cab to "
+          "21 ms, then the Amp off; without Light data and with a short IR, the Amp off at once",
+          o0 == (1.0, 1.0, "DSP overload") and l1 == (1.0, 1.0, 0.0, "DSP overload: Amp to Fitted Filter")
+          and l2 == (1.0, 1.0, 2.0, "DSP overload: Cab length 21 ms") and l3 == (0.0, 1.0)
+          and l4 == (0.0, 0.0, 0.0), f"{o0} {l1} {l2} {l3} {l4}")
+    sovl(1.0); setf("amp", 1); setf("cab", 1); setf("amp_mode", 0); setf("cab_len", 0)
     # 8m. v61: the Tiny Stomp (model 3, tiny_setup): its footswitches (GPIO1_14 left, GPIO1_19 right) and knob press
     # (GPIO1_20) count presses; the Lite's other buttons, whose pins float low on the Tiny, never do; the knob turns on
     # GPIO1_21 (A) / GPIO1_17 (B), not the Lite's GPIO1_9 / 10; volume from ADC1 IN12; its outputs made outputs, its
