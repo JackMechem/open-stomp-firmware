@@ -22,7 +22,7 @@ New features come out first in betas: pre-releases like `1.1.0-beta.1`, for tryi
   or a Settings row, and press it: you're taken back to its new row; each control has its own range, e.g. the delay
   mix up while the gain goes down), and up to two footswitches (**Add a Footswitch**, then press it: the pedal's toe
   switch, a MIDI one, the jack's): **Next State**, **Toggle Controls** (their own controls, each with an Off and an On
-  value), or a footswitch's job, the Tuner, the footswitch mode. The Preset page lists each pedal too, with its
+  value), or a footswitch's job, the Tuner, the footswitch mode. After **Add Control** the pedal goes to Home, its bar saying **Select a control and press it** until you do (HOME there cancels). The Preset page lists each pedal too, with its
   position and **Calibrate** (also while it follows the global mappings: the calibration is global), and this
   preset's controls. A state that moves the Wah's position switches
   the Wah on, the others off. The card now shows on every pedal (the Lite: **No pedals configured** until you add one).

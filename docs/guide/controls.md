@@ -93,9 +93,10 @@ Then its page opens, on **Add Control**. After a minute with nothing, or **Cance
 - **States** [1]: up to 4. Each state moves its own controls; a footswitch set to **Next State** steps through them, as
   the full Dual Stomp's button switches between volume and wah.
 - Under **State 1** (or **Controls** with one state): a row per control, then **Add Control**. Press **Add Control**:
-  the pedal says **Select a control, then press it**. Go to the control (open its block's page and select its row, or
-  its On / Off, or a Settings row) and press the knob. It's added (heel 0 %, toe 100 %) and you're back on its row.
-  A control that can't be mapped says so and stops; pressing Add Control again, or waiting a minute, cancels.
+  the pedal goes to Home, and the bar at the bottom says **Select a control and press it**. Go to the control (open
+  its block's page and select its row, or its On / Off, or a Settings row) and press the knob. It's added (heel 0 %,
+  toe 100 %) and you're back on its row. A control that can't be mapped says so and stops; HOME on Home, or waiting
+  a minute, cancels.
 - A control's row shows its range (**0-100 %**). Press it to set **At Heel** and **At Toe** (in percent of the
   control's own range; heel above toe turns it round: one control up while another goes down), move it to another
   **State**, make it this preset's only (**Map**), or **Remove** it.

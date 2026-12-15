@@ -3006,6 +3006,13 @@ if "command" in sym and "accept_upload" in sym:
     wr(sym["main_ms"], 500700); call("pd_poll"); xb = (rf(sym["s_pb"] + 8), rf(sym["s_pa"] + 8), rf(sym["s_pn"] + 4)); b_sel = sel_name()
     st_m = ustr(); pg_m = pd_names_()
     names_ = pd_names_(); at_pd(names_.index("Add Control")); press()
+    um_ = lambda: bytes(mu.mem_read(sym["msg"], 48)).split(b"\0")[0].decode()
+    call("pd_poll"); xk_h = (call("ui_at_home"), um_(), s32(rd(sym["xk_id"])) >= 0)
+    call("bind_fire", 4); xk_c = (s32(rd(sym["xk_id"])), um_(), call("ui_at_home"))
+    at_exp("MIDI Pedal 1"); press(); names_ = pd_names_(); at_pd(names_.index("Add Control")); press(); call("pd_poll")
+    check("app (build 128): Add Control goes Home, its bar saying 'Select a control and press it' while it waits; "
+          "HOME there turns it off (Add Control: off)",
+          xk_h == (1, "Select a control and press it", True) and xk_c == (-1, "Add Control: off", 1), f"{xk_h} {xk_c}")
     call("ui_block_button", 6, 0); call("ui_input", 2, 0, 0); press()
     lst_m = ccl("cc list x pd"); t_m = [e_.split(",")[2] for e_ in lst_m.split()[2:] if e_.split(",")[1] == "132"]
     t_m = t_m[0] if t_m else "delay_mix"

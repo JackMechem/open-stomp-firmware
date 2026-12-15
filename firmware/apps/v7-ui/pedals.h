@@ -210,7 +210,17 @@ UI_COLD static const char *act_xr_ctl(int run)             /* a control: "Delay 
     return t;
 }
 static int xk_id = -1, xk_pre, xk_dev;                     /* Add Control waiting for a control: which id, map, pedal */
-static uint32_t xk_ms;
+static uint32_t xk_ms, xk_said;
+static int xk_home;                                        /* build 128: go Home (pd_poll: not from inside the row's
+                                                              action), the prompt in Home's bar while it waits */
+#define XK_SAY "Select a control and press it"
+static int xk_cancel(void)                                 /* (HOME on Home: buttons.h) */
+{
+    if (xk_id < 0) return 0;
+    xk_id = -1; xk_home = 0;
+    ui_message("Add Control: off", "");
+    return 1;
+}
 UI_COLD static const char *act_xr_add(int run)
 {
     int pre = xr_pool(ui_label_p->v, xa_scope[1]), k = (int)(ui_label_p->v - xa_scope[pre]);
@@ -219,8 +229,8 @@ UI_COLD static const char *act_xr_add(int run)
     if (!run) return armed ? "Select, press" : "";
     if (armed) { xk_id = -1; return "Add Control: off"; }
     if (pre && preset_cur < 0) return "No preset loaded";
-    xk_id = id; xk_pre = pre; xk_dev = xa_dev[pre][k]; xk_ms = main_ms;
-    return "Select a control, then press it";
+    xk_id = id; xk_pre = pre; xk_dev = xa_dev[pre][k]; xk_ms = main_ms; xk_home = 1;
+    return XK_SAY;
 }
 /* id's controls in map pre (at most EXP_CTL), each named pfx + its name, then the row add (Add Control); the new
  * row count (help: the rows' help lines, or 0) */
@@ -848,6 +858,10 @@ UI_COLD __attribute__((noipa)) static void pd_poll(void)   /* (tests call it) */
     if (pl_mode && pl_ui && ui_settings_rows() != pl_rows) pl_mode = PL_OFF;   /* (left) */
     pc_poll();
     if (xk_id >= 0 && main_ms - xk_ms > 60000u) { xk_id = -1; ui_message("Add Control: no control pressed", ""); }
+    if (xk_id >= 0) {                                      /* build 128: Home, the prompt kept up in its bar */
+        if (xk_home) { xk_home = 0; ui_home_button(); xk_said = main_ms - 1000u; }
+        if (main_ms - xk_said >= 700u && ui_at_home()) { ui_message(XK_SAY, ""); xk_said = main_ms; }
+    }
     if (pd_sig() != pd_sig_was && !ui_settings_editing()) pd_rebuild();
 }
 static int pd_bar(void)                                    /* the status bar: 0 none, 1 VOL, 2 WAH, 3 EXP, 4 + state */
