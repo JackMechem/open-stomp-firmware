@@ -1559,6 +1559,13 @@ if "command" in sym and "accept_upload" in sym:
           rs == ["ok cc set"] * 5 and bad.startswith("err cc: no such target")
           and lst == "cc n=5/0 g,20,delay_mix,0,100 g,21,drive,20,60 g,22,eq_bass_hz,0,100 g,23,delay_type,0,100 "
                      "g,80,delay_mix,0,100", f"{rs} {bad!r} {lst!r}")
+    # build 120: "cc list ch" adds each entry's channel (0: the receive channel); "cc set ... lo hi ch" sets it; a set
+    # without one keeps it; plain "cc list" stays as it was (older Managers read five fields)
+    r1 = ccl("cc set g 21 drive 20 60 5"); l1 = ccl("cc list ch"); r2 = ccl("cc set g 21 drive 10 70"); l2 = ccl("cc list ch")
+    l3 = ccl("cc list"); r3 = ccl("cc set g 21 drive 20 60 17"); ccl("cc set g 21 drive 20 60 0")
+    check("app (build 120): USB 'cc list ch' lists channels, 'cc set ... <ch>' sets one, a set without keeps it, 17 refused",
+          r1 == "ok cc set" and " g,21,drive,20,60,5 " in l1 + " " and r2 == "ok cc set" and " g,21,drive,10,70,5" in l2
+          and " g,21,drive,10,70 " in l3 + " " and ",5" not in l3 and r3.startswith("?"), f"{r1!r} {l1!r} {r2!r} {l2!r} {l3!r} {r3!r}")
     vals = []
     for cc_, v_, k_ in ((20, 127, "delay_mix"), (20, 0, "delay_mix"), (20, 64, "delay_mix"), (21, 127, "drive"),
                         (21, 0, "drive"), (22, 0, "eq_bass_hz"), (22, 127, "eq_bass_hz"), (22, 64, "eq_bass_hz"),
@@ -2575,6 +2582,15 @@ if "command" in sym and "accept_upload" in sym:
           and b12[1] == "Delay Type" and b13[1] == "Delay Type" and sl2.endswith(":1") and "Select 1st" in u13,
           f"{fdef} {b0} {u0!r} {d0} {u1!r} {b1} {pg} {u2!r} {b2} {u3!r} {u4!r} {u5!r} {b5} {ed1} {(f1, l1, f2, l2)} {f3} "
           f"{u6!r} {u7!r} {f4} {ed2} {b6} {u8!r} {f5} {b7} {u9!r} {st9} {u10!r} {st10} {(a1, a2)} {sl} {u11!r} {u12!r} {(dt1, dt2)} {b12} {b13} {sl2} {u13!r}")
+    # build 120: USB fsmap: list, set, clear (the loaded preset's; an edit of it)
+    reply("preset 13"); call("preset_settled")
+    q0 = reply("fsmap"); q1 = reply("fsmap set l delay_mix 0.2 0.6"); q2 = reply("fsmap"); ed3 = call("p_edited")
+    q3 = reply("fsmap set l nonsense 0 1"); q4 = reply("fsmap clear l"); q5 = reply("fsmap"); q6 = reply("fsmap set x delay_mix 0 1")
+    check("app (build 120): USB 'fsmap' lists the preset's Per Preset footswitches; 'fsmap set' maps one (the preset "
+          "edited), an unknown key refused; 'fsmap clear' clears it",
+          q0 == "fsmap l=- r=delay,0.000,1.000" and q1 == "ok fsmap set" and q2 == "fsmap l=delay_mix,0.200,0.600 r=delay,0.000,1.000"
+          and ed3 == 1 and q3.startswith("err fsmap") and q4 == "ok fsmap clear" and q5 == q0 and q6.startswith("?"),
+          f"{q0!r} {q1!r} {q2!r} {ed3} {q3!r} {q4!r} {q5!r} {q6!r}")
     reply("chain gate,amp,rev2")
     # a copy's type: its knobs go to that type's defaults; presets keep the copies, their types and knobs
     call("chain_add", 6, 0); call("chain_add", 6, 0)                              # Delay, Delay 2

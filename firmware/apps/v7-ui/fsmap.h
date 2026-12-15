@@ -191,4 +191,44 @@ static const char *fsm_bar(int side, int pp, const char **st)
     *st = fsm_st[side];
     return fsm_txt[side];
 }
+/* USB (build 120): fsmap -> "fsmap l=<key>,<1st>,<2nd> r=-" (- : none) | fsmap set l|r <key> <1st> <2nd> | fsmap clear
+ * l|r: the loaded preset's Per Preset footswitches (an edit of it, as on the pedal) */
+static char *fsm_usb(char *o, const char *a)
+{
+    char tk[5][20];
+    int nt = 0;
+    for (const char *q = a; *q && nt < 5;) {
+        while (*q == ' ') q++;
+        if (!*q) break;
+        int l = 0;
+        while (*q && *q != ' ') { if (l < 19) tk[nt][l++] = *q; q++; }
+        tk[nt++][l] = 0;
+    }
+    int s = nt > 1 ? (keyeq(tk[1], "l") ? 0 : keyeq(tk[1], "r") ? 1 : -1) : -1;
+    float x = 0, y = 0;
+    if (!nt) {
+        o = put(o, "fsmap");
+        for (int i = 0; i < 2; i++) {
+            o = put(o, i ? " r=" : " l=");
+            if (fsm[i].t < 0) { *o++ = '-'; continue; }
+            o = put(o, keys[fsm[i].t].key); *o++ = ',';
+            o = fmt_val(o, fsm[i].a); *o++ = ','; o = fmt_val(o, fsm[i].b);
+        }
+    } else if (keyeq(tk[0], "set") && s >= 0 && nt == 5 && parse_float(tk[3], &x) && parse_float(tk[4], &y)) {
+        int t = -1;
+        for (unsigned k = 0; k < NKEYS; k++) if (keyeq(keys[k].key, tk[2])) t = (int)k;
+        if (!fsm_keyok(t)) o = put(o, "err fsmap: not a setting a footswitch can flip");
+        else if (preset_cur < 0) o = put(o, "err fsmap: no preset loaded");
+        else {
+            fsm[s] = (struct fsment){(int16_t)t, key_clamp((unsigned)t, x), key_clamp((unsigned)t, y)};
+            if (fsm_side == s) fsm_step = 0;
+            o = put(o, "ok fsmap set");
+        }
+    } else if (keyeq(tk[0], "clear") && s >= 0) {
+        fsm[s].t = -1;
+        if (fsm_side == s) fsm_step = 0;
+        o = put(o, "ok fsmap clear");
+    } else o = put(o, "? fsmap | fsmap set l|r <key> <1st> <2nd> | fsmap clear l|r");
+    return o;
+}
 static int fsm_lit(int side) { return fsm[side].t >= 0 && *keys[fsm[side].t].v == fsm[side].b; }   /* on the 2nd */
