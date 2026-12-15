@@ -1642,6 +1642,13 @@ static volatile float s_exp_en = 0, s_exp_slot = 0, s_exp_lo = 960, s_exp_hi = 3
  * Footswitch 2: a TRS dual footswitch's ring switch (the tip's: Pedal Button). Calibration learnt for: 0 nothing yet,
  * 1 the tip, 2 the ring (exp_lo / exp_hi then hold that wiring's readings). */
 static volatile float s_exp_wire = 0, s_exp_btn2 = 9, s_exp_cal = 0;
+/* build 123 (#66): MIDI expression pedals and buttons (pedals.h). A pedal: ch * 128 + cc + 1 (ch 1..16), 0 none. A
+ * button: kind * 4096 + ch * 128 + number + 1 (kind 0 a CC, 1 a note, 2 a program change), 0 none; its job: a
+ * footswitch job (lab_fs, before Per Preset), then Tuner, Footswitch mode, Nothing. */
+#define XP_N 4
+#define XB_N 4
+#define XBJ_NONE (FS_PP + 2)
+static volatile float s_xp[XP_N], s_xb[XB_N], s_xbj[XB_N] = {XBJ_NONE, XBJ_NONE, XBJ_NONE, XBJ_NONE};
 LABELS(lab_exp_jack, "Auto", "Off", "Expression", "Footswitch")
 LABELS(lab_exp_wire, "Auto", "Tip", "Ring")
 static unsigned vol_ch = 1;                                /* the master volume's ADC1 input (the Tiny Stomp: 12) */
@@ -1658,7 +1665,8 @@ static void exp_learn_arm(int s);
 __attribute__((noipa, used)) static int exp_learn_slot(void);
 /* build 89 (#14): the group's rows vary (a mapped slot's heel / toe / clear rows): exp_rows_build (expr.h) fills
  * exp_rows from these */
-#define EXP_ROWS 36                                        /* (build 122: + the controls, Add, the Tiny's rows) */
+#define EXP_ROWS 96                                        /* (build 122: + the controls, Add, the Tiny's rows; build
+                                                              123: the MIDI pedals and buttons) */
 static struct ui_param exp_rows[EXP_ROWS] SDRAM_CC;
 /* v59: the Preset page (Home's gear, right of the name): what belongs to this preset, apart from the pedal's Settings */
 static volatile int pp_save;                               /* Save / rename picked: the main loop opens the save list */
@@ -1689,7 +1697,7 @@ static const struct ui_param g_preset[] = {
  * own take over for their CC / slot), and while it is off the preset's own, a row each (a press: the CC editor), and
  * Add rows (pp_rows_build, settings.h). The page's second group is the CC editor (its rows: g_cced). */
 #define PP_FIXED (sizeof g_preset / sizeof g_preset[0])
-#define PP_ROWS (PP_FIXED + 2 + CC_P + 3)
+#define PP_ROWS (PP_FIXED + 2 + CC_P + 3 + XP_N + 2)        /* (build 123: an Add Control per MIDI pedal) */
 static struct ui_param pp_rows[PP_ROWS] SDRAM_CC;
 static struct ui_group preset_page[2] SDRAM_CC;           /* (pp_init) */
 static volatile float s_pp_follow = 1;                     /* the Follow Global switch (mirrors p_map_own: pp_map_poll) */
@@ -2167,6 +2175,10 @@ static const struct { const char *key; volatile float *v; float lo, hi; } skeys[
     {"lcd_dma", &s_lcd_dma, 0, 1}, {"lcd_diff", &s_lcd_diff, 0, 1}, {"lcd_whole", &s_lcd_whole, 0, 1}, {"dcache", &s_dcache, 0, 1},
     {"knob_dbl", &s_ko_dbl, 0, 1},                         /* (build 111) */
     {"exp_wire", &s_exp_wire, 0, 2}, {"exp_btn2", &s_exp_btn2, 0, 9}, {"exp_cal", &s_exp_cal, 0, 2},   /* build 122 (#63) */
+    {"xp1", &s_xp[0], 0, 2176}, {"xp2", &s_xp[1], 0, 2176}, {"xp3", &s_xp[2], 0, 2176}, {"xp4", &s_xp[3], 0, 2176},
+    {"xb1", &s_xb[0], 0, 10368}, {"xb2", &s_xb[1], 0, 10368}, {"xb3", &s_xb[2], 0, 10368}, {"xb4", &s_xb[3], 0, 10368},
+    {"xbj1", &s_xbj[0], 0, XBJ_NONE}, {"xbj2", &s_xbj[1], 0, XBJ_NONE}, {"xbj3", &s_xbj[2], 0, XBJ_NONE},
+    {"xbj4", &s_xbj[3], 0, XBJ_NONE},                      /* build 123 (#66): MIDI pedals and buttons */
 };
 
 /* theme colours: RGB888 <-> the panel's RGB565 */
@@ -2693,6 +2705,7 @@ static void midi_clock_tick(uint32_t us)
     int k = ctl_key_of(&delay_time);
     if (k >= 0) ctl_src_k[k] = SRC_MIDI;
 }
+static int xp_midi(uint8_t st, uint8_t d1, uint8_t d2);   /* build 123 (pedals.h): MIDI pedals / buttons, learning */
 __attribute__((noipa)) static void midi_in(const uint8_t *p, uint32_t us)   /* one USB-MIDI packet (noipa: tests) */
 {
     uint8_t st = p[1], d1 = p[2] & 127, d2 = p[3] & 127;
@@ -2707,6 +2720,7 @@ __attribute__((noipa)) static void midi_in(const uint8_t *p, uint32_t us)   /* o
     if (st == 0xFA || st == 0xFC) { mclk_n = 0; return; }
     int ch = sidx(&s_midi_ch), mine = !ch || (st & 15) == ch - 1;
     if (st < 0x80 || st >= 0xF0) return;
+    if (xp_midi(st, d1, d2)) return;                       /* build 123: a MIDI button's, or learning one / a pedal */
     if ((st & 0xF0) == 0xB0 && mine && cc_learn_on) { cc_learn(d1); return; }   /* v55: MIDI learn: to the selected control */
     if ((st & 0xF0) == 0xB0 && cc_applyf(d1, (float)d2 * (1.0f / 127.0f), (st & 15) + 1)) return;   /* v55: an assigned CC
                                                               (its fixed job skipped); build 104: a map's own channel */
@@ -3107,6 +3121,7 @@ __attribute__((noipa)) static int fs_lit(int side, int blinking)   /* the footsw
 #include "lights.h"                                        /* v57: the footswitch lights' colours */
 #include "expr.h"                                          /* v60: the full Dual Stomp's expression pedal */
 #include "settings.h"                                      /* build 104: Settings' cards, MIDI's switches, Developer */
+#include "pedals.h"                                        /* build 123 (#66): MIDI pedals and buttons, Add Control */
 
 /* v61: the Tiny Stomp (model 3; docs/OTHER-PEDALS.md "Pin map, measured"). Two footswitches (left GPIO1_14, right
  * GPIO1_19), the edit knob (press GPIO1_20; turn A = GPIO1_21, B = GPIO1_17, as its stock app samples them), master
@@ -3362,6 +3377,7 @@ static void inputs_poll(uint32_t ms)                        /* 100 times a secon
     fsm_poll(ms);                                          /* build 117: a mapping's prompt, kept up */
     cced_poll();                                           /* build 104: MIDI > Incoming > a mapping, edited */
     pp_map_poll();                                         /* build 122: the Preset page's Follow Global and mappings */
+    xp_poll();                                             /* build 123: MIDI pedals: learning, Add Control timing out */
     midi_masks();                                          /* build 104: MIDI's switches */
     pins_poll(ms);                                         /* build 104: Developer > Pin Monitor, Find a Port */
     power_poll(ms);
@@ -3429,6 +3445,7 @@ int main(void)
     ui_set_defaults(set_isdef);                             /* build 104: the dot by a changed setting */
     pp_init();                                             /* build 122: the Preset page's groups */
     ui_set_preset_page(preset_page, 2);                     /* v59 */
+    ui_set_press_hook(xk_press);                            /* build 123 (#66): Add Control: the control pressed */
     if (tiny) ui_set_menu(menu_page);                       /* v62: knob only (prefs_apply: the icon, a hold) */
     ui_set_info(info_line);
     prefs_apply();

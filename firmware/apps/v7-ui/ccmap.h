@@ -245,6 +245,7 @@ __attribute__((noipa)) static int cc_learn(int cc)         /* the CC that came w
     return 1;
 }
 static void cc_poll(uint32_t ms);
+static void xl_arm(int on);                                /* build 123 (pedals.h) */
 
 /* ---- MIDI > Incoming's rows (settings.h: cc_rows_build): a row per entry ---- */
 static char cc_names[CC_G + CC_P][16] SDRAM_CC;
@@ -312,11 +313,14 @@ static char *cc_usb(char *buf, char *o, const char *a)
     } else if (keyeq(tk[0], "learn") && nt > 1 && (keyeq(tk[1], "a") || keyeq(tk[1], "b") || keyeq(tk[1], "exp_off"))) {
         exp_learn_arm(keyeq(tk[1], "a") ? 1 : keyeq(tk[1], "b") ? 2 : 0);   /* build 89: cc learn a|b|exp_off */
         o = put(o, "ok cc learn "); o = put(o, tk[1]);
+    } else if (keyeq(tk[0], "learn") && nt > 1 && (keyeq(tk[1], "pedal") || keyeq(tk[1], "pedal_off"))) {
+        xl_arm(keyeq(tk[1], "pedal"));                 /* build 123 (#66): a MIDI pedal or button (pedals.h) */
+        o = put(o, "ok cc learn "); o = put(o, tk[1]);
     } else if (keyeq(tk[0], "learn")) {                /* cc learn [on|off] */
         cc_learn_on = nt > 1 ? keyeq(tk[1], "on") : !cc_learn_on;
         cc_learn_ms = main_ms;
         o = put(o, cc_learn_on ? "ok cc learn on" : "ok cc learn off");
     } else o = put(o, "? cc [list [ch]] | cc targets | cc set g|p <cc (128 / 129: expression A / B)> <target|none> [lo% hi% [ch 0-16]] | cc del g|p <cc> [target] | "
-                      "cc clear g|p | cc learn [on|off|a|b|exp_off]");
+                      "cc clear g|p | cc learn [on|off|a|b|exp_off|pedal|pedal_off]");
     return o;
 }

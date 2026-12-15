@@ -78,8 +78,11 @@ slot drives more than one). While a slot is mapped, three more rows show under i
 - **Clear Slot A** (or **B**): removes the mapping, so the slot is the volume pedal (or the wah) again.
 
 **Several controls at once.** A slot can drive as many controls as you like, each over its own range: map the slot
-again to another control (it adds one), or press **A: Add Control** (or **B: Add Control**), which adds a control and
-opens it. Each control has its own row under the slot, **A: Delay Mix 0-100 %**; press it to set **At Heel** and
+again to another control (it adds one), or press **A: Add Control** (or **B: Add Control**). The pedal says **Select a
+control, then press it**: go to the control (open its block's page and select its row, or its On / Off, or a
+Settings row) and press the knob. It's added (heel 0 %, toe 100 %) and you're back on its row. A row that can't be
+mapped says so and stops; pressing Add Control again, or waiting a minute, cancels. Each control has its own row
+under the slot, **A: Delay Mix 0-100 %**; press it to set **At Heel** and
 **At Toe** (set heel above toe to turn that control round: one control up while another goes down), move it to the
 other **Slot**, or **Remove** it.
 
@@ -101,8 +104,9 @@ in the chain).
 The Tiny Stomp's third jack takes an expression pedal or a footswitch. Plug it in; the pedal tells which after half a
 second (**Settings > Expression Pedal > Exp / Ctrl Jack**: Auto; or set Expression or Footswitch yourself).
 
-**An expression pedal** (a TRS cable: tip, ring, sleeve) works as the full Dual Stomp's above: slot A is a volume pedal,
-slot B the Wah, and either can drive any controls. **Now On** picks the slot (the Tiny has no pedal button).
+**An expression pedal** (a TRS cable: tip, ring, sleeve) works as the full Dual Stomp's slot A above: a volume pedal,
+or any controls you add. (The Tiny has no button to switch slots, so it has slot A only; for a second pedal, add a
+[MIDI pedal](#midi-pedals-and-buttons).)
 
 - **Wiring** [Auto]: most pedals (Roland, Boss, M-Audio) have the pot's wiper on the tip; Yamaha and Korg pedals have
   tip and ring the other way round. Auto tells them apart once you move the pedal. **Tip** uses the tip only: set it
@@ -118,8 +122,24 @@ preset, Next preset, Previous scene, Next scene, Footswitch mode, Looper, Nothin
 (set Exp / Ctrl Jack to **Footswitch**): the tip's switch runs **Footswitch**, the ring's **Footswitch 2**. A
 footswitch held down while you plug it in does nothing until you let go.
 
-On a Dual Stomp Lite the pedal settings are hidden. The Wah block is there all the same: drive its **Position** with a
-MIDI expression pedal (map a CC to it with MIDI learn) or turn it with the knob.
+On a Dual Stomp Lite the card has the MIDI pedals and buttons only. The Wah block is there all the same: drive its
+**Position** with a MIDI pedal or turn it with the knob.
+
+## MIDI pedals and buttons
+
+Any expression pedal that sends MIDI (over Bluetooth, USB or a MIDI interface) can be one more pedal, playing at the
+same time as the others, each with its own controls. So can its buttons.
+
+1. **Settings > Expression Pedal > Add MIDI Pedal or Button**. The row says **Move or press it**.
+2. Move the pedal, or press its button. The pedal listens to everything that comes in: a CC moving through values is a
+   pedal, **MIDI Pedal 1** (up to 4); a CC that only jumps between 0 and 127, a note or a program change is a button,
+   **Button 1** (up to 4). After a minute with nothing, it stops.
+3. A pedal: press **MIDI 1: Add Control** and press the control it should move, as above. Add as many as you like;
+   each has its own **At Heel** and **At Toe**. A button: pick its job in its row: a block on / off (Delay on/off,
+   OD/FX 2 on/off …), Previous / Next preset or scene, a scene, Tap tempo, the looper, Tuner, Footswitch mode.
+
+**Remove MIDI Pedal 1** removes the pedal and its global controls; **Remove Button 1** the button. A MIDI pedal's
+controls are MIDI CC mappings, so they also show under Settings > MIDI > Incoming.
 
 ## Default button layout
 

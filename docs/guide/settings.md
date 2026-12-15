@@ -336,9 +336,10 @@ reads high, so the level only goes up then, by at most 1 % a minute.
 
 ## Expression Pedal
 
-Shown on a full Dual Stomp and a Tiny Stomp (its Exp / Ctrl jack), not on the Dual Stomp Lite. See
-[Expression pedal](controls.md#expression-pedal-full-dual-stomp) and
-[The Tiny Stomp's Exp / Ctrl jack](controls.md#the-tiny-stomp-s-exp-ctrl-jack). The mappings here are the global ones;
+On every pedal: the full Dual Stomp's pedal, the Tiny Stomp's Exp / Ctrl jack, and MIDI pedals and buttons (on the
+Dual Stomp Lite, only those). See [Expression pedal](controls.md#expression-pedal-full-dual-stomp),
+[The Tiny Stomp's Exp / Ctrl jack](controls.md#the-tiny-stomp-s-exp-ctrl-jack) and
+[MIDI pedals and buttons](controls.md#midi-pedals-and-buttons). The mappings here are the global ones;
 a preset's own are on its Preset page.
 
 - **Expression Pedal** [Auto]: Auto (on only on a full Dual Stomp), Off (the pedal and its button do nothing), On.
@@ -346,7 +347,7 @@ a preset's own are on its Preset page.
   plugged in), Off, Expression, Footswitch (also a dual one).
 - **Wiring** [Auto] (Tiny Stomp): Auto, Tip (the tip is the wiper: Roland, Boss, M-Audio, or a pot on a mono cable),
   Ring (Yamaha, Korg).
-- **Now On** [A: Volume]: the slot the pedal drives; the button switches it (with a Wah in the chain: the Wah's on / off). Each choice says what that slot drives.
+- **Now On** [A: Volume] (not on the Tiny Stomp: slot A only): the slot the pedal drives; the button switches it (with a Wah in the chain: the Wah's on / off). Each choice says what that slot drives.
 - **Slot A**, **Slot B** [Volume, Wah]: what each slot drives. Press one, select a control, then move the pedal to map
   that slot to it ([Expression pedal](controls.md#expression-pedal-full-dual-stomp)).
 - **A at Heel**, **A at Toe**, **Clear Slot A** (and the same for B): only while that slot is mapped: the control's
@@ -354,7 +355,8 @@ a preset's own are on its Preset page.
   all of them.
 - **A: Delay Mix** (a row per control the slot drives) [its range]: press it to set its **At Heel** and **At Toe**,
   its **Slot**, **Map** (global or this preset) or **Remove** it.
-- **A: Add Control**, **B: Add Control**: adds a control to the slot and opens it (pick it in **Parameter**).
+- **A: Add Control**, **B: Add Control**: then go to a control and press it: added to the slot, and you're back on
+  its row.
 - **Learn Into** [Global]: Global or This preset, for a new mapping (the same setting as on the MIDI card).
 - **Position**: where the pedal is now, in %, and the raw reading (**Not in use** when the pedal is off).
 - **Calibrate**: press, rock the pedal fully back (heel), press, fully forward (toe), press (the Tiny Stomp also learns
@@ -365,6 +367,10 @@ a preset's own are on its Preset page.
   Footswitch mode, Looper, Nothing. On the Tiny Stomp: **Footswitch** (a footswitch in the jack) and **Footswitch 2
   (Ring)** [Nothing] (a dual footswitch's second switch), with the same choices.
 - **Reset the Calibration**: back to the ends the pedal came with (**Calibration: as it came**).
+- **MIDI Pedals and Buttons**: **MIDI Pedal 1** (its CC and channel), its controls (**MIDI 1: Delay Mix**),
+  **MIDI 1: Add Control**, **Remove MIDI Pedal 1** (and so on, up to 4); **Button 1: CC 80** [Nothing] (its job: a
+  footswitch job, Tuner, Footswitch mode), **Remove Button 1** (up to 4); **Add MIDI Pedal or Button**: then move the
+  pedal or press the button.
 
 ## Info and Reset
 

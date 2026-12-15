@@ -824,6 +824,7 @@ if "command" in sym and "accept_upload" in sym:
     gfield = lambda g_, o_: rd(sym["groups"] + GSZ * g_ + o_)
     call("groups_order"); call("ui_set_settings", sym["groups"], NGR)
     call("pp_init")                                        # (build 122: the Preset page's groups, as main makes them)
+    call("ui_set_press_hook", sym["xk_press"])            # (build 123: Add Control's press, as main sets it)
     call("ui_sys_button"); ss = ustr()
     call("ui_sys_button"); ss2 = ustr()
     check("app: pressing the preset name opens the preset list; HOME back; SYS opens Settings, again closes it",
@@ -845,7 +846,7 @@ if "command" in sym and "accept_upload" in sym:
           "card); Appearance > Theme is a list (turn = next theme); HOME twice closes",
           sp == "settings:8.1" and cdef == 1.0 and on1 == 0.0 and on0 == 1.0 and su == "settings:8"
           and se == "settings:5.1:edit" and t2 == 2.0 and sc == "home:preset", f"{sp} {cdef} {on1} {on0} {su} {se} {t2} {sc}")
-    call("ui_sys_button"); call("ui_input", 9, 0, 0); call("ui_input", 0, 1, 0); call("ui_input", 0, 1, 0); si = ustr()
+    call("ui_sys_button"); call("ui_input", 10, 0, 0); call("ui_input", 0, 1, 0); call("ui_input", 0, 1, 0); si = ustr()   # (build 123: past Expression Pedal)
     call("ui_input", 0, 0, 1); sib = ustr(); call("ui_input", 0, 0, 1); call("ui_input", 0, 0, 1)
     check("app: Settings > Info and Reset > Info opens (a page of lines); HOME back to its row",
           si == "settings:info" and sib == "settings:10.1", f"{si} {sib}")
@@ -1726,10 +1727,10 @@ if "command" in sym and "accept_upload" in sym:
     pf0 = bytes(mu.mem_read(sym["PF"], 26))
     wf(sym["s_set_order"], 1.0); call("prefs_apply"); pf1 = bytes(mu.mem_read(sym["PF"], 26))
     wf(sym["s_set_order"], 0.0); call("prefs_apply"); pf2 = bytes(mu.mem_read(sym["PF"], 26))
-    check("app (build 104): Settings' cards (the Lite: no Expression Pedal); Advanced Settings > Settings Home: List sets "
+    check("app (build 104): Settings' cards (the Lite: Expression Pedal too since build 123: MIDI pedals); Advanced Settings > Settings Home: List sets "
           "the home as a list (ui_prefs.set_list), Cards back",
           b6cards == ["Footswitches", "Knob and Buttons", "Sound", "Mixer", "DSP and Overloads", "Appearance", "MIDI",
-                      "USB and Bluetooth", "Power", "Info and Reset", "Developer"]
+                      "USB and Bluetooth", "Power", "Expression Pedal", "Info and Reset", "Developer"]
           and sum(a_ != b_ for a_, b_ in zip(pf0, pf1)) == 1 and pf2 == pf0, f"{b6cards} {pf0.hex()} {pf1.hex()}")
 
     # 8g4. v57: the footswitch lights' colours (lights.h): duties (left blue, left yellow, right blue, right yellow; 0..8)
@@ -2767,10 +2768,11 @@ if "command" in sym and "accept_upload" in sym:
     vc = lambda i: struct.unpack("<f", bytes(mu.mem_read(sym["volume_curve"] + 4 * i, 4)))[0]
     pedal(960); v_heel = rf(sym["exp_vol"]); pedal(3376); v_toe = rf(sym["exp_vol"]); pedal(2168); v_mid = rf(sym["exp_vol"])
     pedal(100); v_below = rf(sym["exp_vol"]); wah_a = getf("wah")
-    check("app (v60): Settings > Expression pedal shows only on the full Dual Stomp (Auto; v62d: Off too); on the Lite the pedal does "
+    check("app (v60): Settings > Expression pedal shows on the full Dual Stomp (Auto; v62d: Off too; build 123: on the "
+          "Lite too, for MIDI pedals); on the Lite the pedal does "
           "nothing; there, A unmapped is a volume pedal over the calibrated travel (heel 0, toe full, middle the curve's "
           "50 %, past the heel 0), no wah",
-          ng_dual == ng_lite + 1 and ng_dual_off == ng_dual and off_lite == (1.0, 0.0) and v_heel == vc(0) and v_toe == vc(100)
+          ng_dual == ng_lite and ng_dual_off == ng_dual and off_lite == (1.0, 0.0) and v_heel == vc(0) and v_toe == vc(100)
           and v_mid == vc(50) and v_below == vc(0) and wah_a == 0.0,
           f"{ng_lite} {ng_dual} {ng_dual_off} {off_lite} {v_heel} {v_toe} {v_mid} {v_below} {vc(50)}")
     wr(sym["hw_model"], 2); pedal(2168, 1, btn=True); wr(sym["hw_model"], 1)   # (the pedal starts with the pin low)
@@ -2829,12 +2831,12 @@ if "command" in sym and "accept_upload" in sym:
     u1 = ccl("cc learn a"); st_ = call("exp_learn_slot"); u2 = ccl("cc learn exp_off"); st2 = call("exp_learn_slot")
     nm_ = tgt[0].replace("_", " ").capitalize() if tgt else "?"
     check("app (build 89): Settings > Expression pedal: Slot B armed while A is in use learns into B (a quarter of the "
-          "travel, the selected control); its row names it; at heel / at toe and the control's own row show (11 rows -> 15; "
-          "build 122: each slot's Add Control) and set the range (20 / 80 %); Clear slot B: the Wah again (15 -> 11); USB 'cc learn a' / 'exp_off' arm and disarm",
-          n0 == 11 and d0 == "Wah" and arm.startswith("Slot B:") and armed == "Select, move pedal"
-          and lst_b == f"cc n=1/0 g,129,{tgt[0]},0,100" and n1 == 15 and d1 == nm_ and a1 == "Volume"
+          "travel, the selected control); its row names it; at heel / at toe and the control's own row show (13 rows -> 17; "
+          "build 122: each slot's Add Control; build 123: MIDI Pedals and Buttons, Add MIDI Pedal or Button) and set the range (20 / 80 %); Clear slot B: the Wah again (17 -> 13); USB 'cc learn a' / 'exp_off' arm and disarm",
+          n0 == 13 and d0 == "Wah" and arm.startswith("Slot B:") and armed == "Select, move pedal"
+          and lst_b == f"cc n=1/0 g,129,{tgt[0]},0,100" and n1 == 17 and d1 == nm_ and a1 == "Volume"
           and rng0 == (0.0, 1.0) and lst_r == f"cc n=1/0 g,129,{tgt[0]},20,80" and clr == "Slot B: the Wah again"
-          and n2 == 11 and lst_c.startswith("cc n=0/0") and d2 == "Wah" and u1 == "ok cc learn a" and st_ == 1
+          and n2 == 13 and lst_c.startswith("cc n=0/0") and d2 == "Wah" and u1 == "ok cc learn a" and st_ == 1
           and u2 == "ok cc learn exp_off" and st2 == 0,
           f"{n0} {d0!r} {arm!r} {armed!r} {lst_b!r} {n1} {d1!r}/{nm_!r} {a1!r} {rng0} {lst_r!r} {m_r} {clr!r} {n2} {lst_c!r} {d2!r} {u1!r} {u2!r} {st_} {st2}")
     ccl("cc clear g")
@@ -2873,9 +2875,9 @@ if "command" in sym and "accept_upload" in sym:
     tiny_card = "Expression Pedal" in gcards(); n_tiny = exp_n()
     jack(4079, 4095, 0); none_ = (jkr(0), call("exp_here"), rf(sym["exp_vol"]))
     jack(4079, 4095, 1); none_pin = (jkr(0), call("exp_here"))
-    check("app (build 122): the Tiny Stomp: Settings > Expression Pedal shows (Exp / Ctrl Jack, Wiring, Footswitch 2: 13 "
-          "rows); nothing in the jack (both pins at their pull-ups, with or without the plug switch): not in use, volume full",
-          tiny_card and n_tiny == 13 and none_ == (0, 0, 1.0) and none_pin == (0, 0), f"{tiny_card} {n_tiny} {none_} {none_pin}")
+    check("app (build 122): the Tiny Stomp: Settings > Expression Pedal shows (Exp / Ctrl Jack, Wiring, Footswitch 2; "
+          "build 123: slot A only, MIDI pedals: 12 rows); nothing in the jack (both pins at their pull-ups, with or without the plug switch): not in use, volume full",
+          tiny_card and n_tiny == 12 and none_ == (0, 0, 1.0) and none_pin == (0, 0), f"{tiny_card} {n_tiny} {none_} {none_pin}")
     jack(0, 3767, 1, 30); early_ = jkr(0); jack(0, 3767, 1, 30); std_ = (jkr(0), jkr(16), call("exp_here"))
     sweep([(1800, 3767), (3700, 3767), (3700, 3767), (1000, 3767), (0, 3767)])
     cal_s = (round(rf(sym["s_exp_lo"])), round(rf(sym["s_exp_hi"])), rf(sym["s_exp_cal"]))
@@ -2918,13 +2920,65 @@ if "command" in sym and "accept_upload" in sym:
     mu.hook_del(hadc)
     # build 122 (#64): several controls on one slot, each its own row and range (the CC editor, its pedal rows)
     c_a = ccl("cc set g 128 delay_mix 0 100"); c_b = ccl("cc set g 128 rev_mix 100 0"); call("exp_map_poll"); n_two = exp_n()
-    add_b = call("cc_add_exp", 0, 1); lst_add = ccl("cc"); kind_ = s32(rd(sym["cced_kind"]))
-    ced_n = mu.mem_read(sym["groups"] + GSZ * [g for g in range(NGR) if rd(sym["groups"] + GSZ * g + 4) == sym["g_cced"]][0] + 8, 1)[0]
-    check("app (build 122): slot A drives two controls (the delay mix up, the reverb mix down): a row each (13 -> 18 with "
-          "at heel / toe / clear); Add Control on B adds the first control B doesn't drive and opens the editor's pedal "
-          "rows (Slot, At Heel, At Toe: 9)",
-          c_a == "ok cc set" and c_b == "ok cc set" and n_two == 18 and add_b == 0 and lst_add.startswith("cc n=3/0") and ",129," in lst_add
-          and kind_ == 1 and ced_n == 9, f"{c_a} {c_b} {n_two} {add_b} {lst_add!r} {kind_} {ced_n}")
+    PSZ = 28                                               # (struct ui_param)
+    rname = lambda base_, i_: cstr(rd(base_ + PSZ * i_))
+    rnames = lambda base_, n_: [rname(base_, i_) for i_ in range(n_)]
+    def at_row(name_):                                     # Settings > Expression Pedal, on that row
+        names_ = rnames(sym["exp_rows"], exp_n())
+        call("ui_settings_at", sym["exp_rows"], 0, names_.index(name_))
+    def sel_name():                                        # the selected Settings row's name ("settings:<g>.<row>")
+        st_ = ustr()
+        if st_.count(".") < 1: return st_
+        g_, r_ = st_.split(":")[1].split(".")[:2]
+        return rname(rd(sym["groups"] + GSZ * int(g_) + 4), int(r_))
+    n_names = rnames(sym["exp_rows"], n_two)
+    # build 123 (#66): Add Control: press it, then a control anywhere (here the Delay page's second row): mapped, back
+    # on its row in Settings
+    at_row("A: Add Control"); call("ui_input", 0, 1, 0); armed_ = s32(rd(sym["xk_src"]))
+    call("ui_block_button", 6, 0); call("ui_input", 1, 0, 0); call("ui_input", 0, 1, 0); typ_ = (ustr(), s32(rd(sym["xk_src"])))
+    at_row("A: Add Control"); call("ui_input", 0, 1, 0)    # (Type: not for a pedal: nothing mapped, Add Control off;
+    call("ui_block_button", 6, 0); call("ui_input", 2, 0, 0); call("ui_input", 0, 1, 0)   # again: Time)
+    lst_pick = ccl("cc"); back_ = ustr(); back_row = sel_name(); n_three = exp_n()
+    check("app (build 122 / 123): slot A drives two controls (the delay mix up, the reverb mix down): a row each (17 "
+          "rows with at heel / toe / clear); A: Add Control, then a press on the Delay page's row: a third control for "
+          "A (heel 0, toe 100), and back on its row in Settings",
+          c_a == "ok cc set" and c_b == "ok cc set" and n_two == 17 and n_names[0] == "Exp / Ctrl Jack"
+          and "A: Delay mix" in n_names and "A: Rev mix" in n_names and "Now On" not in n_names and "Slot B" not in n_names
+          and armed_ == 0 and typ_ == ("Delay:1", -1) and lst_pick.startswith("cc n=3/0") and lst_pick.count(",128,") == 3
+          and back_.startswith("settings:") and back_row.startswith("A: ") and n_three == 18,
+          f"{c_a} {c_b} {n_two} {n_names} {armed_} {typ_} {lst_pick!r} {back_} {back_row!r} {n_three}")
+    # build 123 (#66): MIDI pedals and buttons, learnt from what comes in: a CC moving through values (a pedal), a CC
+    # at 127 / 0 only (a button, after half a second), a note (a button); a button runs its job (Delay on / off); a MIDI
+    # pedal's Add Control maps to its CC and channel, and the pedal drives it
+    ccl("cc clear g"); call("exp_map_poll")
+    u_l = ccl("cc learn pedal"); midi((0xB0, 11, 10), (0xB0, 11, 40), (0xB0, 11, 80)); xp0 = rf(sym["s_xp"])
+    call("xp_poll"); n_p = exp_n(); p_names = rnames(sym["exp_rows"], n_p)
+    wr(sym["main_ms"], 500000); ccl("cc learn pedal"); midi((0xB1, 80, 127), (0xB1, 80, 0))
+    wr(sym["main_ms"], 500100); call("xp_poll"); b_early = rf(sym["s_xb"])
+    wr(sym["main_ms"], 500700); call("xp_poll"); xb0 = rf(sym["s_xb"]); b_sel = sel_name()
+    ccl("cc learn pedal"); midi((0x90, 60, 100)); xb1 = rf(sym["s_xb"] + 4)
+    call("xp_poll"); n_pb = exp_n(); pb_names = rnames(sym["exp_rows"], n_pb)
+    wf(sym["s_xbj"], 8.0); setf("delay", 0.0)              # (job 2 + 6: Delay on / off)
+    midi((0xB1, 80, 127)); d1_ = getf("delay"); midi((0xB1, 80, 127)); d2_ = getf("delay")   # (held: once)
+    midi((0xB1, 80, 0), (0xB1, 80, 127)); d3_ = getf("delay")
+    at_row("MIDI 1: Add Control"); call("ui_input", 0, 1, 0)
+    call("ui_block_button", 6, 0); call("ui_input", 2, 0, 0); call("ui_input", 0, 1, 0)
+    lst_m = ccl("cc list ch"); mrow = sel_name()
+    t_m = lst_m.split()[2].split(",")[2] if len(lst_m.split()) > 2 else "delay_mix"
+    midi((0xB0, 11, 127)); hi_m = getf(t_m)
+    midi((0xB0, 11, 0)); lo_m = getf(t_m)
+    check("app (build 123): Add MIDI Pedal or Button: CC 11 moving: MIDI Pedal 1 (CC 11, Ch 1); CC 80 at 127 / 0 only, "
+          "after half a second: Button 1 (its job row selected); a note: Button 2; Button 1 runs its job once per press "
+          "(Delay on, held: no more, again: off); MIDI 1: Add Control + a press maps CC 11 on channel 1, and the pedal "
+          "drives it",
+          u_l == "ok cc learn pedal" and xp0 == 140.0 and "MIDI Pedal 1" in p_names and "MIDI 1: Add Control" in p_names
+          and "Remove MIDI Pedal 1" in p_names and b_early == 0.0 and xb0 == 2.0 * 128 + 80 + 1 and b_sel == "Button 1: CC 80"
+          and xb1 == 4096 + 128 + 60 + 1 and "Button 2: Note 60" in pb_names and d1_ == 1.0 and d2_ == 1.0 and d3_ == 0.0
+          and lst_m.startswith("cc n=1/0 g,11,") and lst_m.endswith(",1") and mrow.startswith("MIDI 1: ")
+          and hi_m != lo_m, f"{u_l!r} {xp0} {p_names} {b_early} {xb0} {b_sel!r} {xb1} {pb_names} {d1_} {d2_} {d3_} {lst_m!r} {mrow!r} {hi_m} {lo_m}")
+    for i_ in range(4):
+        wf(sym["s_xp"] + 4 * i_, 0.0); wf(sym["s_xb"] + 4 * i_, 0.0)
+    wr(sym["xk_src"], 0xFFFFFFFF); call("xp_poll"); call("ui_home_button")
     ccl("cc clear g"); wr(sym["tiny"], 0); wr(sym["hw_model"], 1); call("groups_order"); call("exp_map_poll")
     wf(sym["s_exp_lo"], lohi_dual[0]); wf(sym["s_exp_hi"], lohi_dual[1]); wf(sym["s_exp_cal"], 0.0)
     # build 122 (#64): a preset's own mappings (the Preset page): Follow Global by default; off, the preset's own take
@@ -2950,6 +3004,23 @@ if "command" in sym and "accept_upload" in sym:
           and pm1 == (1.0, 0.0, 11) and own_ == (0.3, 1.0) and pm2 == (0.0, 7) and ed_ == 1 and fol_ == (1.0, 0.2)
           and kept == (0.0, 1) and old_ == 1.0,
           f"{r_sv!r} {pm0} {g_only} {r_p!r} {pm1} {own_} {pm2} {ed_} {fol_} {kept} {old_}")
+    # build 123 (#66): the Preset page's mappings as Settings': each pedal (slots A / B, MIDI Pedal 1) with the
+    # preset's controls and its Add Control, then the preset's MIDI CCs; Add Control there maps into the preset
+    call("ui_set_preset_page", sym["preset_page"], 2)      # (the gear's page, as main sets it)
+    call("pp_map_poll"); wf(sym["s_xp"], 140.0); call("xp_poll"); ccl("cc set p 20 delay_mix 0 100")
+    pp_n = ppn(); pp_names_ = rnames(sym["pp_rows"], pp_n)
+    k_ = pp_names_.index("MIDI 1: Add Control")
+    call("ui_settings_at", sym["pp_rows"], 1, k_); call("ui_input", 0, 1, 0)
+    call("ui_block_button", 6, 0); call("ui_input", 2, 0, 0); call("ui_input", 0, 1, 0)
+    pp_l = ccl("cc list ch"); pp_back = ustr(); pp_row = rname(sym["pp_rows"], int(pp_back.split(":")[1]))   # ("preset:<row>")
+    check("app (build 123): Preset page (Follow Global off): A: Rev mix, A: Add Control, B: Add Control, MIDI 1: Add "
+          "Control, CC 20: Delay mix, Add MIDI Mapping; MIDI 1: Add Control + a press: into the preset (CC 11, channel 1), "
+          "back on its row on the Preset page",
+          pp_names_[-6:] == ["A: Rev mix", "A: Add Control", "B: Add Control", "MIDI 1: Add Control", "CC 20: Delay mix",
+                             "Add MIDI Mapping"]
+          and " p,11," in pp_l and pp_l.endswith(",1") and pp_back.startswith("preset:") and pp_row.startswith("MIDI 1: "),
+          f"{pp_names_} {pp_l!r} {pp_back} {pp_row!r}")
+    wf(sym["s_xp"], 0.0); call("xp_poll"); call("ui_home_button"); call("ui_set_preset_page", 0, 1)
     ccl("cc clear p"); ccl("cc clear g"); reply("preset 1")
     # v60e: the Wah block: first in a fixed chain (Settings > Chain > Wah in fixed chains; off: the eight, as before);
     # one in a free chain (Home's Add); moving the pedal is no edit of the preset; Delete preset (the Preset page)

@@ -81,7 +81,7 @@ __attribute__((noipa)) static int exp_here(void)
     if (tiny) return jk_kind() == JK_EXP;
     return e == 2 || (e == 0 && hw_model == 1);            /* (v61: the Tiny's IN3 is its left footswitch) */
 }
-static int exp_slot(void) { return sidx(&s_exp_slot) & 1; }
+static int exp_slot(void) { return tiny ? 0 : sidx(&s_exp_slot) & 1; }   /* (build 123: the Tiny: slot A only) */
 /* build 89: what slot s drives: "Volume" / "Wah", or its map's first control ("Delay mix", "Delay mix +1" with more;
  * "Nothing": a preset's entry silencing the global map's) */
 static const char *exp_drives(int s)
@@ -352,31 +352,20 @@ static const char *exp_clear(int s, int run)
 static const char *act_exp_clr_a(int run) { return exp_clear(0, run); }
 static const char *act_exp_clr_b(int run) { return exp_clear(1, run); }
 static int exp_rows_mapped = -1;                           /* (bit s: slot s mapped, as the rows are built) */
-/* build 122 (#64): a row per control a slot's global map drives ("A: Delay Mix", its range; a press: the CC editor) */
-#define EXP_CTL 8                                          /* (rows a slot lists at most) */
-static char exp_names[2 * EXP_CTL][24] SDRAM_CC;
-static volatile float exp_scope[2 * EXP_CTL] SDRAM_CC;
-static uint8_t exp_row_i[2 * EXP_CTL] SDRAM_CC;           /* (each row's entry in the global map) */
-static const char *act_exp_ctl(int run)
-{
-    static char t[16];
-    int r = (int)(ui_label_p->v - exp_scope);
-    if (r < 0 || r >= 2 * EXP_CTL || exp_row_i[r] >= nccg) return "";
-    if (run) { cced_open(0, exp_row_i[r]); ui_settings_go_rows(g_cced); return 0; }
-    const struct ccent *e = &ccg[exp_row_i[r]];
-    char *o = fmt_u(t, e->lo);
-    if (e->lo != e->hi) o = fmt_u(put(o, "-"), e->hi);
-    put(o, " %");
-    return t;
-}
-static const char *cc_add_exp(int pre, int s);
-static const char *act_exp_add_a(int run) { return run ? cc_add_exp(0, 0) : ""; }
-static const char *act_exp_add_b(int run) { return run ? cc_add_exp(0, 1) : ""; }
+/* build 122 (#64) / 123 (#66): a row per control each pedal drives, its Add Control, the MIDI pedals and buttons:
+ * pedals.h (xp_src_rows, xp_midi_rows; the rows' names in its pools) */
+#define EXP_CTL 8                                          /* (rows a pedal lists at most) */
+static void xr_reset(int pre);
+static int xp_src_rows(struct ui_param *rows, int n, int pre, int src);
+static int xp_midi_rows(struct ui_param *rows, int n);
+static int xl_learning(void);
+static void xp_seen(void);
 static uint32_t exp_rows_sig = 1;                          /* (the global map's pedal entries, as the rows were built) */
 static uint32_t exp_sig(void)
 {
-    uint32_t h = 2166136261u ^ (uint32_t)tiny;
-    for (int i = 0; i < nccg; i++) if (ccg[i].cc >= EXP_CC) h = (h ^ (uint32_t)(ccg[i].cc | ccg[i].t << 8 | ccg[i].lo << 24)) * 16777619u ^ ccg[i].hi;
+    uint32_t h = 2166136261u ^ (uint32_t)tiny ^ (uint32_t)exp_here() << 1;   /* (build 123: every entry: a MIDI pedal's too) */
+    for (int i = 0; i < nccg; i++)
+        h = (h ^ (uint32_t)(ccg[i].cc | ccg[i].t << 8 | ccg[i].lo << 24)) * 16777619u ^ (uint32_t)(ccg[i].hi | ccg[i].ch << 8);
     return h;
 }
 static void exp_rows_build(void)
@@ -384,16 +373,15 @@ static void exp_rows_build(void)
     static const struct ui_param head[] = {
         {"Expression Pedal", &s_exp_en, 0, 2, 1, UI_LIST, 0, lab_exp_en},
         {"Now On", &s_exp_slot, 0, 1, 1, UI_LIST, 0, lab_exp_slot},
-    }, head_tiny[] = {                                     /* (build 122: the Exp / Ctrl jack) */
+    }, head_tiny[] = {                                     /* (build 122: the Exp / Ctrl jack; build 123: slot A only) */
         {"Exp / Ctrl Jack", &s_exp_en, 0, 3, 1, UI_LIST, 0, lab_exp_jack},
         {"Wiring", &s_exp_wire, 0, 2, 1, UI_LIST, 0, lab_exp_wire},
-        {"Now On", &s_exp_slot, 0, 1, 1, UI_LIST, 0, lab_exp_slot},
     }, slot[2][4] = {
         {{"Slot A", 0, 0, 0, 0, UI_ACTION, 0, act_exp_map_a}, {"A at Heel", &exp_rng[0][0], 0, 1, 0.01f, UI_PCT, 0, 0},
          {"A at Toe", &exp_rng[0][1], 0, 1, 0.01f, UI_PCT, 0, 0}, {"Clear Slot A", 0, 0, 0, 0, UI_ACTION, 0, act_exp_clr_a}},
         {{"Slot B", 0, 0, 0, 0, UI_ACTION, 0, act_exp_map_b}, {"B at Heel", &exp_rng[1][0], 0, 1, 0.01f, UI_PCT, 0, 0},
          {"B at Toe", &exp_rng[1][1], 0, 1, 0.01f, UI_PCT, 0, 0}, {"Clear Slot B", 0, 0, 0, 0, UI_ACTION, 0, act_exp_clr_b}},
-    }, add[2] = {ACT("A: Add Control", act_exp_add_a), ACT("B: Add Control", act_exp_add_b)}, tail[] = {
+    }, tail[] = {
         {"Learn Into", &s_cc_into, 0, 1, 1, UI_LIST, 0, lab_cc_into},
         {"Position", 0, 0, 0, 0, UI_ACTION, 0, act_exp_pos},
         {"Calibrate", 0, 0, 0, 0, UI_ACTION, 0, act_exp_cal},
@@ -403,27 +391,24 @@ static void exp_rows_build(void)
         {"Footswitch", &s_exp_btn, 0, 9, 1, UI_LIST, 0, lab_exp_btn},
         {"Footswitch 2 (Ring)", &s_exp_btn2, 0, 9, 1, UI_LIST, 0, lab_exp_btn},
     };
-    int n = 0, mapped = cc_mapped(EXP_CC) | cc_mapped(EXP_CC + 1) << 1, k = 0;
-    if (tiny) for (unsigned i = 0; i < sizeof head_tiny / sizeof head_tiny[0]; i++) exp_rows[n++] = head_tiny[i];
-    else for (unsigned i = 0; i < 2; i++) exp_rows[n++] = head[i];
-    for (int s = 0; s < 2; s++) {
-        exp_rows[n++] = slot[s][0];
-        if (mapped >> s & 1) for (int i = 1; i < 4; i++) exp_rows[n++] = slot[s][i];
-        for (int i = 0, c = 0; i < nccg && c < EXP_CTL; i++) {   /* build 122 (#64): its global map's controls */
-            if (ccg[i].cc != EXP_CC + s) continue;
-            char *o = exp_names[k];
-            *o++ = (char)('A' + s); o = put(o, ": ");
-            cc_pretty(o, ccg[i].t, 20);
-            exp_row_i[k] = (uint8_t)i;
-            exp_rows[n++] = (struct ui_param){exp_names[k], &exp_scope[k], 0, 0, 0, UI_ACTION, 0, act_exp_ctl};
-            k++; c++;
+    int n = 0, mapped = cc_mapped(EXP_CC) | cc_mapped(EXP_CC + 1) << 1;
+    int own = hw_model == 1 || tiny || exp_here();         /* (build 123: a pedal of its own; else MIDI pedals only) */
+    xr_reset(0);
+    if (own) {
+        if (tiny) for (unsigned i = 0; i < sizeof head_tiny / sizeof head_tiny[0]; i++) exp_rows[n++] = head_tiny[i];
+        else for (unsigned i = 0; i < 2; i++) exp_rows[n++] = head[i];
+        for (int s = 0; s < (tiny ? 1 : 2); s++) {
+            exp_rows[n++] = slot[s][0];
+            if (mapped >> s & 1) for (int i = 1; i < 4; i++) exp_rows[n++] = slot[s][i];
+            n = xp_src_rows(exp_rows, n, 0, s);            /* build 122 (#64): its controls, A: Add Control */
         }
-        exp_rows[n++] = add[s];
+        for (unsigned i = 0; i < sizeof tail / sizeof tail[0]; i++) {
+            exp_rows[n++] = tail[i];
+            if (tiny && tail[i].v == &s_exp_btn) { exp_rows[n - 1] = fs_tiny[0]; exp_rows[n++] = fs_tiny[1]; }
+        }
     }
-    for (unsigned i = 0; i < sizeof tail / sizeof tail[0]; i++) {
-        exp_rows[n++] = tail[i];
-        if (tiny && tail[i].v == &s_exp_btn) { exp_rows[n - 1] = fs_tiny[0]; exp_rows[n++] = fs_tiny[1]; }
-    }
+    n = xp_midi_rows(exp_rows, n);                         /* build 123 (#66): MIDI pedals and buttons */
+    xp_seen();
     exp_rows_mapped = mapped;
     exp_rows_sig = exp_sig();
     for (int s = 0; s < 2; s++)                            /* (SDRAM: not zeroed; equal: exp_map_poll reads the maps) */
@@ -468,5 +453,7 @@ static char *exp_status(char *o)                           /* USB status: model=
     *o++ = ','; o = fmt_u(o, (uint32_t)jk.tip); *o++ = ','; o = fmt_u(o, (uint32_t)jk.ring);
     *o++ = ','; o = fmt_u(o, (uint32_t)(tiny ? jk_kind() : 0)); *o++ = ','; o = fmt_u(o, (uint32_t)jk.wire);
     *o++ = ','; o = fmt_u(o, (uint32_t)jk.plug); *o++ = ',';
-    return fmt_u(o, (uint32_t)(jk_kind() == JK_FS ? (jk.sw[0] | jk.sw[1] << 1) : 0));
+    o = fmt_u(o, (uint32_t)(jk_kind() == JK_FS ? (jk.sw[0] | jk.sw[1] << 1) : 0));
+    *o++ = ',';                                            /* build 123: ,<learning a MIDI pedal / button> */
+    return fmt_u(o, (uint32_t)xl_learning());
 }

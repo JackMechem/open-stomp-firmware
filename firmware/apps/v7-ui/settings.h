@@ -2,14 +2,14 @@
  * (pages of lines: settings_line). Included by main.c, after the MIDI code; all of it runs from flash (UI_COLD). */
 
 /* ---- the groups as shown (every pass: cheap when unchanged; tests call it) ------------------------------------------
- * The Expression Pedal card only with a pedal (always on the full Dual Stomp, or its Off would hide the switch back
- * on); the Tiny Stomp: no Footswitch Lights (no lights), Knob and Buttons without buttons (its menu instead). */
+ * The Expression Pedal card on every pedal (build 123: MIDI pedals; before, only with a pedal of its own); the Tiny Stomp: no Footswitch Lights (no lights), Knob and Buttons without buttons (its menu instead). */
 static int groups_was = -1;
 static int pp_built = -1;                                  /* build 122: the Preset page's rows as built (pp_rows_build) */
 static void pp_rows_build(void);
 UI_COLD __attribute__((noipa)) static void groups_order(void)
 {
-    int o = (exp_here() || hw_model == 1 || tiny) | (tiny != 0) << 1;   /* (build 122: the Tiny Stomp's jack) */
+    int o = 1 | (tiny != 0) << 1;                          /* (build 122: the Tiny Stomp's jack; build 123: every pedal:
+                                                              MIDI pedals) */
     if (o == groups_was) return;
     struct ui_group cced = groups[GR_CCED];                /* (build 122: as cced_rows left it) */
     uint8_t inn = groups[GR_IN].n, expn = groups[GR_EXP].n;
@@ -257,28 +257,10 @@ UI_COLD static const char *act_cc_add(int run)              /* a new mapping: a 
     ui_settings_go_rows(g_cced);
     return 0;
 }
-/* build 122 (#64): a new control for the expression pedal's slot s, into the global map or the preset's: the first
- * control (in the Parameter list's order) the slot doesn't drive yet, then its editor */
-UI_COLD static const char *cc_add_exp(int pre, int s)
-{
-    if (pre && preset_cur < 0) return "No preset loaded";
-    int cc = EXP_CC + s, n = pre ? nccp : nccg, t = -1;
-    cced_rows(1);
-    for (int x = 0; x < ntl && t < 0; x++) {
-        int used = 0;
-        for (int i = 0; i < n; i++) if (cc_entry(pre, i)->cc == cc && cc_entry(pre, i)->t == cc_tl[x]) used = 1;
-        if (!used) t = cc_tl[x];
-    }
-    if (t < 0 || cc_put(pre, cc, t, 0, 100)) return pre ? "The preset's CC map is full" : "The CC map is full";
-    n = pre ? nccp : nccg;
-    for (int i = 0; i < n; i++) if (cc_entry(pre, i)->cc == cc && cc_entry(pre, i)->t == t) cced_open(pre, i);
-    ui_settings_go_rows(g_cced);
-    return 0;
-}
 /* ---- build 122 (#64): the Preset page's Mappings (Follow Global; while it is off, the preset's own) ---- */
 static char pp_names[CC_P][24] SDRAM_CC;
-static volatile float pp_scope[CC_P] SDRAM_CC;             /* (each row's v: which entry its press opens) */
-UI_COLD static const char *act_pp_map(int run)             /* a preset mapping's row: "Exp A: Delay mix", "0-100 %" */
+static volatile float pp_scope[CC_P] SDRAM_CC;             /* (each MIDI CC row's v: which entry its press opens) */
+UI_COLD static const char *act_pp_map(int run)             /* a preset MIDI CC mapping's row: "CC 20: Gain", "0-100 %" */
 {
     static char t[24];
     int r = (int)(ui_label_p->v - pp_scope);
@@ -286,13 +268,11 @@ UI_COLD static const char *act_pp_map(int run)             /* a preset mapping's
     if (run) { cced_open(1, r); ui_settings_go_rows(g_cced); return 0; }
     const struct ccent *e = &ccp[r];
     char *o = fmt_u(t, e->lo);
-    o = put(o, e->lo == e->hi ? "" : "-");
-    if (e->lo != e->hi) o = fmt_u(o, e->hi);
+    if (e->lo != e->hi) o = fmt_u(put(o, "-"), e->hi);
     put(o, " %");
     return t;
 }
-UI_COLD static const char *act_pp_add_a(int run) { return run ? cc_add_exp(1, 0) : ""; }
-UI_COLD static const char *act_pp_add_b(int run) { return run ? cc_add_exp(1, 1) : ""; }
+static int xs_of(const struct ccent *e);                   /* (pedals.h: the pedal an entry belongs to, -1 none) */
 UI_COLD static const char *act_pp_add_cc(int run)          /* a MIDI CC mapping for the preset: as Add Mapping does */
 {
     if (!run) return "";
@@ -309,21 +289,21 @@ UI_COLD static void pp_rows_build(void)
     for (unsigned i = 0; i < PP_FIXED; i++) pp_rows[n++] = g_preset[i];
     pp_rows[n++] = (struct ui_param)HEAD("Mappings");
     pp_rows[n++] = (struct ui_param)SW("Follow Global", &s_pp_follow);
-    if (own && preset_cur >= 0) {
-        int exp = hw_model == 1 || tiny || exp_here();     /* (a pedal that has one: its slots) */
+    xr_reset(1);
+    if (own && preset_cur >= 0) {                          /* build 123 (#66): as Settings > Expression Pedal: each
+                                                              pedal's controls (this preset's), its Add Control; then
+                                                              the preset's MIDI CC mappings */
+        int exp = hw_model == 1 || tiny || exp_here();     /* (a pedal of its own: its slots; the Tiny: A only) */
+        for (int src = 0; src < 2 + XP_N; src++) if (src < 2 ? exp && (src == 0 || !tiny) : s_xp[src - 2] > 0.5f)
+            n = xp_src_rows(pp_rows, n, 1, src);
         for (int i = 0; i < nccp && i < CC_P; i++) {
             const struct ccent *e = &ccp[i];
-            if (e->cc >= EXP_CC && !exp) continue;
-            char *o = pp_names[i];
-            if (e->cc >= EXP_CC) { o = put(o, "Exp "); *o++ = (char)('A' + e->cc - EXP_CC); *o = 0; }
-            else o = fmt_u(put(o, "CC "), e->cc);
+            int x = xs_of(e);
+            if (e->cc >= EXP_CC || (x >= 2 && s_xp[x - 2] > 0.5f)) continue;   /* (a pedal's: above) */
+            char *o = fmt_u(put(pp_names[i], "CC "), e->cc);
             o = put(o, ": ");
             cc_pretty(o, e->t, 23 - (int)(o - pp_names[i]));
             pp_rows[n++] = (struct ui_param){pp_names[i], &pp_scope[i], 0, 0, 0, UI_ACTION, 0, act_pp_map};
-        }
-        if (exp) {
-            pp_rows[n++] = (struct ui_param)ACT("Exp A: Add Control", act_pp_add_a);
-            pp_rows[n++] = (struct ui_param)ACT("Exp B: Add Control", act_pp_add_b);
         }
         pp_rows[n++] = (struct ui_param)ACT("Add MIDI Mapping", act_pp_add_cc);
     }

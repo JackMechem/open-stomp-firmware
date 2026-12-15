@@ -166,6 +166,8 @@ void ui_set_settings(const struct ui_group *g, int n);
 void ui_settings_go(int g);
 void ui_settings_go_rows(const struct ui_param *p);   /* build 122: open the group with these rows (Settings or the Preset page) */
 const struct ui_param *ui_settings_rows(void);   /* build 122: the open group's rows (0: none, or not in Settings) */
+void ui_settings_at(const struct ui_param *p, int pre, int row);   /* build 123: open those rows (pre: the Preset page) at row */
+void ui_set_press_hook(int (*h)(void));   /* build 123: a press on a page's or Settings' row goes here first (1: taken) */
 void ui_settings_up(void);       /* build 104: back to the group above (HOME's way) */      /* build 104: open group g (from a row's action: as a UI_GO row would) */
 /* build 104: whether x is v's default (1), not (0) or unknown (-1): a dot by a changed Settings row, "Default" in a
  * Settings list */

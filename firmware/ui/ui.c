@@ -2317,6 +2317,19 @@ void ui_settings_go_rows(const struct ui_param *p)        /* build 122: the grou
     for (int g = 0; g < NG; g++) if (G[g].p == p) { ui_settings_go(g); return; }
 }
 const struct ui_param *ui_settings_rows(void) { return mode == MODE_SETTINGS && sgrp >= 0 ? G[sgrp].p : 0; }
+/* build 123: open the group with rows p (pre: on the Preset page, else in Settings) with row `row` selected (-1: its
+ * first), from wherever the screen is */
+UI_COLD void ui_settings_at(const struct ui_param *p, int pre, int row)
+{
+    if (pre) { if (ppage != 1) { if (ppage) settings_close(); pp_open(); } }
+    else { if (ppage) settings_close(); if (mode != MODE_SETTINGS) settings_open(); }
+    mode = MODE_SETTINGS; sedit = 0;
+    if (sgrp < 0 || G[sgrp].p != p) for (int g = 0; g < NG; g++) if (G[g].p == p) { settings_enter(g); break; }
+    if (sgrp >= 0 && G[sgrp].p == p && row >= 0 && row < s_rows()) { ssel = row; s_scroll(); }
+    need_full = 1;
+}
+static int (*press_hook)(void);
+void ui_set_press_hook(int (*h)(void)) { press_hook = h; }
 static void run_action(const struct ui_param *p)
 {
     const char *m = rlab(p, 1);
@@ -2497,6 +2510,10 @@ static int page_input(int turn, int press)
 void ui_input(int turn, int press, int back)
 {
     if (suspended) return;
+    if (press && press_hook && !editing && !sedit && (mode == MODE_SETTINGS || (mode == 0 && page >= 0)) && press_hook()) {
+        redraw();                                          /* (build 123: a control picked, Add Control) */
+        return;
+    }
     if (mode == MODE_SETTINGS) { settings_input(turn, press, back); redraw(); return; }
     if (mode == MODE_PICK) { pick_input(turn, press, back); redraw(); return; }
     if (mode == MODE_MOVE) {

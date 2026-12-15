@@ -40,12 +40,13 @@ name when it is not 0 dB.
 ### A preset's own mappings
 
 The MIDI CC and expression pedal mappings in Settings are global: every preset uses them. Under **Mappings** on the
-Preset page, **Follow Global** [On] keeps it that way. Turn it off to give the preset mappings of its own:
+Preset page, **Follow Global** [On] keeps it that way. Turn it off to give the preset mappings of its own, laid out
+as in Settings > Expression Pedal:
 
-- **Exp A: Add Control**, **Exp B: Add Control** (on a pedal with an expression pedal): adds a control to that slot
-  and opens it: **Parameter**, **At Heel**, **At Toe**, **Slot**, **Map**, **Remove**.
-- **Add MIDI Mapping**: a MIDI CC for this preset (as on Settings > MIDI).
-- Each of the preset's mappings has a row (**Exp A: Delay Mix**, **CC 20: Gain**); press it to change it.
+- Each pedal (slot **A**, and **B** on the full Dual Stomp; each MIDI pedal) with this preset's controls
+  (**A: Delay Mix**, press it to change it) and its **Add Control** (**A: Add Control**, **MIDI 1: Add Control**):
+  go to a control and press it, as in Settings; it's added to the preset.
+- The preset's MIDI CC mappings (**CC 20: Gain**) and **Add MIDI Mapping** (as on Settings > MIDI).
 
 While the preset is loaded, its mappings take over from the global ones for the same slot or CC; the others still
 follow the global ones. They are saved with the preset (SAVE). Turning Follow Global back on keeps them, unused.

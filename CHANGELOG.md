@@ -21,12 +21,20 @@ New features come out first in betas: pre-releases like `1.1.0-beta.1`, for tryi
   ([#63](https://github.com/JackMechem/open-stomp-firmware/issues/63))
 - **One expression pedal slot can move several controls at once, each with its own range**, e.g. the delay mix up
   while the gain goes down. **Settings > Expression Pedal** lists each control under its slot; press one to set its
-  **At Heel** and **At Toe**, move it to the other slot, or remove it. **A: Add Control** / **B: Add Control** add one
-  from a list (learning by moving the pedal still works too).
-  ([#64](https://github.com/JackMechem/open-stomp-firmware/issues/64))
+  **At Heel** and **At Toe**, move it to the other slot, or remove it. **A: Add Control** / **B: Add Control**: go to
+  the control (a block's row, its On / Off, a Settings row) and press it; you're taken back to its new row (learning by
+  moving the pedal still works too). ([#64](https://github.com/JackMechem/open-stomp-firmware/issues/64),
+  [#66](https://github.com/JackMechem/open-stomp-firmware/issues/66))
+- **More expression pedals at once: MIDI pedals and buttons.** Settings > Expression Pedal > **Add MIDI Pedal or
+  Button**, then move the pedal or press its button (Bluetooth, USB or a MIDI interface): a pedal that sends a CC
+  becomes **MIDI Pedal 1** (up to 4), each driving its own controls (**MIDI 1: Add Control**) while the others play
+  too; a button (a CC that jumps between 0 and 127, a note, a program change) becomes **Button 1** (up to 4), with a
+  job: a block on / off, presets, scenes, Tap tempo, the looper, the Tuner or the footswitch mode. The card now shows
+  on the Dual Stomp Lite too. On the Tiny Stomp the jack's pedal is slot A only (there's no button to switch slots;
+  **Now On** and slot B are gone there). ([#66](https://github.com/JackMechem/open-stomp-firmware/issues/66))
 - **A preset's own mappings, on the Preset page** (the gear): **Mappings > Follow Global** is on for every preset, so
-  it uses the global MIDI CC and expression pedal mappings from Settings. Turn it off and add the preset's own (**Exp
-  A: Add Control**, **Exp B: Add Control**, **Add MIDI Mapping**): they take over from the global ones for the same
+  it uses the global MIDI CC and expression pedal mappings from Settings. Turn it off and add the preset's own, laid
+  out as in Settings (**A: Add Control**, **B: Add Control**, **MIDI 1: Add Control**, **Add MIDI Mapping**): they take over from the global ones for the same
   slot or CC while the preset is loaded, and are saved with it. Presets that already had mappings of their own keep
   using them. ([#64](https://github.com/JackMechem/open-stomp-firmware/issues/64))
 
