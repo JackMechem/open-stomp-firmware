@@ -191,6 +191,17 @@ static const char *fsm_bar(int side, int pp, const char **st)
     *st = fsm_st[side];
     return fsm_txt[side];
 }
+__attribute__((noipa)) static uint32_t fsm_sum(void)       /* (noipa: tests; the status line's fsm=: the Manager reads fsmap when it
+                                                              changes) */
+{
+    uint32_t h = 2166136261u;
+    for (int s = 0; s < 2; s++) {
+        uint32_t w[3] = {(uint32_t)(int32_t)fsm[s].t, 0, 0};
+        if (fsm[s].t >= 0) { __builtin_memcpy(&w[1], &fsm[s].a, 4); __builtin_memcpy(&w[2], &fsm[s].b, 4); }
+        for (int i = 0; i < 3; i++) h = (h ^ w[i]) * 16777619u;
+    }
+    return h & 0xFFFFFFu;
+}
 /* USB (build 120): fsmap -> "fsmap l=<key>,<1st>,<2nd> r=-" (- : none) | fsmap set l|r <key> <1st> <2nd> | fsmap clear
  * l|r: the loaded preset's Per Preset footswitches (an edit of it, as on the pedal) */
 static char *fsm_usb(char *o, const char *a)

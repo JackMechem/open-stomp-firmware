@@ -2585,11 +2585,14 @@ if "command" in sym and "accept_upload" in sym:
     # build 120: USB fsmap: list, set, clear (the loaded preset's; an edit of it)
     reply("preset 13"); call("preset_settled")
     q0 = reply("fsmap"); q1 = reply("fsmap set l delay_mix 0.2 0.6"); q2 = reply("fsmap"); ed3 = call("p_edited")
-    q3 = reply("fsmap set l nonsense 0 1"); q4 = reply("fsmap clear l"); q5 = reply("fsmap"); q6 = reply("fsmap set x delay_mix 0 1")
+    q3 = reply("fsmap set l nonsense 0 1"); fs1 = call("fsm_sum")
+    q4 = reply("fsmap clear l"); q5 = reply("fsmap"); q6 = reply("fsmap set x delay_mix 0 1")
+    fs2 = call("fsm_sum")
     check("app (build 120): USB 'fsmap' lists the preset's Per Preset footswitches; 'fsmap set' maps one (the preset "
           "edited), an unknown key refused; 'fsmap clear' clears it",
           q0 == "fsmap l=- r=delay,0.000,1.000" and q1 == "ok fsmap set" and q2 == "fsmap l=delay_mix,0.200,0.600 r=delay,0.000,1.000"
-          and ed3 == 1 and q3.startswith("err fsmap") and q4 == "ok fsmap clear" and q5 == q0 and q6.startswith("?"),
+          and ed3 == 1 and q3.startswith("err fsmap") and q4 == "ok fsmap clear" and q5 == q0 and q6.startswith("?")
+          and fs1 != fs2,
           f"{q0!r} {q1!r} {q2!r} {ed3} {q3!r} {q4!r} {q5!r} {q6!r}")
     reply("chain gate,amp,rev2")
     # a copy's type: its knobs go to that type's defaults; presets keep the copies, their types and knobs

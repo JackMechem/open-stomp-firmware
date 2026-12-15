@@ -3593,6 +3593,7 @@ int main(void)
             }
             o = put(o, " drums="); o = fmt_u(o, (uint32_t)dr_on);   /* v51 */
             o = put(o, " cc="); o = fmt_u(o, (uint32_t)nccg); *o++ = '/'; o = fmt_u(o, (uint32_t)nccp);   /* v55 */
+            o = put(o, " fsm="); o = fmt_u(o, fsm_sum());          /* build 120: the Per Preset footswitches (fsmap.h) */
             o = put(o, " cc_learn="); o = fmt_u(o, (uint32_t)cc_learn_on);
             o = put(o, " exp_learn="); o = fmt_u(o, (uint32_t)exp_learn_slot());   /* build 89: 0, 1 A, 2 B */
             o = exp_status(o);                             /* v60: model=, exp= (expr.h) */
