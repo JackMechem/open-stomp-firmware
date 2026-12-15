@@ -12,9 +12,10 @@ UI_COLD __attribute__((noipa)) static void groups_order(void)
                                                               MIDI pedals) */
     if (o == groups_was) return;
     struct ui_group cced = groups[GR_CCED];                /* (build 122: as cced_rows left it) */
+    struct ui_group pedal = groups[GR_PEDAL];              /* (build 124: as pd_page_build left it) */
     uint8_t inn = groups[GR_IN].n, expn = groups[GR_EXP].n;
     for (int g = 0; g < NGROUPS; g++) groups[g] = groups_def[g];
-    if (groups_was >= 0) { groups[GR_IN].n = inn; groups[GR_EXP].n = expn; groups[GR_CCED] = cced; }
+    if (groups_was >= 0) { groups[GR_IN].n = inn; groups[GR_EXP].n = expn; groups[GR_CCED] = cced; groups[GR_PEDAL] = pedal; }
     if (!(o & 1)) groups[GR_EXP].icon = 0;                 /* (not a card: not shown) */
     if (o & 2) {
         groups[GR_FS].n = (uint8_t)(groups[GR_FS].n - 2); /* (the last two: Lights) */
@@ -160,34 +161,48 @@ UI_COLD static const char *lab_cc_t(int i)
     cc_pretty(b, i >= 0 && i < ntl ? cc_tl[i] : -1, 22);
     return b;
 }
-UI_COLD static const char *lab_exp_ab(int i) { return i == EXP_CC + 1 ? "B" : "A"; }
+UI_COLD static const char *lab_exp_ab(int i)              /* build 124: a pedal's state ("State 2") */
+{
+    static char t[2][10];
+    static unsigned k;
+    char *b = t[k++ & 1];
+    fmt_u(put(b, "State "), (uint32_t)((i - EXP_CC) % 4 + 1));
+    return b;
+}
 UI_COLD static void cced_title(void)
 {
-    static char t[16];
+    static char t[32];
     int c = sidx(&cced_cc);
-    if (c >= EXP_CC) { put(t, "Expression "); t[11] = (char)('A' + (c - EXP_CC)); t[12] = 0; }
+    if (c >= EXP_CC) pd_idname(t, c);                      /* (build 124: the pedal's name, its state or button) */
     else fmt_u(put(t, "CC "), (uint32_t)c);
     groups[GR_CCED].name = t;
     preset_page[1].name = t;
 }
-static int cced_kind = -1;                                 /* build 122: the rows in g_cced: 0 a MIDI CC's, 1 the pedal's */
-UI_COLD static void cced_rows(int exp)                     /* (the Parameter list's length: the number of targets) */
+static int cced_kind = -1;                                 /* build 122: the rows in g_cced: 0 a MIDI CC's, 1 a pedal's
+                                                              (build 124: 2 a button's) */
+UI_COLD static void cced_rows(int kind)                    /* (the Parameter list's length: the number of targets) */
 {
     if (!ntl) for (int t = 0; t < CC_NT; t++) if (cc_tok(t)) cc_tl[ntl++] = (int16_t)t;
-    if (exp == cced_kind) return;
-    unsigned n = exp ? CCED_EXP_N : CCED_N;
+    if (kind == cced_kind) return;
+    unsigned n = kind == 2 ? CCED_TG_N : kind ? CCED_EXP_N : CCED_N;
     for (unsigned r = 0; r < n; r++) {
-        g_cced[r] = exp ? g_cced_exp[r] : g_cced0[r];
+        g_cced[r] = kind == 2 ? g_cced_tg[r] : kind ? g_cced_exp[r] : g_cced0[r];
         if (g_cced[r].v == &cced_t) g_cced[r].max = (float)(ntl - 1);   /* (Parameter) */
     }
     groups[GR_CCED].n = preset_page[1].n = (uint8_t)n;
-    groups[GR_CCED].help = preset_page[1].help = exp ? h_cced_exp : h_cced;
-    cced_kind = exp;
+    groups[GR_CCED].help = preset_page[1].help = kind == 2 ? h_cced_tg : kind ? h_cced_exp : h_cced;
+    cced_kind = kind;
 }
 UI_COLD static void cced_open(int pre, int i)
 {
     const struct ccent *e = cc_entry(pre, i);
-    cced_rows(e->cc >= EXP_CC);
+    int tg = e->cc >= PD_TG(0, 0);
+    cced_rows(e->cc >= EXP_CC ? 1 + tg : 0);
+    if (e->cc >= EXP_CC && !tg) {                          /* (build 124: State: this pedal's) */
+        int d = (e->cc - EXP_CC) / 4, n = (int)(s_pn[d] + 0.5f);
+        g_cced[1].min = (float)PD_CC(d, 0); g_cced[1].max = (float)PD_CC(d, n < 1 ? 0 : n > 4 ? 3 : n - 1);
+        if (e->cc > g_cced[1].max) g_cced[1].max = (float)e->cc;   /* (a state the pedal has no more: kept) */
+    }
     int x = 0;
     while (x < ntl && cc_tl[x] != e->t) x++;
     cced_cc = e->cc; cced_ch = e->ch; cced_t = (float)(x < ntl ? x : 0);
@@ -272,7 +287,6 @@ UI_COLD static const char *act_pp_map(int run)             /* a preset MIDI CC m
     put(o, " %");
     return t;
 }
-static int xs_of(const struct ccent *e);                   /* (pedals.h: the pedal an entry belongs to, -1 none) */
 UI_COLD static const char *act_pp_add_cc(int run)          /* a MIDI CC mapping for the preset: as Add Mapping does */
 {
     if (!run) return "";
@@ -283,23 +297,21 @@ UI_COLD static const char *act_pp_add_cc(int run)          /* a MIDI CC mapping 
     s_cc_into = was;
     return m;
 }
+static int pd_pp_rows(struct ui_param *rows, int n);       /* (pedals.h: each pedal's, Add a Pedal) */
 UI_COLD static void pp_rows_build(void)
 {
     int n = 0, own = s_pp_follow < 0.5f;
     for (unsigned i = 0; i < PP_FIXED; i++) pp_rows[n++] = g_preset[i];
     pp_rows[n++] = (struct ui_param)HEAD("Mappings");
     pp_rows[n++] = (struct ui_param)SW("Follow Global", &s_pp_follow);
-    xr_reset(1);
-    if (own && preset_cur >= 0) {                          /* build 123 (#66): as Settings > Expression Pedal: each
-                                                              pedal's controls (this preset's), its Add Control; then
-                                                              the preset's MIDI CC mappings */
-        int exp = hw_model == 1 || tiny || exp_here();     /* (a pedal of its own: its slots; the Tiny: A only) */
-        for (int src = 0; src < 2 + XP_N; src++) if (src < 2 ? exp && (src == 0 || !tiny) : s_xp[src - 2] > 0.5f)
-            n = xp_src_rows(pp_rows, n, 1, src);
+    if (own && preset_cur >= 0) {                          /* build 124 (#66): each pedal (its position, the preset's
+                                                              controls per state and toggle button, Add Control), Add
+                                                              a Pedal; then the preset's MIDI CC mappings */
+        n = pd_pp_rows(pp_rows, n);
+        pp_rows[n++] = (struct ui_param)HEAD("MIDI CCs");
         for (int i = 0; i < nccp && i < CC_P; i++) {
             const struct ccent *e = &ccp[i];
-            int x = xs_of(e);
-            if (e->cc >= EXP_CC || (x >= 2 && s_xp[x - 2] > 0.5f)) continue;   /* (a pedal's: above) */
+            if (e->cc >= EXP_CC) continue;                 /* (a pedal's: above) */
             char *o = fmt_u(put(pp_names[i], "CC "), e->cc);
             o = put(o, ": ");
             cc_pretty(o, e->t, 23 - (int)(o - pp_names[i]));
@@ -315,6 +327,9 @@ UI_COLD __attribute__((noipa)) static void pp_init(void)   /* (tests call it) */
 {
     preset_page[0] = (struct ui_group){"Preset", pp_rows, 0, 0, 0, 0, 0, 0, 0};
     preset_page[1] = (struct ui_group){"CC", g_cced, CCED_N, 0, h_cced, 0, 0, 0, 0};
+    preset_page[2] = (struct ui_group){"Add a Pedal", g_pset, sizeof g_pset / sizeof g_pset[0], 0, h_pset, 0, 0, 0, 0};
+    preset_page[3] = (struct ui_group){"Calibrate", g_pcal, sizeof g_pcal / sizeof g_pcal[0], 0, h_pcal, 0, 0, 0, 0};
+    preset_page[4] = (struct ui_group){"Footswitch", g_pfs, sizeof g_pfs / sizeof g_pfs[0], 0, h_pfs, 0, 0, 0, 0};
     cced_rows(0);
     pp_rows_build();
 }

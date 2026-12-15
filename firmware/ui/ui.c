@@ -635,8 +635,8 @@ static void draw_status(void)
         xr -= lcd_text_width(b, F_SMALL) + 4 + lcd_text_width("DSP", F_SMALL) + 12;
     }
     if (pw.exp) {                                          /* v60c: the expression pedal's slot (v60d: left of DSP) */
-        static const char *const en[5] = {"", "VOL", "WAH", "EXP A", "EXP B"};
-        const char *e = en[pw.exp < 5 ? pw.exp : 0];
+        static const char *const en[8] = {"", "VOL", "WAH", "EXP", "EXP 1", "EXP 2", "EXP 3", "EXP 4"};   /* (build 124) */
+        const char *e = en[pw.exp < 8 ? pw.exp : 0];
         if (xr - lcd_text_width(e, F_SMALL) < x + 8) return;
         text_right(xr, 1, e, ACCENT, BG, F_SMALL);
     }
@@ -2324,12 +2324,17 @@ UI_COLD void ui_settings_at(const struct ui_param *p, int pre, int row)
     if (pre) { if (ppage != 1) { if (ppage) settings_close(); pp_open(); } }
     else { if (ppage) settings_close(); if (mode != MODE_SETTINGS) settings_open(); }
     mode = MODE_SETTINGS; sedit = 0;
-    if (sgrp < 0 || G[sgrp].p != p) for (int g = 0; g < NG; g++) if (G[g].p == p) { settings_enter(g); break; }
+    if (sgrp < 0 || G[sgrp].p != p) {                      /* (build 124: from elsewhere: opened from the home, as a
+                                                              card is: HOME goes up from there, not to where it was) */
+        sgrp = -1; sdep = 0;
+        for (int g = 0; g < NG; g++) if (G[g].p == p) { settings_enter(g); break; }
+    }
     if (sgrp >= 0 && G[sgrp].p == p && row >= 0 && row < s_rows()) { ssel = row; s_scroll(); }
     need_full = 1;
 }
 static int (*press_hook)(void);
 void ui_set_press_hook(int (*h)(void)) { press_hook = h; }
+int ui_settings_editing(void) { return mode == MODE_SETTINGS && sedit; }
 static void run_action(const struct ui_param *p)
 {
     const char *m = rlab(p, 1);

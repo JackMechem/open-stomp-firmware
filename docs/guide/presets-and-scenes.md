@@ -43,14 +43,17 @@ The MIDI CC and expression pedal mappings in Settings are global: every preset u
 Preset page, **Follow Global** [On] keeps it that way. Turn it off to give the preset mappings of its own, laid out
 as in Settings > Expression Pedal:
 
-- Each pedal (slot **A**, and **B** on the full Dual Stomp; each MIDI pedal) with this preset's controls
-  (**A: Delay Mix**, press it to change it) and its **Add Control** (**A: Add Control**, **MIDI 1: Add Control**):
-  go to a control and press it, as in Settings; it's added to the preset.
-- The preset's MIDI CC mappings (**CC 20: Gain**) and **Add MIDI Mapping** (as on Settings > MIDI).
+- Each pedal, under its name: its **Position** (and state), **Calibrate** (as on its page), this preset's controls per state (**State 1: Delay
+  mix**; press it to change it) and **Add Control** (**State 2: Add Control** with states): go to a control and press
+  it, as in Settings; it's added to the preset. A footswitch set to Toggle Controls has its own (**Footswitch 1:
+  Add Control**).
+- **Pedals**: **Add a Pedal** (**No pedals configured** when there are none): the same as in Settings; the new pedal
+  is added for every preset, and you're back here on it.
+- **MIDI CCs**: the preset's MIDI CC mappings (**CC 20: Gain**) and **Add MIDI Mapping** (as on Settings > MIDI).
 
-While the preset is loaded, its mappings take over from the global ones for the same slot or CC; the others still
+While the preset is loaded, its mappings take over from the global ones for the same pedal state or CC; the others still
 follow the global ones. They are saved with the preset (SAVE). Turning Follow Global back on keeps them, unused.
-Learning into **This preset** (Settings > MIDI or Expression Pedal > **Learn Into**) turns Follow Global off for you.
+Learning into **This preset** (Settings > MIDI > **Learn Into**) turns Follow Global off for you.
 Presets that already had mappings of their own keep using them.
 
 **Deleting.** On the Preset page (the gear on Home), press **Delete preset** (**Press again to delete it**), then
