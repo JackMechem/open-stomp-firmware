@@ -1688,7 +1688,7 @@ static const struct ui_param g_pfs[] = {
     {"Add Its Footswitch", 0, 0, 0, 0, UI_ACTION, 0, act_pfs_add}, {"No Footswitch", 0, 0, 0, 0, UI_ACTION, 0, act_pfs_skip},
 };
 static const char *const h_pfs[] = {
-    "Has it a footswitch (a toe switch, or one on its own cable)? Press, then press the footswitch.",
+    "Does it have a footswitch (a toe switch, or one on its own cable)? Press, then press the footswitch.",
     "On to its page. Add a Footswitch is there too.",
 };
 /* build 125: Calibrate (a pedal's page, the Preset page, and after Add a Pedal): rock it, Done keeps the ends reached */

@@ -426,7 +426,7 @@ def screens(elf, nam):
         p.mu.mem_write(p.sym[name] + 4 * i, struct.pack("<f", v))
     setfa("s_pd", 0, 3 + 128 + 11); setfa("s_pn", 0, 2); setfa("s_pb", 0, 3 + 128 + 64); setfa("s_pa", 0, 0)
     setfa("s_pd", 1, 2); setfa("s_pb", 2, 3 + 4096 + 128 + 60); setfa("s_pa", 2, 1)
-    for c in ("cc set g 128 delay_mix", "cc set g 128 rev_mix 20 60", "cc set g 129 volume_pedal", "cc set g 164 mod"):
+    for c in ("cc set g 128 delay_mix", "cc set g 128 rev_mix 20 60", "cc set g 129 volume_pedal", "cc set g 162 mod"):
         p.cmd(c)
     p.call("pd_rebuild")
     p.mu.mem_write(p.sym["pdr"], struct.pack("<f", 0.57))   # (pdr[0].pos: the pedal moved)
