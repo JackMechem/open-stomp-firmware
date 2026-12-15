@@ -72,6 +72,7 @@ static struct {
     float lo, hi, ext[2];                                  /* the learnt ends; a candidate end (lo / hi) */
     int learnt, ext_n[2];
     float lo_was, hi_was, cal_was;                         /* (exp_lo / exp_hi / exp_cal changed elsewhere: Calibrate, USB) */
+    int settle;                                            /* build 126: polls left before learning (just plugged in) */
 } jk;
 static int jk_kind(void)                                   /* what the jack is used as (Jack: Auto, Off, Expression, Footswitch) */
 {
@@ -162,6 +163,7 @@ __attribute__((noipa)) static void jack_poll(void)         /* 100 Hz, the Tiny S
     int kind = jk_kind();
     if (kind != jk.eff) {                                  /* (in use as something else: switches held till released) */
         jk.eff = kind;
+        jk.settle = 50;                                    /* (build 126: half a second before its ends are learnt) */
         jk.sw[0] = jk.sw[1] = 1; jk.sw_arm[0] = jk.sw_arm[1] = 0; jk.sw_n[0] = jk.sw_n[1] = 0;
         if (kind != JK_EXP) jk.wire = 0;
     }
@@ -205,7 +207,14 @@ __attribute__((noipa)) static void exp_poll(void)        /* main loop, 100 Hz (n
     else if (++ex.btn_cnt >= 3) { ex.btn_cnt = 0; ex.btn = dn; if (dn) pd_hw_press(1); }
 
     float lo = s_exp_lo, hi = s_exp_hi, t = hi != lo ? (ex.sm - lo) / (hi - lo) : 0.0f;
-    if (tiny) { jk_learn(ex.sm); t = jk_pos(ex.sm); }      /* (build 122: learnt ends, the ring's curve straightened) */
+    if (tiny) {                                            /* (build 122: learnt ends, the ring's curve straightened) */
+        /* build 126: no learning just after plugging in, nor from a tip above the ring (a TRS pedal's wiper can't be
+           above the top of its pot: a plug's contacts going past each other; it learnt 4035 for a pedal topping at
+           ~3230, 2026-12-15) */
+        if (jk.settle > 0) jk.settle--;
+        else if (!(jk.wire == 1 && jk.ring >= JK_LOW && jk.tip > jk.ring + 64)) jk_learn(ex.sm);
+        t = jk_pos(ex.sm);
+    }
     t = (t - EXP_DEAD) * (1.0f / (1.0f - 2.0f * EXP_DEAD));
     t = t < 0.0f ? 0.0f : t > 1.0f ? 1.0f : t;
     float d = t - ex.pos;

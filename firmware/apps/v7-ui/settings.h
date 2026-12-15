@@ -297,17 +297,19 @@ UI_COLD static const char *act_pp_add_cc(int run)          /* a MIDI CC mapping 
     s_cc_into = was;
     return m;
 }
-static int pd_pp_rows(struct ui_param *rows, int n);       /* (pedals.h: each pedal's, Add a Pedal) */
+static int pd_pp_rows(struct ui_param *rows, int n, int own);   /* (pedals.h: each pedal's, Add a Pedal) */
 UI_COLD static void pp_rows_build(void)
 {
     int n = 0, own = s_pp_follow < 0.5f;
     for (unsigned i = 0; i < PP_FIXED; i++) pp_rows[n++] = g_preset[i];
     pp_rows[n++] = (struct ui_param)HEAD("Mappings");
     pp_rows[n++] = (struct ui_param)SW("Follow Global", &s_pp_follow);
-    if (own && preset_cur >= 0) {                          /* build 124 (#66): each pedal (its position, the preset's
+    own = own && preset_cur >= 0;
+    n = pd_pp_rows(pp_rows, n, own);                       /* build 124 (#66): each pedal (its position, Calibrate,
+                                                              build 126: always, its ends are global; the preset's
                                                               controls per state and toggle button, Add Control), Add
-                                                              a Pedal; then the preset's MIDI CC mappings */
-        n = pd_pp_rows(pp_rows, n);
+                                                              a Pedal */
+    if (own) {                                             /* then the preset's MIDI CC mappings */
         pp_rows[n++] = (struct ui_param)HEAD("MIDI CCs");
         for (int i = 0; i < nccp && i < CC_P; i++) {
             const struct ccent *e = &ccp[i];

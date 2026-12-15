@@ -611,7 +611,7 @@ UI_COLD static void pd_page_build(void)
 }
 
 /* ---- the Preset page: each pedal's (this preset's controls), Add a Pedal (settings.h pp_rows_build) ---- */
-UI_COLD static int pd_pp_rows(struct ui_param *rows, int n)
+UI_COLD static int pd_pp_rows(struct ui_param *rows, int n, int own)   /* own: the preset's controls too */
 {
     int any = 0;
     xr_n[1] = xa_n[1] = 0;
@@ -619,10 +619,12 @@ UI_COLD static int pd_pp_rows(struct ui_param *rows, int n)
         if (!pd_kind(d)) continue;
         any = 1; pp_add0[d] = -1;
         rows[n++] = (struct ui_param)HEAD(pd_name(d));
+        int top = n;                                       /* (a new pedal lands here without controls) */
         if (pd_moves(d)) {
             rows[n++] = (struct ui_param){"Position", &pd_scope[d], 0, 0, 0, UI_ACTION, 0, act_pd_pos};
             rows[n++] = (struct ui_param){"Calibrate", &pd_scope[d], 0, 0, 0, UI_ACTION, 0, act_pd_cal};   /* (build 125) */
         }
+        if (!own) { pp_add0[d] = top; continue; }
         int ns = pd_n(d);
         for (int s = 0; pd_moves(d) && s < ns; s++) {
             n = xr_rows(rows, 0, n, 1, PD_CC(d, s), d, ns > 1 ? st_pfx[s] : "", ns > 1 ? st_add[s] : "Add Control");

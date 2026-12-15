@@ -2930,6 +2930,9 @@ if "command" in sym and "accept_upload" in sym:
           early_ == 0 and std_ == (1, 1, 1) and u_add == "ok cc learn pedal" and added_ == (1.0, 0) and "Exp / Ctrl Pedal" in exp_names()
           and abs(cal_s[0]) <= 3 and abs(cal_s[1] - 3700) <= 3 and cal_s[2] == 1.0
           and vc(49) <= v_std <= vc(51) and v_std_toe == vc(100), f"{early_} {std_} {u_add!r} {added_} {cal_s} {v_std} {vc(50)} {v_std_toe}")
+    jack(4035, 3236, 1, 20); jack(3700, 3767, 1, 5); glitch_ = round(rf(sym["s_exp_hi"]))
+    check("app (build 126): a reading with the tip above the ring (a plug's contacts going past each other: the Tiny "
+          "learnt 4035 for a pedal topping at ~3230) doesn't widen the learnt ends", abs(glitch_ - 3700) <= 3, f"{glitch_}")
     jack(4079, 4095, 0, 5); gone_ = (jkr(0), call("exp_here"), rf(sym["exp_vol"]))
     jack(294, 17, 1, 60); rev0 = (jkr(0), jkr(16))
     sweep([(1200, 1100), (3305, 3189), (3767, 3769), (3512, 3448), (294, 17)])
@@ -3049,12 +3052,13 @@ if "command" in sym and "accept_upload" in sym:
     kept = (rf(sym["p_map_own"]), rd(sym["nccp"]))
     wf(sym["s_pp_follow"], 0.0); call("pp_map_poll"); wf(sym["p_map_own"], -1.0); call("pp_map_poll")
     reply("preset_save 10 Map test"); reply("preset 1"); reply("preset 10"); old_ = rf(sym["p_map_own"])
-    check("app (build 122): Preset page > Follow Global: on by default (7 rows), the global mapping plays; a mapping made "
+    check("app (build 122): Preset page > Follow Global: on by default (build 126: 12 rows, each pedal's Position and "
+          "Calibrate too: its ends are global), the global mapping plays; a mapping made "
           "for the preset turns it off (build 124: the Built-in Pedal's section, Pedals, MIDI CCs: 17 rows with Calibrate) and takes "
           "over state 1; Follow Global on again: the global one plays (the preset edited), the preset's kept with it; an "
           "older preset (no map_own) with mappings of its own uses them",
-          r_sv.startswith("ok saved") and pm0 == (0.0, 1.0, 7) and g_only == (1.0, 0.3) and r_p == "ok cc set"
-          and pm1 == (1.0, 0.0, 17) and own_ == (0.3, 1.0) and pm2 == (0.0, 7) and ed_ == 1 and fol_ == (1.0, 0.2)
+          r_sv.startswith("ok saved") and pm0 == (0.0, 1.0, 12) and g_only == (1.0, 0.3) and r_p == "ok cc set"
+          and pm1 == (1.0, 0.0, 17) and own_ == (0.3, 1.0) and pm2 == (0.0, 12) and ed_ == 1 and fol_ == (1.0, 0.2)
           and kept == (0.0, 1) and old_ == 1.0,
           f"{r_sv!r} {pm0} {g_only} {r_p!r} {pm1} {own_} {pm2} {ed_} {fol_} {kept} {old_}")
     # build 124 (#66): the Preset page's pedals: each with its position, the preset's controls per state, Add Control;

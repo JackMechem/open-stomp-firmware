@@ -40,10 +40,12 @@ name when it is not 0 dB.
 ### A preset's own mappings
 
 The MIDI CC and expression pedal mappings in Settings are global: every preset uses them. Under **Mappings** on the
-Preset page, **Follow Global** [On] keeps it that way. Turn it off to give the preset mappings of its own, laid out
-as in Settings > Expression Pedal:
+Preset page, **Follow Global** [On] keeps it that way. Each pedal is listed under it either way, with its
+**Position** (and state) and **Calibrate** (as on its page: a pedal's calibration is global, the same in every
+preset), then **Add a Pedal**. Turn Follow Global off to give the preset mappings of its own, laid out as in
+Settings > Expression Pedal:
 
-- Each pedal, under its name: its **Position** (and state), **Calibrate** (as on its page), this preset's controls per state (**State 1: Delay
+- Each pedal, under its name: its **Position**, **Calibrate**, this preset's controls per state (**State 1: Delay
   mix**; press it to change it) and **Add Control** (**State 2: Add Control** with states): go to a control and press
   it, as in Settings; it's added to the preset. A footswitch set to Toggle Controls has its own (**Footswitch 1:
   Add Control**).
