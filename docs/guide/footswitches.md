@@ -15,7 +15,7 @@ the bar shows nothing on that side and a press says **Last preset** (or **First 
 footswitch bar shows the mode and where each switch goes; with no saved presets it says **No presets saved yet: SAVE
 stores one**.
 
-![Presets mode: the previous and next presets](images/mode-presets.png) ![Stomp mode: Tap tempo and Delay on/off](images/mode-stomp.png)
+![Presets mode: the previous and next presets](images/mode-presets.png) ![Stomp mode: Tap tempo and Per Preset](images/mode-stomp.png)
 
 **Both footswitches:**
 
