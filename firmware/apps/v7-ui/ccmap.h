@@ -57,6 +57,21 @@ static int cc_target_named(const char *name)
     return -1;
 }
 enum { CK_LIN, CK_LOG, CK_INT, CK_SW };
+/* build 127: a module's knob (od_m0.., a copy's drive2_k0..; their keys say -1e6..1e6, any module's): the range and
+ * taper of the knob the module its block plays now has (a pedal at the toe wrote 1e6 ms into Talker's Attack,
+ * 2026-12-15). 0: not one; else its kind, lo / hi set (0..1 while no module with that knob plays) */
+static int cc_mknob(volatile float *v, float *lo, float *hi)
+{
+    int i = -1, j = 0;
+    if (v >= &mk[0][0] && v < &mk[0][0] + 4 * OSFX_MAX_KNOBS) { i = (int)(v - &mk[0][0]) / OSFX_MAX_KNOBS; j = (int)(v - &mk[0][0]) % OSFX_MAX_KNOBS; }
+    else if (v >= &xk[0][0] && v < &xk[0][0] + DSP_NX * DSP_XK) { i = tv_of_x((int)(v - &xk[0][0]) / DSP_XK); j = (int)(v - &xk[0][0]) % DSP_XK; }
+    else return 0;
+    const struct fxreg *g = i < 0 ? 0 : fxreg_find(tv_kind[i], tv_val(i));
+    if (!g || j >= g->nknobs) { *lo = 0.0f; *hi = 1.0f; return 1 + CK_LIN; }
+    const struct osfx_knob *kn = &g->knob[j];
+    *lo = kn->lo; *hi = kn->hi;
+    return 1 + (kn->unit == 8 ? CK_INT : kn->taper == 1 && kn->lo > 0.0f && kn->hi > kn->lo ? CK_LOG : CK_LIN);
+}
 static int cc_kind(int t)
 {
     volatile float *v = cc_tptr(t);
@@ -68,10 +83,16 @@ static int cc_kind(int t)
     float lo = cc_tlo(t), hi = cc_thi(t);
     return lo > 0.0f && hi >= 10.0f * lo ? CK_LOG : CK_LIN;
 }
+static int cc_range(int t, float *lo, float *hi)            /* the target's kind and range */
+{
+    *lo = cc_tlo(t); *hi = cc_thi(t);
+    int m = cc_mknob(cc_tptr(t), lo, hi);
+    return m ? m - 1 : cc_kind(t);
+}
 static float cc_valuef(const struct ccent *e, float r)     /* r 0..1 (a CC / 127, the expression pedal) -> the target's */
 {
-    int t = e->t, k = cc_kind(t);
-    float lo = cc_tlo(t), hi = cc_thi(t);
+    float lo, hi;
+    int t = e->t, k = cc_range(t, &lo, &hi);
     if (k == CK_SW) return r >= 0.5f ? hi : lo;            /* (CC >= 64) */
     float f = ((float)e->lo + (float)(e->hi - e->lo) * r) * 0.01f;
     if (k == CK_LOG) return lo * osm_exp2(f * osm_log2(hi / lo));
@@ -85,8 +106,8 @@ __attribute__((noipa, used)) static float cc_value(const struct ccent *e, int v)
 }
 static int cc_out_value(const struct ccent *e, float x)    /* the target's value -> CC value (MIDI out) */
 {
-    int t = e->t, k = cc_kind(t);
-    float lo = cc_tlo(t), hi = cc_thi(t);
+    float lo, hi;
+    int t = e->t, k = cc_range(t, &lo, &hi);
     if (k == CK_SW) return x > 0.5f * (lo + hi) ? 127 : 0;
     if (e->hi == e->lo || hi == lo) return 0;
     float f = k == CK_LOG ? (x > 0.0f ? osm_log2(x / lo) / osm_log2(hi / lo) : 0.0f) : (x - lo) / (hi - lo);
@@ -100,7 +121,8 @@ static int cc_in_preset(int cc) { for (int i = 0, n = ccp_n(); i < n; i++) if (c
 static void cc_set_target(int t, float x)
 {
     if (t < (int)NKEYS) { ctl_set(t, x, SRC_MIDI); return; }
-    float lo = cc_tlo(t), hi = cc_thi(t);
+    float lo, hi;
+    cc_range(t, &lo, &hi);
     *cc_tptr(t) = x < lo ? lo : x > hi ? hi : x;
 }
 /* a CC received: the map's entries for it (the preset's if it has any); 1: it is mapped (the fixed jobs skipped).

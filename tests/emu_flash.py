@@ -3538,6 +3538,20 @@ if "command" in sym and "accept_upload" in sym:
     check("app: the overload guard costs an installed module by its file's own cost (instructions / 2000), not as the "
           "kind's first factory type", abs(mcost - struct.unpack_from("<I", m3, 44)[0] / 2000.0) < 1e-3 and mcost > 0,
           f"{mcost}")
+    # build 127: a CC (or a pedal) on a module's knob moves across that knob's own range and taper (the key says
+    # -1e6..1e6: a pedal at the toe wrote 1e6 ms into Talker's Attack); a knob the module doesn't have: 0..1
+    k0 = struct.unpack_from("<16s3f2B", m3, 128)
+    lo0, hi0, tp0 = k0[1], k0[2], k0[5]
+    ccl("cc clear g"); mk_set = ccl("cc set g 30 mod_m0"); ccl("cc set g 31 mod_m7")
+    midi((0xB0, 30, 127)); mk_hi = getf("mod_m0"); midi((0xB0, 30, 0)); mk_lo = getf("mod_m0")
+    midi((0xB0, 30, 64)); mk_mid = getf("mod_m0"); midi((0xB0, 31, 127)); mk_none = getf("mod_m7")
+    want_mid = (lo0 * (hi0 / lo0) ** (64 / 127)) if tp0 == 1 and lo0 > 0 else lo0 + (hi0 - lo0) * 64 / 127
+    ccl("cc clear g"); setf("mod_m7", 0.0)
+    check("app (build 127): a CC on a module's knob (mod_m0 of Chorus Two) moves across the knob's own range and taper "
+          "(not the key's -1e6..1e6); a knob it doesn't have: 0..1",
+          abs(mk_hi - hi0) < 1e-3 * max(1.0, abs(hi0)) and abs(mk_lo - lo0) < 1e-3 * max(1.0, abs(lo0))
+          and abs(mk_mid - want_mid) < 0.02 * max(1.0, abs(hi0 - lo0)) and mk_none == 1.0,
+          f"{mk_set!r} {k0} {mk_lo} {mk_mid} {want_mid} {mk_hi} {mk_none}")
     setf("mod_m0", 0.77)
     cmd("preset_save 9 Module Preset")
     setf("mod_type", 2); setf("mod_m0", 0.0); call("tv_poll")

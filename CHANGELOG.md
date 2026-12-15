@@ -104,6 +104,8 @@ New features come out first in betas: pre-releases like `1.1.0-beta.1`, for tryi
 
 ### Fixed
 
+- A MIDI CC or expression pedal mapped to an effect module's knob (Talker's Attack, say) now moves it across that
+  knob's own range and taper. It went far past the knob's ends (up to 1,000,000 ms).
 - The Tiny Stomp's Exp / Ctrl jack no longer learns a too-high toe from the plug going in (the tip read above the
   ring for a moment), which kept the pedal short of 100 %. A pedal that learnt one: **Calibrate** it once.
 - Home: the preset's output meter (the thin bar under the preset name) no longer sits on top of the blocks; it has
