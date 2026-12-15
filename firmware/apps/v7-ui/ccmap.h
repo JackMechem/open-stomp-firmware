@@ -93,7 +93,9 @@ static int cc_out_value(const struct ccent *e, float x)    /* the target's value
     r = r < 0.0f ? 0.0f : r > 1.0f ? 1.0f : r;
     return (int)(r * 127.0f + 0.5f);
 }
-static int cc_in_preset(int cc) { for (int i = 0; i < nccp; i++) if (ccp[i].cc == cc) return 1; return 0; }
+/* build 122 (#64): the preset's entries count only while it doesn't follow the global mappings (Follow Global off) */
+static int ccp_n(void) { return p_map_own > 0.5f ? nccp : 0; }
+static int cc_in_preset(int cc) { for (int i = 0, n = ccp_n(); i < n; i++) if (ccp[i].cc == cc) return 1; return 0; }
 static void cc_set_target(int t, float x)
 {
     if (t < (int)NKEYS) { ctl_set(t, x, SRC_MIDI); return; }
@@ -105,7 +107,7 @@ static void cc_set_target(int t, float x)
  * channel), 0 any (the expression pedal) */
 static int cc_applyf(int cc, float r, int ch)              /* (r 0..1; cc: also the expression pedal's EXP_CC + slot) */
 {
-    int pre = cc_in_preset(cc), hit = 0, n = pre ? nccp : nccg, rx = sidx(&s_midi_ch);
+    int pre = cc_in_preset(cc), hit = 0, n = pre ? ccp_n() : nccg, rx = sidx(&s_midi_ch);
     const struct ccent *m = pre ? ccp : ccg;
     for (int i = 0; i < n; i++) {
         if (m[i].cc != cc || (ch && (m[i].ch ? m[i].ch != ch : rx && rx != ch))) continue;
@@ -126,7 +128,7 @@ static int cc_mapped(int cc)                               /* any entry for cc (
 }
 static void cc_send_key(int k, float x)                    /* MIDI out: preset key k changed (not from MIDI) */
 {
-    for (int i = 0; i < nccp; i++)
+    for (int i = 0, n = ccp_n(); i < n; i++)
         if (ccp[i].t == k && ccp[i].cc < EXP_CC) midi_send_ch(MO_CC, ccp[i].ch, 0xB0, ccp[i].cc, (uint8_t)cc_out_value(&ccp[i], x));
     for (int i = 0; i < nccg; i++)
         if (ccg[i].t == k && ccg[i].cc < EXP_CC && !cc_in_preset(ccg[i].cc))
@@ -145,6 +147,7 @@ static int cc_put(int pre, int cc, int t, int lo, int hi)
     uint8_t ch = i < *n ? m[i].ch : 0;                     /* (a replaced one keeps its channel) */
     if (i == *n) { if (*n >= (pre ? CC_P : CC_G)) return -1; (*n)++; }
     m[i] = (struct ccent){(uint8_t)cc, (uint8_t)lo, (uint8_t)hi, ch, (int16_t)t};
+    if (pre) p_map_own = 1.0f;                             /* (build 122: a mapping made for the preset is used) */
     cc_changed(pre);
     return 0;
 }

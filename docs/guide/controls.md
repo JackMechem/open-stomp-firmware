@@ -15,6 +15,7 @@ what the screen shows.
 | **HOME**, **SYS**, **SAVE**, **G-EQ** | Back, Settings, Save, Global EQ (by default). |
 | Eight module buttons | **Gate**, **OD/FX**, **Amp**, **Cab**, **EQ**, **Mod**, **Delay**, **Reverb**: open that block's page. Each button is lit while its block is on (in a Free chain: while one of its kind in the chain is on; all are dark in the tuner). The Wah and the Split have no button. |
 | Expression pedal (full Dual Stomp only) | Volume, or the Wah block, or any control you map to it. Its button switches between slot A and slot B. See [Expression pedal](#expression-pedal-full-dual-stomp). |
+| Exp / Ctrl jack (Tiny Stomp only) | An expression pedal (as the full Dual Stomp's) or a footswitch. See [The Tiny Stomp's Exp / Ctrl jack](#the-tiny-stomp-s-exp-ctrl-jack). |
 
 ## Tiny Stomp: knob only
 
@@ -76,8 +77,16 @@ slot drives more than one). While a slot is mapped, three more rows show under i
   of the control's own range. Heel above toe turns the pedal round. They change every control the slot drives.
 - **Clear Slot A** (or **B**): removes the mapping, so the slot is the volume pedal (or the wah) again.
 
-**Learn Into** (also on Settings > MIDI) chooses whether a new mapping is global or for this preset only; a
-preset's mapping replaces the global one while that preset is loaded, and is saved with it (SAVE). Pressing **Slot A**
+**Several controls at once.** A slot can drive as many controls as you like, each over its own range: map the slot
+again to another control (it adds one), or press **A: Add Control** (or **B: Add Control**), which adds a control and
+opens it. Each control has its own row under the slot, **A: Delay Mix 0-100 %**; press it to set **At Heel** and
+**At Toe** (set heel above toe to turn that control round: one control up while another goes down), move it to the
+other **Slot**, or **Remove** it.
+
+**Learn Into** (also on Settings > MIDI) chooses whether a new mapping is global or for this preset only. The
+mappings in Settings are the global ones. A preset's own are on its Preset page (the gear by the preset name), under
+**Mappings**: with **Follow Global** off they replace the global ones for the same slot while that preset is loaded,
+and are saved with it (SAVE). See [A preset's own mappings](presets-and-scenes.md#a-preset-s-own-mappings). Pressing **Slot A**
 again before you move the pedal cancels; so does waiting a minute. Mapping also works from MIDI learn
 (Settings > MIDI > **MIDI Learn**, then select a control and rock the pedal): that maps the slot in use. Over USB
 and in the Manager, slots A and B are CCs 128 and 129.
@@ -86,6 +95,28 @@ The pedal does not use the full range of its sensor, so calibrate it once: Setti
 
 The status bar shows what the pedal does now, left of the DSP load: **VOL**, **WAH**, or **EXP A** / **EXP B** when that slot is mapped (or slot B with no Wah
 in the chain).
+
+## The Tiny Stomp's Exp / Ctrl jack
+
+The Tiny Stomp's third jack takes an expression pedal or a footswitch. Plug it in; the pedal tells which after half a
+second (**Settings > Expression Pedal > Exp / Ctrl Jack**: Auto; or set Expression or Footswitch yourself).
+
+**An expression pedal** (a TRS cable: tip, ring, sleeve) works as the full Dual Stomp's above: slot A is a volume pedal,
+slot B the Wah, and either can drive any controls. **Now On** picks the slot (the Tiny has no pedal button).
+
+- **Wiring** [Auto]: most pedals (Roland, Boss, M-Audio) have the pot's wiper on the tip; Yamaha and Korg pedals have
+  tip and ring the other way round. Auto tells them apart once you move the pedal. **Tip** uses the tip only: set it
+  for a pot on a mono (TS) cable, such as a passive guitar's or bass's volume knob.
+- **It calibrates itself**: rock it once from heel to toe and back; the ends it reaches are kept (also after you
+  switch off). **Calibrate** still sets them by hand, and **Reset the Calibration** starts again. **Position** shows
+  where it reads.
+- A pedal with tip and ring swapped has most of its reading at the heel end; the pedal straightens that, so it
+  moves evenly, if a little less finely near the toe.
+
+**A footswitch** (a mono cable: tip and sleeve) runs **Footswitch** [Switch A / B]: or Tuner, Tap tempo, Previous
+preset, Next preset, Previous scene, Next scene, Footswitch mode, Looper, Nothing. A dual footswitch on a TRS cable
+(set Exp / Ctrl Jack to **Footswitch**): the tip's switch runs **Footswitch**, the ring's **Footswitch 2**. A
+footswitch held down while you plug it in does nothing until you let go.
 
 On a Dual Stomp Lite the pedal settings are hidden. The Wah block is there all the same: drive its **Position** with a
 MIDI expression pedal (map a CC to it with MIDI learn) or turn it with the knob.

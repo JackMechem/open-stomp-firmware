@@ -12,6 +12,24 @@ New features come out first in betas: pre-releases like `1.1.0-beta.1`, for tryi
 
 ### Added
 
+- **The Tiny Stomp's Exp / Ctrl jack works.** Plug in an expression pedal or a footswitch; the pedal tells which by
+  itself (**Settings > Expression Pedal > Exp / Ctrl Jack**: Auto, Off, Expression, Footswitch). An expression pedal
+  works like the full Dual Stomp's: slots A and B, volume by default, mapped to any control. Both wirings work
+  (Roland / Boss / M-Audio, and Yamaha / Korg with tip and ring swapped: **Wiring** Auto, Tip, Ring), and it calibrates
+  itself: rock it once from heel to toe. A footswitch runs **Footswitch** (Tuner, Tap tempo, presets, scenes …); with
+  Jack: Footswitch, a dual footswitch's second switch runs **Footswitch 2**.
+  ([#63](https://github.com/JackMechem/open-stomp-firmware/issues/63))
+- **One expression pedal slot can move several controls at once, each with its own range**, e.g. the delay mix up
+  while the gain goes down. **Settings > Expression Pedal** lists each control under its slot; press one to set its
+  **At Heel** and **At Toe**, move it to the other slot, or remove it. **A: Add Control** / **B: Add Control** add one
+  from a list (learning by moving the pedal still works too).
+  ([#64](https://github.com/JackMechem/open-stomp-firmware/issues/64))
+- **A preset's own mappings, on the Preset page** (the gear): **Mappings > Follow Global** is on for every preset, so
+  it uses the global MIDI CC and expression pedal mappings from Settings. Turn it off and add the preset's own (**Exp
+  A: Add Control**, **Exp B: Add Control**, **Add MIDI Mapping**): they take over from the global ones for the same
+  slot or CC while the preset is loaded, and are saved with it. Presets that already had mappings of their own keep
+  using them. ([#64](https://github.com/JackMechem/open-stomp-firmware/issues/64))
+
 - **A footswitch that each preset sets for itself.** The new Stomp job **Per Preset** (the right footswitch's new
   default; saved settings keep theirs) flips one setting of the preset between two values: hold the footswitch,
   then switch a block on or off to map that block, or select a block's row and tap, then set the 1st and the 2nd

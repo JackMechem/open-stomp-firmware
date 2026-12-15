@@ -37,6 +37,21 @@ holds another preset replaces it.
 preset**): use it to even out presets. It is saved with the preset, the same in every scene; Home shows it after the
 name when it is not 0 dB.
 
+### A preset's own mappings
+
+The MIDI CC and expression pedal mappings in Settings are global: every preset uses them. Under **Mappings** on the
+Preset page, **Follow Global** [On] keeps it that way. Turn it off to give the preset mappings of its own:
+
+- **Exp A: Add Control**, **Exp B: Add Control** (on a pedal with an expression pedal): adds a control to that slot
+  and opens it: **Parameter**, **At Heel**, **At Toe**, **Slot**, **Map**, **Remove**.
+- **Add MIDI Mapping**: a MIDI CC for this preset (as on Settings > MIDI).
+- Each of the preset's mappings has a row (**Exp A: Delay Mix**, **CC 20: Gain**); press it to change it.
+
+While the preset is loaded, its mappings take over from the global ones for the same slot or CC; the others still
+follow the global ones. They are saved with the preset (SAVE). Turning Follow Global back on keeps them, unused.
+Learning into **This preset** (Settings > MIDI or Expression Pedal > **Learn Into**) turns Follow Global off for you.
+Presets that already had mappings of their own keep using them.
+
 **Deleting.** On the Preset page (the gear on Home), press **Delete preset** (**Press again to delete it**), then
 press it again within 3 seconds.
 The preset in use is deleted and its slot becomes **Empty**; the sound stays as it is, with no preset loaded, until

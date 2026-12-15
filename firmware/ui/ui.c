@@ -109,6 +109,7 @@ static int ncur, nslot;
 static const char charset[] = " ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.'&+/#()!";
 static const struct ui_group *G;  /* Settings: the groups */
 static const struct ui_group *PG, *Gsv;   /* v59: the Preset page (the gear on Home), Settings' groups while it shows */
+static int PGn = 1;                       /* build 122: its groups (0 the page; the rest: pages its rows open) */
 static const struct ui_group *MG;         /* v62: the menu (knob only: Home's menu icon / a hold on Home) */
 static int ppage, NGsv;                   /* ppage: 1 the Preset page shows, 2 the menu (v62) */
 static void pp_end(void);
@@ -2029,10 +2030,10 @@ UI_COLD static void draw_settings(void)
     const char *tt = sgrp < 0 ? "Settings" : G[sgrp].name;
     char tb[48];                                           /* (line_of: 48) */
     if (ppage == 2) tt = "Menu";
-    else if (ppage) { int cur = P ? P->current() : -1; fit(tb, cur >= 0 && P->name(cur) ? P->name(cur) : "No preset", F_TITLE, 196); tt = tb; }
+    else if (ppage && sgrp <= 0) { int cur = P ? P->current() : -1; fit(tb, cur >= 0 && P->name(cur) ? P->name(cur) : "No preset", F_TITLE, 196); tt = tb; }
     int ic = !ppage && sgrp >= 0 && G[sgrp].icon;          /* a card's page: its icon by the title */
     if (ic) { put(tb, "     "); put(tb + 5, tt); tt = tb; }   /* (room for it) */
-    int tx = title_line(tt, KO(UI_KO_ON) ? (sgrp < 0 || ppage ? "Hold: close" : "Hold: back") : sgrp < 0 ? "SYS: close" : "HOME: back");
+    int tx = title_line(tt, KO(UI_KO_ON) ? (sgrp < 0 || (ppage && sdep == 0) ? "Hold: close" : "Hold: back") : sgrp < 0 ? "SYS: close" : "HOME: back");
     if (ic) icon(KO(UI_KO_ON) ? 48 : 12, TITLE_Y + 5, G[sgrp].icon, G[sgrp].color ? G[sgrp].color : ACCENT, BG);
     if (sgrp >= 0 && G[sgrp].line == 0 && is_info()) logo(tx + 10, TITLE_Y + 1, 24);   /* Info: the mark */
     lcd_fill(0, LROW_Y - 2, LCD_W, LCD_H - LROW_Y + 2, BG);
@@ -2276,8 +2277,8 @@ static void pg_open(const struct ui_group *g, int which)   /* the Preset page (1
     if (!g) return;
     if (!ppage) { Gsv = G; NGsv = NG; }
     if (which == 2) pg_ret = on_preset;
-    G = g; NG = 1; ppage = which;
-    mode = MODE_SETTINGS; page = -1; editing = 0; sgrp = 0; ssel = 0; stop = 0; sedit = 0; need_full = 1;
+    G = g; NG = which == 1 ? PGn : 1; ppage = which;
+    mode = MODE_SETTINGS; page = -1; editing = 0; sgrp = 0; ssel = 0; stop = 0; sedit = 0; sdep = 0; need_full = 1;
 }
 static void pp_open(void) { pg_open(PG, 1); }
 static void menu_open(void) { pg_open(MG, 2); }
@@ -2285,7 +2286,7 @@ static void settings_open(void) { mode = MODE_SETTINGS; page = -1; editing = 0; 
 static void settings_close(void) { if (ppage) { on_preset = ppage == 2 ? pg_ret : 4; pp_end(); } mode = 0; page = -1; editing = 0; sedit = 0; sgrp = -1; sdep = 0; need_full = 1; }
 UI_COLD static void settings_up(void)                      /* HOME: the group above (its row), or the home (its card) */
 {
-    if (ppage) { settings_close(); return; }
+    if (ppage && sdep == 0) { settings_close(); return; }   /* (build 122: a page the Preset page opened: back to it) */
     if (sdep > 0) { sdep--; sgrp = sstk_g[sdep]; ssel = sstk_s[sdep]; stop = sstk_t[sdep]; }
     else { ssel = card_of(sgrp); sgrp = -1; stop = 0; }
     sedit = 0; s_scroll(); need_full = 1;
@@ -2311,6 +2312,11 @@ UI_COLD static void settings_enter(int g)                  /* open group g from 
 }
 void ui_settings_up(void) { if (mode == MODE_SETTINGS && sgrp >= 0) settings_up(); }
 void ui_settings_go(int g) { if (mode == MODE_SETTINGS || mode == MODE_PICK) { mode = MODE_SETTINGS; settings_enter(g); } }
+void ui_settings_go_rows(const struct ui_param *p)        /* build 122: the group with these rows, in Settings or the Preset page */
+{
+    for (int g = 0; g < NG; g++) if (G[g].p == p) { ui_settings_go(g); return; }
+}
+const struct ui_param *ui_settings_rows(void) { return mode == MODE_SETTINGS && sgrp >= 0 ? G[sgrp].p : 0; }
 static void run_action(const struct ui_param *p)
 {
     const char *m = rlab(p, 1);
@@ -2778,7 +2784,7 @@ void ui_set_settings(const struct ui_group *g, int n)
     G = g; NG = n; need_full = 1;
 }
 int ui_add_where(void) { return add_where; }
-void ui_set_preset_page(const struct ui_group *g) { PG = g; if (!g && on_preset == 4) on_preset = 1; need_full = 1; }
+void ui_set_preset_page(const struct ui_group *g, int n) { PG = g; PGn = n > 0 ? n : 1; if (!g && on_preset == 4) on_preset = 1; need_full = 1; }
 void ui_set_menu(const struct ui_group *g) { MG = g; if (!MICON() && on_preset == 5) on_preset = 1; need_full = 1; }
 int ui_at_home(void) { return !suspended && mode == 0 && page < 0; }
 void ui_set_info(int (*line)(int i, char *label, char *value)) { INFO = line; }
@@ -2901,7 +2907,8 @@ const char *ui_state(void)
         static const char *const pgname[3] = {"", "preset:", "menu:"};   /* (v62: the menu) */
         o = put(o, ppage && mode == MODE_SETTINGS ? pgname[ppage] : mname[mode]);   /* (see tests/emu_flash.py: Unicorn's IT-block quirk) */
         if (back_on()) { put(o, "back"); return s; }      /* v62b: the knob on Back */
-        if (mode == MODE_SETTINGS && ppage) {             /* v59: the Preset page: its row */
+        if (mode == MODE_SETTINGS && ppage) {             /* v59: the Preset page: its row (build 122: a page it opened: <group>.<row>) */
+            if (sgrp > 0) { o = put_u(o, (uint32_t)sgrp); *o++ = '.'; }
             o = put_u(o, (uint32_t)ssel);
             if (sedit) put(o, ":edit");
             return s;

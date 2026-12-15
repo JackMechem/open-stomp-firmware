@@ -398,6 +398,10 @@ static const char *cab_var_label(int v) { return pk_variant_label(&pk_ir, v); }
 static volatile float delay_on = 0, delay_time = 350, level = 0;
 static volatile float p_vol = 0;                            /* build 92 (#19): the preset's own volume, dB (the Mixer's
                                                               This preset): the chain's output and USB's Processed */
+static volatile float p_map_own = -1;                       /* build 122 (#64): 1 the preset's own mappings (MIDI CCs, the
+                                                              expression pedal) take over from the global ones for their
+                                                              CC / slot, 0 it follows the global mappings (Follow Global),
+                                                              -1 not stored (older presets: 1 if they have mappings) */
 /* chain order: position of each block instance, by id (blocks.h order = DSP_BLOCKS ids, then v58's extra copies;
  * -1: not in the chain). Any values (USB, presets) are turned into an order by chain_normalize(); the DSP gets
  * chain_list. v58: chain_free 0 = the fixed chain (the eight, always all there, no copies), 1 = free (chain.h). */
@@ -1031,6 +1035,7 @@ static const struct { const char *key; volatile float *v; float lo, hi; uint8_t 
     XKEY("delay2", 6, 6), XKEY("delay2", 6, 7), XKEY("delay3", 7, 6), XKEY("delay3", 7, 7),
     XKEY("rev2", 8, 4), XKEY("rev2", 8, 5), XKEY("rev2", 8, 6), XKEY("rev2", 8, 7),
     {"p_vol", &p_vol, -24, 12, 0},                         /* build 92 (#19): This preset (older presets: 0 dB) */
+    {"map_own", &p_map_own, -1, 1, 0},                     /* build 122 (#64): Follow Global off */
 };
 /* v77: a block's type: a factory index (as the key's range says) or an installed module's number (exact in a float) */
 static int type_key(unsigned k)
@@ -1052,6 +1057,7 @@ static float key_clamp(unsigned k, float v)               /* (NaN: its low end) 
 #define SDRAM_KEYS __attribute__((section(".tuner.keys"), aligned(4)))   /* (v58: DTCM is full; not zeroed: set at start) */
 struct preset;                                             /* (v55: ccmap.h, below) */
 static int cc_load_entry(int pre, const char *key, float v);
+static int nccp;                                            /* (ccmap.h: the preset's map's entries) */
 static void cc_preset_clear(void);
 static void cc_preset_saved(void);
 static int cc_preset_edited(void);
@@ -1116,7 +1122,8 @@ static int key_scened(unsigned k)                          /* a key that scenes 
     return v != &amp_model && v != &cab_ir && v != &chain_free && !(v >= &chain_pos[0] && v < &chain_pos[NINST])
            && !(v >= &chain_row[0] && v < &chain_row[NINST]) && !(v >= &st_mono[0] && v < &st_mono[NINST])
            && v != &xk[DSP_WAH][0]                         /* (v60e: the Wah's position: the pedal's, not a scene's) */
-           && v != &p_vol;                                 /* (build 92: the preset's volume, the same in every scene) */
+           && v != &p_vol                                  /* (build 92: the preset's volume, the same in every scene) */
+           && v != &p_map_own;                             /* (build 122: so are its mappings) */
 }
 __attribute__((noipa)) static void scenes_reset(void)       /* all four = the values in use (no preset, or a load); tests call it */
 {
@@ -1237,6 +1244,7 @@ static int p_load_(int i, int record)                     /* record: remember it
             if (keyeq(pbuf.e[j].key, keys[k].key)) {
                 *keys[k].v = key_clamp(k, pbuf.e[j].v);       /* (also NaN) */
             }
+    if (p_map_own < 0.0f) p_map_own = nccp ? 1.0f : 0.0f;  /* build 122: older presets keep using their own mappings */
     scenes_reset();                                        /* scene 1 = the above; 2..4: it, plus their own values */
     for (uint32_t j = 0; j < pbuf.n; j++) {
         const char *key = pbuf.e[j].key;
@@ -1629,6 +1637,13 @@ static struct ui_param cc_rows[CC_IN_FIXED + 1 + CC_G + CC_P] SDRAM_CC;   /* (DT
  * a volume pedal, B the Wah block's position, v60e). Its ends: raw 12-bit ADC readings (the defaults: the unit measured 2026-12-09, a little
  * inside). Button: what the button does (0: switch the slots, as stock's Volume / Wah). */
 static volatile float s_exp_en = 0, s_exp_slot = 0, s_exp_lo = 960, s_exp_hi = 3376, s_exp_btn = 0;
+/* build 122 (#63): the Tiny Stomp's Exp / Ctrl jack. Jack (s_exp_en there): Auto, Off, Expression, Footswitch.
+ * Wiring: Auto, Tip (the tip is the wiper: Roland / Boss / M-Audio pedals, a pot on a TS plug), Ring (Yamaha / Korg).
+ * Footswitch 2: a TRS dual footswitch's ring switch (the tip's: Pedal Button). Calibration learnt for: 0 nothing yet,
+ * 1 the tip, 2 the ring (exp_lo / exp_hi then hold that wiring's readings). */
+static volatile float s_exp_wire = 0, s_exp_btn2 = 9, s_exp_cal = 0;
+LABELS(lab_exp_jack, "Auto", "Off", "Expression", "Footswitch")
+LABELS(lab_exp_wire, "Auto", "Tip", "Ring")
 static unsigned vol_ch = 1;                                /* the master volume's ADC1 input (the Tiny Stomp: 12) */
 LABELS(lab_exp_en, "Auto", "Off", "On")
 LABELS(lab_exp_btn, "Switch A / B", "Tuner", "Tap tempo", "Previous preset", "Next preset", "Previous scene",
@@ -1643,7 +1658,7 @@ static void exp_learn_arm(int s);
 __attribute__((noipa, used)) static int exp_learn_slot(void);
 /* build 89 (#14): the group's rows vary (a mapped slot's heel / toe / clear rows): exp_rows_build (expr.h) fills
  * exp_rows from these */
-#define EXP_ROWS 15
+#define EXP_ROWS 36                                        /* (build 122: + the controls, Add, the Tiny's rows) */
 static struct ui_param exp_rows[EXP_ROWS] SDRAM_CC;
 /* v59: the Preset page (Home's gear, right of the name): what belongs to this preset, apart from the pedal's Settings */
 static volatile int pp_save;                               /* Save / rename picked: the main loop opens the save list */
@@ -1670,7 +1685,14 @@ static const struct ui_param g_preset[] = {
     {"Save / rename", 0, 0, 0, 0, UI_ACTION, 0, act_pp_save},
     {"Delete preset", 0, 0, 0, 0, UI_ACTION, 0, act_pp_delete},   /* v60e */
 };
-static const struct ui_group preset_page[] = {{"Preset", g_preset, sizeof g_preset / sizeof g_preset[0], 0, 0, 0, 0, 0, 0}};
+/* build 122 (#64): then Mappings: Follow Global (the preset uses the global MIDI CC and expression mappings; off: its
+ * own take over for their CC / slot), and while it is off the preset's own, a row each (a press: the CC editor), and
+ * Add rows (pp_rows_build, settings.h). The page's second group is the CC editor (its rows: g_cced). */
+#define PP_FIXED (sizeof g_preset / sizeof g_preset[0])
+#define PP_ROWS (PP_FIXED + 2 + CC_P + 3)
+static struct ui_param pp_rows[PP_ROWS] SDRAM_CC;
+static struct ui_group preset_page[2] SDRAM_CC;           /* (pp_init) */
+static volatile float s_pp_follow = 1;                     /* the Follow Global switch (mirrors p_map_own: pp_map_poll) */
 /* v62: the menu (knob only: the Tiny Stomp): what HOME / SYS / G-EQ and the button pairs reach on the Lite (v62b: the
  * menu icon left of the preset name; SAVE is the gear's Save / rename).
  * A row picked: menu_go = 1 + the row; the main loop closes the menu, then does it (menu_do). */
@@ -1935,11 +1957,27 @@ static const struct ui_param g_cced0[] = {
 };
 #define CCED_N (sizeof g_cced0 / sizeof g_cced0[0])
 static struct ui_param g_cced[CCED_N] SDRAM_CC;
+/* build 122 (#64): the same editor for an expression pedal mapping (CC 128 / 129: its slot A / B) */
+static const char *lab_exp_ab(int i);
+static const struct ui_param g_cced_exp[] = {
+    HEAD("Pedal"), {"Slot", &cced_cc, EXP_CC, EXP_CC + 1, 1, UI_LIST, 0, lab_exp_ab},
+    HEAD("Target"), LST("Parameter", &cced_t, 0, lab_cc_t), {"At Heel", &cced_lo, 0, 1, 0.01f, UI_PCT, 0, 0},
+    {"At Toe", &cced_hi, 0, 1, 0.01f, UI_PCT, 0, 0},
+    HEAD("Mapping"), LST("Map", &cced_pre, 1, lab_cc_into), ACT("Remove", act_cc_rm),
+};
+#define CCED_EXP_N (sizeof g_cced_exp / sizeof g_cced_exp[0])
+_Static_assert(CCED_EXP_N <= CCED_N, "g_cced_exp");
 static const char *const h_cced[] = {
     0, "The CC number it listens for.", "Receive channel: the one MIDI listens on.",
     0, "What it moves.", "Value at CC 0. Set Min above Max to reverse.", "Value at CC 127.",
     0, "Global, or this preset only.", "Takes the mapping away.",
 };
+static const char *const h_cced_exp[] = {
+    0, "Which pedal slot (the button or Now On picks one).",
+    0, "What it moves.", "Value with the pedal back. Above At Toe reverses it.", "Value with the pedal forward.",
+    0, "Global, or this preset only.", "Takes the mapping away.",
+};
+_Static_assert(sizeof h_cced_exp / sizeof *h_cced_exp == CCED_EXP_N, "h_cced_exp");
 static const struct ui_param g_usbbt[] = {
     HEAD("USB Audio"), LST("Record", &s_rec_src, 2, lab_rec), {"Record Level", &s_rec_db, -12, 12, 1, UI_DB, 0, 0},
     {"Playback Level", &s_play, 0, 1, 0.05f, UI_PCT, 0, 0}, SW("Playback Follows Knob", &s_play_knob),
@@ -2083,7 +2121,7 @@ static const struct { const char *key; volatile float *v; float lo, hi; } skeys[
     {"ovl_limit", &s_ovl_lim, 0, 5}, {"ovl_grace_t", &s_grace_t, 0, 4},                             /* build 101 */
     {"ovl_delay", &s_ovl_delay, 0, 4}, {"ovl_warn_t", &s_warn_t, 0, 4},                             /* build 101 */
     {"def_amp_mode", &s_def_amp, 0, 1}, {"def_cab_len", &s_def_cab, 0, CAB_LENS - 1},               /* v73 */
-    {"exp_en", &s_exp_en, 0, 2}, {"exp_slot", &s_exp_slot, 0, 1}, {"exp_lo", &s_exp_lo, 0, 4095},       /* v60: expr.h */
+    {"exp_en", &s_exp_en, 0, 3}, {"exp_slot", &s_exp_slot, 0, 1}, {"exp_lo", &s_exp_lo, 0, 4095},       /* v60: expr.h */
     {"exp_hi", &s_exp_hi, 0, 4095}, {"exp_btn", &s_exp_btn, 0, 9},
     {"wah_fixed", &s_wah_fixed, 0, 1}, {"tails", &s_tails, 0, 2},   /* (v60e; tails: build 88) */
     {"mix_gtr", &s_mix_gtr, -40, 6}, {"meters", &s_meters, 0, 1}, {"btn_mixer", &bmap[BA_MIXER], 0, BB_ALL},   /* build 92 */
@@ -2128,6 +2166,7 @@ static const struct { const char *key; volatile float *v; float lo, hi; } skeys[
     {"fb_mem", &s_fb_mem, 0, MEM_TYPES - 1}, {"dly_mem", &s_dly_mem, 0, MEM_TYPES - 1},
     {"lcd_dma", &s_lcd_dma, 0, 1}, {"lcd_diff", &s_lcd_diff, 0, 1}, {"lcd_whole", &s_lcd_whole, 0, 1}, {"dcache", &s_dcache, 0, 1},
     {"knob_dbl", &s_ko_dbl, 0, 1},                         /* (build 111) */
+    {"exp_wire", &s_exp_wire, 0, 2}, {"exp_btn2", &s_exp_btn2, 0, 9}, {"exp_cal", &s_exp_cal, 0, 2},   /* build 122 (#63) */
 };
 
 /* theme colours: RGB888 <-> the panel's RGB565 */
@@ -3080,6 +3119,9 @@ __attribute__((noipa)) static void tiny_setup(void)   /* (noipa: tests) */
     tiny = hw_model == 3;
     if (!tiny) return;
     static const uint32_t pad[][3] = {                     /* SW_MUX_CTL, SW_PAD_CTL, pad value (mux: ALT5, GPIO) */
+        {0x401F80E0u, 0x401F82D0u, 0x050A0u},              /* AD_B0_09 GPIO1_09 the Exp / Ctrl jack's plug switch (build 122) */
+        {0x401F80ECu, 0x401F82DCu, 0x000B0u},              /* AD_B0_12 GPIO1_12 the jack's ring (ADC1 IN1), keeper off */
+        {0x401F80F0u, 0x401F82E0u, 0x000B0u},              /* AD_B0_13 GPIO1_13 the jack's tip (ADC1 IN2), keeper off */
         {0x401F80E4u, 0x401F82D4u, 0x090B1u},              /* AD_B0_10 GPIO1_10 (out) */
         {0x401F80F4u, 0x401F82E4u, 0x018B0u},              /* AD_B0_14 GPIO1_14 left footswitch */
         {0x401F80F8u, 0x401F82E8u, 0x010B0u},              /* AD_B0_15 GPIO1_15 (out: Bluetooth power?) */
@@ -3096,7 +3138,7 @@ __attribute__((noipa)) static void tiny_setup(void)   /* (noipa: tests) */
     GPIO_DR_SET(GPIO1_BASE) = (1u << 10) | (1u << 15) | (1u << 16);   /* (level first, then output: no glitch) */
     GPIO_DR_SET(GPIO2_BASE) = 1u << 25;
     REG32(GPIO1_BASE + 4u) = (REG32(GPIO1_BASE + 4u) | (1u << 10) | (1u << 15) | (1u << 16))
-                           & ~((1u << 14) | (1u << 17) | (1u << 19) | (1u << 20) | (1u << 21) | (1u << 23));
+                           & ~((1u << 9) | (1u << 12) | (1u << 13) | (1u << 14) | (1u << 17) | (1u << 19) | (1u << 20) | (1u << 21) | (1u << 23));
     REG32(GPIO2_BASE + 4u) |= 1u << 25;
     bt_pin[BT_FL].port = GPIO1_BASE;   bt_pin[BT_FL].bit = 14u;
     bt_pin[BT_FR].port = GPIO1_BASE;   bt_pin[BT_FR].bit = 19u;
@@ -3319,6 +3361,7 @@ static void inputs_poll(uint32_t ms)                        /* 100 times a secon
     cc_poll(ms);                                           /* v55: MIDI learn's time-out */
     fsm_poll(ms);                                          /* build 117: a mapping's prompt, kept up */
     cced_poll();                                           /* build 104: MIDI > Incoming > a mapping, edited */
+    pp_map_poll();                                         /* build 122: the Preset page's Follow Global and mappings */
     midi_masks();                                          /* build 104: MIDI's switches */
     pins_poll(ms);                                         /* build 104: Developer > Pin Monitor, Find a Port */
     power_poll(ms);
@@ -3384,7 +3427,8 @@ int main(void)
     ui_set_chain(chain_pos);
     ui_set_settings(groups, NGROUPS);
     ui_set_defaults(set_isdef);                             /* build 104: the dot by a changed setting */
-    ui_set_preset_page(preset_page);                        /* v59 */
+    pp_init();                                             /* build 122: the Preset page's groups */
+    ui_set_preset_page(preset_page, 2);                     /* v59 */
     if (tiny) ui_set_menu(menu_page);                       /* v62: knob only (prefs_apply: the icon, a hold) */
     ui_set_info(info_line);
     prefs_apply();

@@ -5,13 +5,16 @@
  * The Expression Pedal card only with a pedal (always on the full Dual Stomp, or its Off would hide the switch back
  * on); the Tiny Stomp: no Footswitch Lights (no lights), Knob and Buttons without buttons (its menu instead). */
 static int groups_was = -1;
+static int pp_built = -1;                                  /* build 122: the Preset page's rows as built (pp_rows_build) */
+static void pp_rows_build(void);
 UI_COLD __attribute__((noipa)) static void groups_order(void)
 {
-    int o = (exp_here() || hw_model == 1) | (tiny != 0) << 1;
+    int o = (exp_here() || hw_model == 1 || tiny) | (tiny != 0) << 1;   /* (build 122: the Tiny Stomp's jack) */
     if (o == groups_was) return;
+    struct ui_group cced = groups[GR_CCED];                /* (build 122: as cced_rows left it) */
     uint8_t inn = groups[GR_IN].n, expn = groups[GR_EXP].n;
     for (int g = 0; g < NGROUPS; g++) groups[g] = groups_def[g];
-    if (groups_was >= 0) { groups[GR_IN].n = inn; groups[GR_EXP].n = expn; }
+    if (groups_was >= 0) { groups[GR_IN].n = inn; groups[GR_EXP].n = expn; groups[GR_CCED] = cced; }
     if (!(o & 1)) groups[GR_EXP].icon = 0;                 /* (not a card: not shown) */
     if (o & 2) {
         groups[GR_FS].n = (uint8_t)(groups[GR_FS].n - 2); /* (the last two: Lights) */
@@ -101,7 +104,7 @@ UI_COLD static const char *act_cc_row(int run)             /* a mapping's row: "
     static char t[40];
     int r = (int)(ui_label_p->v - cc_scope);
     if (r < 0 || r >= CC_G + CC_P) return "";
-    if (run) { cced_open(cc_row_pre[r], cc_row_i[r]); ui_settings_go(GR_CCED); return 0; }
+    if (run) { cced_open(cc_row_pre[r], cc_row_i[r]); ui_settings_go_rows(g_cced); return 0; }
     const struct ccent *e = cc_entry(cc_row_pre[r], cc_row_i[r]);
     char *o = cc_pretty(t, e->t, 22);
     put(o, cc_row_pre[r] ? ", Preset" : ", Global");
@@ -139,6 +142,7 @@ UI_COLD static void cc_rows_build(void)
     if (n) cc_rows[CC_IN_FIXED] = head[3];
     else r--;                                              /* (no heading for none) */
     groups[GR_IN].n = (uint8_t)r;
+    if (pp_built >= 0) pp_rows_build();                   /* (build 122: the Preset page's mappings) */
     ui_settings_changed();
 }
 
@@ -156,20 +160,34 @@ UI_COLD static const char *lab_cc_t(int i)
     cc_pretty(b, i >= 0 && i < ntl ? cc_tl[i] : -1, 22);
     return b;
 }
+UI_COLD static const char *lab_exp_ab(int i) { return i == EXP_CC + 1 ? "B" : "A"; }
 UI_COLD static void cced_title(void)
 {
     static char t[16];
-    fmt_u(put(t, "CC "), (uint32_t)sidx(&cced_cc));
+    int c = sidx(&cced_cc);
+    if (c >= EXP_CC) { put(t, "Expression "); t[11] = (char)('A' + (c - EXP_CC)); t[12] = 0; }
+    else fmt_u(put(t, "CC "), (uint32_t)c);
     groups[GR_CCED].name = t;
+    preset_page[1].name = t;
+}
+static int cced_kind = -1;                                 /* build 122: the rows in g_cced: 0 a MIDI CC's, 1 the pedal's */
+UI_COLD static void cced_rows(int exp)                     /* (the Parameter list's length: the number of targets) */
+{
+    if (!ntl) for (int t = 0; t < CC_NT; t++) if (cc_tok(t)) cc_tl[ntl++] = (int16_t)t;
+    if (exp == cced_kind) return;
+    unsigned n = exp ? CCED_EXP_N : CCED_N;
+    for (unsigned r = 0; r < n; r++) {
+        g_cced[r] = exp ? g_cced_exp[r] : g_cced0[r];
+        if (g_cced[r].v == &cced_t) g_cced[r].max = (float)(ntl - 1);   /* (Parameter) */
+    }
+    groups[GR_CCED].n = preset_page[1].n = (uint8_t)n;
+    groups[GR_CCED].help = preset_page[1].help = exp ? h_cced_exp : h_cced;
+    cced_kind = exp;
 }
 UI_COLD static void cced_open(int pre, int i)
 {
-    if (!ntl) {
-        for (int t = 0; t < CC_NT; t++) if (cc_tok(t)) cc_tl[ntl++] = (int16_t)t;
-        for (unsigned r = 0; r < CCED_N; r++) g_cced[r] = g_cced0[r];
-        g_cced[4].max = (float)(ntl - 1);                  /* (Parameter) */
-    }
     const struct ccent *e = cc_entry(pre, i);
+    cced_rows(e->cc >= EXP_CC);
     int x = 0;
     while (x < ntl && cc_tl[x] != e->t) x++;
     cced_cc = e->cc; cced_ch = e->ch; cced_t = (float)(x < ntl ? x : 0);
@@ -182,9 +200,9 @@ static int cced_stale;
 UI_COLD __attribute__((noipa)) static void cced_poll(void)   /* main loop (tests call it) */
 {
     if (cced_i < 0) return;
-    if (ui_settings_group(-1) != GR_CCED) {               /* left: the rows follow (a CC number changed) */
+    if (ui_settings_rows() != g_cced) {                    /* left: the rows follow (a CC number changed) */
         if (cced_stale) { cced_stale = 0; cc_rows_build(); }
-        if (ui_settings_group(-1) < 0) cced_i = -1;
+        if (!ui_settings_rows()) cced_i = -1;
         return;
     }
     int k = 0;
@@ -236,8 +254,100 @@ UI_COLD static const char *act_cc_add(int run)              /* a new mapping: a 
     int t = cc_target_named("volume");
     if (cc_put(pre, cc, t, 0, 100)) return pre ? "The preset's CC map is full" : "The CC map is full";
     cced_open(pre, (pre ? nccp : nccg) - 1);
-    ui_settings_go(GR_CCED);
+    ui_settings_go_rows(g_cced);
     return 0;
+}
+/* build 122 (#64): a new control for the expression pedal's slot s, into the global map or the preset's: the first
+ * control (in the Parameter list's order) the slot doesn't drive yet, then its editor */
+UI_COLD static const char *cc_add_exp(int pre, int s)
+{
+    if (pre && preset_cur < 0) return "No preset loaded";
+    int cc = EXP_CC + s, n = pre ? nccp : nccg, t = -1;
+    cced_rows(1);
+    for (int x = 0; x < ntl && t < 0; x++) {
+        int used = 0;
+        for (int i = 0; i < n; i++) if (cc_entry(pre, i)->cc == cc && cc_entry(pre, i)->t == cc_tl[x]) used = 1;
+        if (!used) t = cc_tl[x];
+    }
+    if (t < 0 || cc_put(pre, cc, t, 0, 100)) return pre ? "The preset's CC map is full" : "The CC map is full";
+    n = pre ? nccp : nccg;
+    for (int i = 0; i < n; i++) if (cc_entry(pre, i)->cc == cc && cc_entry(pre, i)->t == t) cced_open(pre, i);
+    ui_settings_go_rows(g_cced);
+    return 0;
+}
+/* ---- build 122 (#64): the Preset page's Mappings (Follow Global; while it is off, the preset's own) ---- */
+static char pp_names[CC_P][24] SDRAM_CC;
+static volatile float pp_scope[CC_P] SDRAM_CC;             /* (each row's v: which entry its press opens) */
+UI_COLD static const char *act_pp_map(int run)             /* a preset mapping's row: "Exp A: Delay mix", "0-100 %" */
+{
+    static char t[24];
+    int r = (int)(ui_label_p->v - pp_scope);
+    if (r < 0 || r >= nccp) return "";
+    if (run) { cced_open(1, r); ui_settings_go_rows(g_cced); return 0; }
+    const struct ccent *e = &ccp[r];
+    char *o = fmt_u(t, e->lo);
+    o = put(o, e->lo == e->hi ? "" : "-");
+    if (e->lo != e->hi) o = fmt_u(o, e->hi);
+    put(o, " %");
+    return t;
+}
+UI_COLD static const char *act_pp_add_a(int run) { return run ? cc_add_exp(1, 0) : ""; }
+UI_COLD static const char *act_pp_add_b(int run) { return run ? cc_add_exp(1, 1) : ""; }
+UI_COLD static const char *act_pp_add_cc(int run)          /* a MIDI CC mapping for the preset: as Add Mapping does */
+{
+    if (!run) return "";
+    if (preset_cur < 0) return "No preset loaded";
+    float was = s_cc_into;
+    s_cc_into = 1;
+    const char *m = act_cc_add(1);
+    s_cc_into = was;
+    return m;
+}
+UI_COLD static void pp_rows_build(void)
+{
+    int n = 0, own = s_pp_follow < 0.5f;
+    for (unsigned i = 0; i < PP_FIXED; i++) pp_rows[n++] = g_preset[i];
+    pp_rows[n++] = (struct ui_param)HEAD("Mappings");
+    pp_rows[n++] = (struct ui_param)SW("Follow Global", &s_pp_follow);
+    if (own && preset_cur >= 0) {
+        int exp = hw_model == 1 || tiny || exp_here();     /* (a pedal that has one: its slots) */
+        for (int i = 0; i < nccp && i < CC_P; i++) {
+            const struct ccent *e = &ccp[i];
+            if (e->cc >= EXP_CC && !exp) continue;
+            char *o = pp_names[i];
+            if (e->cc >= EXP_CC) { o = put(o, "Exp "); *o++ = (char)('A' + e->cc - EXP_CC); *o = 0; }
+            else o = fmt_u(put(o, "CC "), e->cc);
+            o = put(o, ": ");
+            cc_pretty(o, e->t, 23 - (int)(o - pp_names[i]));
+            pp_rows[n++] = (struct ui_param){pp_names[i], &pp_scope[i], 0, 0, 0, UI_ACTION, 0, act_pp_map};
+        }
+        if (exp) {
+            pp_rows[n++] = (struct ui_param)ACT("Exp A: Add Control", act_pp_add_a);
+            pp_rows[n++] = (struct ui_param)ACT("Exp B: Add Control", act_pp_add_b);
+        }
+        pp_rows[n++] = (struct ui_param)ACT("Add MIDI Mapping", act_pp_add_cc);
+    }
+    preset_page[0].n = (uint8_t)n;
+    pp_built = own | (preset_cur >= 0) << 1;
+    ui_settings_changed();
+}
+UI_COLD __attribute__((noipa)) static void pp_init(void)   /* (tests call it) */
+{
+    preset_page[0] = (struct ui_group){"Preset", pp_rows, 0, 0, 0, 0, 0, 0, 0};
+    preset_page[1] = (struct ui_group){"CC", g_cced, CCED_N, 0, h_cced, 0, 0, 0, 0};
+    cced_rows(0);
+    pp_rows_build();
+}
+/* main loop: Follow Global <-> the preset's map_own (a switch flipped, a preset loaded, USB); the rows follow */
+static float pp_own_was = -2, pp_follow_was = -2;
+UI_COLD __attribute__((noipa)) static void pp_map_poll(void)   /* (tests call it) */
+{
+    if (s_pp_follow != pp_follow_was && pp_follow_was > -2) {   /* the switch: the preset's own mappings on / off */
+        if (preset_cur < 0) s_pp_follow = 1;
+        else p_map_own = s_pp_follow > 0.5f ? 0.0f : 1.0f;
+    } else if (p_map_own != pp_own_was) s_pp_follow = p_map_own > 0.5f ? 0.0f : 1.0f;
+    pp_own_was = p_map_own; pp_follow_was = s_pp_follow;
+    if (pp_built != ((s_pp_follow < 0.5f) | (preset_cur >= 0) << 1)) pp_rows_build();
 }
 
 /* ---- pages of lines: the MIDI monitor, the Developer pages ---- */

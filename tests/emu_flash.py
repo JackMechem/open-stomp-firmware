@@ -605,8 +605,8 @@ if "command" in sym and "accept_upload" in sym:
     setf = lambda k, v: mu.mem_write(keyaddr[k], struct.pack("<f", v))
     check("app: keys[] found (v33's 96 + Mod type and 29 knobs, Delay type, note and 13, Reverb type and 15; v39 cab cuts; "
           "v58: the free chain and the copies' 84; v60e: the Wah's 6; v73: amp_mode, cab_len; build 83: the Split's 6, rows 15, "
-          "Stereo / Mono 11; build 86: delay_sync; build 92: p_vol)",
-          len(keyaddr) == 258 + 54 + 34 and "p_vol" in keyaddr and "delay_sync" in keyaddr and "split_pan_b" in keyaddr and "row_wah" in keyaddr and "mono_rev2" in keyaddr and "od_m7" in keyaddr and "rev2_k7" in keyaddr and "amp_mode" in keyaddr and "cab_len" in keyaddr and "pos_wah" in keyaddr and "wah_level" in keyaddr and "chain_free" in keyaddr and "rev2_k3" in keyaddr and "eq3_k15" in keyaddr and "pos_delay3" in keyaddr
+          "Stereo / Mono 11; build 86: delay_sync; build 92: p_vol; build 122: map_own)",
+          len(keyaddr) == 258 + 54 + 35 and "p_vol" in keyaddr and "map_own" in keyaddr and "delay_sync" in keyaddr and "split_pan_b" in keyaddr and "row_wah" in keyaddr and "mono_rev2" in keyaddr and "od_m7" in keyaddr and "rev2_k7" in keyaddr and "amp_mode" in keyaddr and "cab_len" in keyaddr and "pos_wah" in keyaddr and "wah_level" in keyaddr and "chain_free" in keyaddr and "rev2_k3" in keyaddr and "eq3_k15" in keyaddr and "pos_delay3" in keyaddr
           and "cab_lcut" in keyaddr and "cab_hcut" in keyaddr and "shim_mix" in keyaddr and "env_mode" in keyaddr and "tape_age" in keyaddr and "rev_mix" in keyaddr and "stdrive_filter" in keyaddr and "eq10_level" in keyaddr
           and "eq_bass" in keyaddr and "eq_mid_hz" in keyaddr, f"({len(keyaddr)})")
     # power-on defaults, as main() records them (v58: after the copies get their types' defaults; then their UI table)
@@ -823,6 +823,7 @@ if "command" in sym and "accept_upload" in sym:
     gcards = lambda: [gname_(g_) for g_ in range(NGR) if rd(sym["groups"] + GSZ * g_ + 24)]
     gfield = lambda g_, o_: rd(sym["groups"] + GSZ * g_ + o_)
     call("groups_order"); call("ui_set_settings", sym["groups"], NGR)
+    call("pp_init")                                        # (build 122: the Preset page's groups, as main makes them)
     call("ui_sys_button"); ss = ustr()
     call("ui_sys_button"); ss2 = ustr()
     check("app: pressing the preset name opens the preset list; HOME back; SYS opens Settings, again closes it",
@@ -2673,7 +2674,7 @@ if "command" in sym and "accept_upload" in sym:
     # converts); HOME back on the gear; a block button leaves it, and Settings has its own groups again
     reply("chain free"); reply("chain amp,cab")
     mu.mem_write(sym["chain_seen"], struct.pack("<i", -1)); call("chain_poll")
-    call("ui_set_preset_page", sym["preset_page"]); call("ui_input", 0, 0, 1)
+    call("ui_set_preset_page", sym["preset_page"], 2); call("ui_input", 0, 0, 1)
     call("ui_input", -9, 0, 0); q0 = ustr(); call("ui_input", 1, 0, 0); q1 = ustr(); call("ui_input", 1, 0, 0); q2 = ustr()
     call("ui_input", -1, 0, 0); call("ui_input", 0, 1, 0); q3 = ustr()
     call("ui_input", 1, 0, 0); call("ui_input", 0, 1, 0); q4 = reply("chain")   # the Chain row: Free -> Fixed (build 92:
@@ -2732,7 +2733,7 @@ if "command" in sym and "accept_upload" in sym:
     reply("chain amp,cab,delay"); l1 = call("fs_lit", 0, 0) & 0xFF
     for k_, v_ in fsv.items(): wr(sym[k_], v_)
     check("app (v59): footswitch on Delay (Stomp): unlit while Delay is out of the free chain, lit once it is in", (l0, l1) == (0, 1), f"{l0} {l1}")
-    call("ui_set_preset_page", 0)
+    call("ui_set_preset_page", 0, 1)
     reply("chain fixed"); reply("chain " + EIGHT); call("chain_poll")
     call("ui_init", sym["blocks"], 8); call("ui_set_presets", sym["ui_p"]); call("ui_set_chain", sym["chain_pos"])
     for h in hk:
@@ -2828,12 +2829,12 @@ if "command" in sym and "accept_upload" in sym:
     u1 = ccl("cc learn a"); st_ = call("exp_learn_slot"); u2 = ccl("cc learn exp_off"); st2 = call("exp_learn_slot")
     nm_ = tgt[0].replace("_", " ").capitalize() if tgt else "?"
     check("app (build 89): Settings > Expression pedal: Slot B armed while A is in use learns into B (a quarter of the "
-          "travel, the selected control); its row names it; at heel / at toe show (9 rows -> 12) and set the range "
-          "(20 / 80 %); Clear slot B: the Wah again (12 -> 9); USB 'cc learn a' / 'exp_off' arm and disarm",
-          n0 == 9 and d0 == "Wah" and arm.startswith("Slot B:") and armed == "Select, move pedal"
-          and lst_b == f"cc n=1/0 g,129,{tgt[0]},0,100" and n1 == 12 and d1 == nm_ and a1 == "Volume"
+          "travel, the selected control); its row names it; at heel / at toe and the control's own row show (11 rows -> 15; "
+          "build 122: each slot's Add Control) and set the range (20 / 80 %); Clear slot B: the Wah again (15 -> 11); USB 'cc learn a' / 'exp_off' arm and disarm",
+          n0 == 11 and d0 == "Wah" and arm.startswith("Slot B:") and armed == "Select, move pedal"
+          and lst_b == f"cc n=1/0 g,129,{tgt[0]},0,100" and n1 == 15 and d1 == nm_ and a1 == "Volume"
           and rng0 == (0.0, 1.0) and lst_r == f"cc n=1/0 g,129,{tgt[0]},20,80" and clr == "Slot B: the Wah again"
-          and n2 == 9 and lst_c.startswith("cc n=0/0") and d2 == "Wah" and u1 == "ok cc learn a" and st_ == 1
+          and n2 == 11 and lst_c.startswith("cc n=0/0") and d2 == "Wah" and u1 == "ok cc learn a" and st_ == 1
           and u2 == "ok cc learn exp_off" and st2 == 0,
           f"{n0} {d0!r} {arm!r} {armed!r} {lst_b!r} {n1} {d1!r}/{nm_!r} {a1!r} {rng0} {lst_r!r} {m_r} {clr!r} {n2} {lst_c!r} {d2!r} {u1!r} {u2!r} {st_} {st2}")
     ccl("cc clear g")
@@ -2850,6 +2851,106 @@ if "command" in sym and "accept_upload" in sym:
     check("app (v60): Expression pedal Off: the pedal and its button do nothing (volume full, the Wah left as it is)",
           off_ == (1.0, 1.0, 0.0), f"{off_}")
     wf(sym["s_exp_en"], 0.0); setf("wah", 0.0); pedal(960, 5)
+    # build 122 (#63): the Tiny Stomp's Exp / Ctrl jack: tip ADC IN2 (weak pull-up), ring IN1 (strong), plug GPIO1_09.
+    # What is plugged in from the readings (half a second the same way), the wiring (the lower pin the wiper), the ends
+    # learnt from a sweep (the ring's curve straightened), a TS footswitch, Jack: Off / Footswitch (a TRS dual one)
+    adcv = {1: 4095, 2: 4079}
+    def adc_hook(uc, access, addr, size, value, d):        # (a conversion of channel value: its reading in R0)
+        uc.mem_write(0x400C4024, struct.pack("<I", adcv.get(value & 0x1F, 0))); uc.mem_write(0x400C4020, struct.pack("<I", 1))
+    hadc = mu.hook_add(UC_HOOK_MEM_WRITE, adc_hook, begin=0x400C4000, end=0x400C4003)
+    PSR1 = 0x401B8008
+    JKS = sym["jk"]
+    jkr = lambda off: s32(rd(JKS + off))                   # (kind 0, eff 12, wire 16, tip 28, ring 32, plug 36, sw 40 / 44)
+    def jack(tip, ring, plug=1, n=60):
+        adcv[2] = tip; adcv[1] = ring
+        wr(PSR1, (rd(PSR1) & ~(1 << 9)) | (plug << 9))
+        for _ in range(n): call("exp_poll")
+    def sweep(pts, n=40):                                  # (tip, ring) points, held n polls each
+        for t_, r_ in pts: jack(t_, r_, 1, n)
+    lohi_dual = (rf(sym["s_exp_lo"]), rf(sym["s_exp_hi"]))
+    ccl("cc clear g"); wr(sym["hw_model"], 3); wr(sym["tiny"], 1); wf(sym["s_exp_en"], 0.0); wf(sym["s_exp_wire"], 0.0)
+    wf(sym["s_exp_cal"], 0.0); call("groups_order"); call("exp_map_poll")
+    tiny_card = "Expression Pedal" in gcards(); n_tiny = exp_n()
+    jack(4079, 4095, 0); none_ = (jkr(0), call("exp_here"), rf(sym["exp_vol"]))
+    jack(4079, 4095, 1); none_pin = (jkr(0), call("exp_here"))
+    check("app (build 122): the Tiny Stomp: Settings > Expression Pedal shows (Exp / Ctrl Jack, Wiring, Footswitch 2: 13 "
+          "rows); nothing in the jack (both pins at their pull-ups, with or without the plug switch): not in use, volume full",
+          tiny_card and n_tiny == 13 and none_ == (0, 0, 1.0) and none_pin == (0, 0), f"{tiny_card} {n_tiny} {none_} {none_pin}")
+    jack(0, 3767, 1, 30); early_ = jkr(0); jack(0, 3767, 1, 30); std_ = (jkr(0), jkr(16), call("exp_here"))
+    sweep([(1800, 3767), (3700, 3767), (3700, 3767), (1000, 3767), (0, 3767)])
+    cal_s = (round(rf(sym["s_exp_lo"])), round(rf(sym["s_exp_hi"])), rf(sym["s_exp_cal"]))
+    jack(1850, 3767); v_std = rf(sym["exp_vol"]); jack(3700, 3767); v_std_toe = rf(sym["exp_vol"])
+    check("app (build 122): a Roland-style pedal (ring 3767 = the pot's top, the tip the wiper): an expression pedal after "
+          "half a second (not before), wiring Tip; one sweep learns its ends (0 / 3700, kept for the tip); then the middle "
+          "is the volume curve's 50 %, the toe full",
+          early_ == 0 and std_ == (1, 1, 1) and abs(cal_s[0]) <= 3 and abs(cal_s[1] - 3700) <= 3 and cal_s[2] == 1.0
+          and vc(49) <= v_std <= vc(51) and v_std_toe == vc(100), f"{early_} {std_} {cal_s} {v_std} {vc(50)} {v_std_toe}")
+    jack(4079, 4095, 0, 5); gone_ = (jkr(0), call("exp_here"), rf(sym["exp_vol"]))
+    jack(294, 17, 1, 60); rev0 = (jkr(0), jkr(16))
+    sweep([(1200, 1100), (3305, 3189), (3767, 3769), (3512, 3448), (294, 17)])
+    rev1 = (jkr(16), round(rf(sym["s_exp_lo"])), round(rf(sym["s_exp_hi"])), rf(sym["s_exp_cal"]))
+    jack(3560, 3492); v_rev = rf(sym["exp_vol"]); jack(950, 894); v_rev2 = rf(sym["exp_vol"])
+    check("app (build 122): unplugged: at once not in use; a Yamaha-style pedal (heel: ring 17, tip 294): Tip at first, "
+          "Ring once the ring moves above the sleeve under the tip; a sweep learns the ring's ends (17 / 3769, kept for the "
+          "ring); the ring's curve straightened: 3492 (halfway for this pedal) is 50 %, 894 only about 2 %",
+          gone_ == (0, 0, 1.0) and rev0 == (1, 1) and rev1[0] == 2 and abs(rev1[1] - 17) <= 3 and abs(rev1[2] - 3769) <= 3
+          and rev1[3] == 2.0 and vc(49) <= v_rev <= vc(51) and v_rev2 <= vc(3), f"{gone_} {rev0} {rev1} {v_rev} {vc(50)} {v_rev2} {vc(3)}")
+    jack(4079, 4095, 0, 5)
+    wf(sym["s_exp_btn"], 1.0); jack(4079, 0, 1, 60); fs_ = (jkr(0), call("exp_here"))
+    tun0 = rb("tun_on"); jack(0, 0, 1, 5); tun1 = rb("tun_on"); call("tuner_set", 0); jack(4079, 0, 1, 5); tun2 = rb("tun_on")
+    jack(4079, 4095, 0, 5); wf(sym["s_exp_en"], 3.0); wf(sym["s_exp_btn2"], 1.0)
+    jack(0, 4095, 1, 10); held2 = rb("tun_on"); jack(4079, 4095, 1, 5); jack(0, 4095, 1, 5); tip2 = rb("tun_on"); call("tuner_set", 0)
+    jack(4079, 4095, 1, 5); jack(4079, 0, 1, 5); ring2 = rb("tun_on"); call("tuner_set", 0); jack(4079, 4095, 1, 5)
+    check("app (build 122): a TS footswitch (the ring at the sleeve, the tip at its pull-up): a footswitch, not an "
+          "expression pedal; a press runs Footswitch (Tuner); Jack: Footswitch (a TRS dual one): held when plugged in does "
+          "nothing until released; the tip runs Footswitch, the ring Footswitch 2",
+          fs_ == (2, 0) and tun0 == 0 and tun1 == 1 and tun2 == 0 and held2 == 0 and tip2 == 1 and ring2 == 1,
+          f"{fs_} {tun0} {tun1} {tun2} {held2} {tip2} {ring2}")
+    wf(sym["s_exp_en"], 1.0); jack(0, 3767, 1, 60); off_t = (call("exp_here"), rf(sym["exp_vol"]))
+    wf(sym["s_exp_en"], 2.0); wf(sym["s_exp_wire"], 1.0); wf(sym["s_exp_cal"], 0.0); jack(3, 0, 1, 60)
+    sweep([(200, 0), (360, 0), (360, 0), (3, 0)]); bass_ = (jkr(16), round(rf(sym["s_exp_lo"])), round(rf(sym["s_exp_hi"])))
+    jack(181, 0); v_bass = rf(sym["exp_vol"])
+    check("app (build 122): Jack: Off: nothing; Jack: Expression + Wiring: Tip (a bass's volume pot on a TS cable, 3..360): "
+          "its ends learnt, the middle 50 %",
+          off_t == (0, 1.0) and bass_[0] == 1 and abs(bass_[1] - 3) <= 3 and abs(bass_[2] - 360) <= 3 and vc(49) <= v_bass <= vc(51),
+          f"{off_t} {bass_} {v_bass}")
+    jack(4079, 4095, 0, 5); wf(sym["s_exp_en"], 0.0); wf(sym["s_exp_wire"], 0.0); wf(sym["s_exp_btn"], 0.0); wf(sym["s_exp_btn2"], 9.0)
+    mu.hook_del(hadc)
+    # build 122 (#64): several controls on one slot, each its own row and range (the CC editor, its pedal rows)
+    c_a = ccl("cc set g 128 delay_mix 0 100"); c_b = ccl("cc set g 128 rev_mix 100 0"); call("exp_map_poll"); n_two = exp_n()
+    add_b = call("cc_add_exp", 0, 1); lst_add = ccl("cc"); kind_ = s32(rd(sym["cced_kind"]))
+    ced_n = mu.mem_read(sym["groups"] + GSZ * [g for g in range(NGR) if rd(sym["groups"] + GSZ * g + 4) == sym["g_cced"]][0] + 8, 1)[0]
+    check("app (build 122): slot A drives two controls (the delay mix up, the reverb mix down): a row each (13 -> 18 with "
+          "at heel / toe / clear); Add Control on B adds the first control B doesn't drive and opens the editor's pedal "
+          "rows (Slot, At Heel, At Toe: 9)",
+          c_a == "ok cc set" and c_b == "ok cc set" and n_two == 18 and add_b == 0 and lst_add.startswith("cc n=3/0") and ",129," in lst_add
+          and kind_ == 1 and ced_n == 9, f"{c_a} {c_b} {n_two} {add_b} {lst_add!r} {kind_} {ced_n}")
+    ccl("cc clear g"); wr(sym["tiny"], 0); wr(sym["hw_model"], 1); call("groups_order"); call("exp_map_poll")
+    wf(sym["s_exp_lo"], lohi_dual[0]); wf(sym["s_exp_hi"], lohi_dual[1]); wf(sym["s_exp_cal"], 0.0)
+    # build 122 (#64): a preset's own mappings (the Preset page): Follow Global by default; off, the preset's own take
+    # over for their slot / CC; kept with the preset; an older preset with its own mappings keeps using them
+    ppn = lambda: mu.mem_read(sym["preset_page"] + 8, 1)[0]
+    ccl("cc clear g"); ccl("cc set g 128 delay_mix 0 100"); setf("delay_mix", 0.3); setf("rev_mix", 0.3)
+    r_sv = reply("preset_save 10 Map test"); reply("preset 10"); call("preset_settled"); call("pp_map_poll")
+    pm0 = (rf(sym["p_map_own"]), rf(sym["s_pp_follow"]), ppn())
+    pedal(1200); pedal(3000); g_only = (round(getf("delay_mix"), 3), round(getf("rev_mix"), 3))
+    r_p = ccl("cc set p 128 rev_mix 0 100"); call("pp_map_poll"); pm1 = (rf(sym["p_map_own"]), rf(sym["s_pp_follow"]), ppn())
+    setf("delay_mix", 0.3); pedal(1200); pedal(3000); own_ = (round(getf("delay_mix"), 3), round(getf("rev_mix"), 3))
+    wf(sym["s_pp_follow"], 1.0); call("pp_map_poll"); pm2 = (rf(sym["p_map_own"]), ppn()); ed_ = call("p_edited")
+    setf("rev_mix", 0.2); pedal(1200); pedal(3000); fol_ = (round(getf("delay_mix"), 3), round(getf("rev_mix"), 3))
+    reply("preset_save 10 Map test"); reply("preset 1"); reply("preset 10"); call("preset_settled")
+    kept = (rf(sym["p_map_own"]), rd(sym["nccp"]))
+    wf(sym["s_pp_follow"], 0.0); call("pp_map_poll"); wf(sym["p_map_own"], -1.0); call("pp_map_poll")
+    reply("preset_save 10 Map test"); reply("preset 1"); reply("preset 10"); old_ = rf(sym["p_map_own"])
+    check("app (build 122): Preset page > Follow Global: on by default (7 rows), the global mapping plays; a mapping made "
+          "for the preset turns it off (its row, Exp A / B Add Control, Add MIDI Mapping: 11 rows) and takes over slot A; "
+          "Follow Global on again: the global one plays (the preset edited), the preset's kept with it; an older preset "
+          "(no map_own) with mappings of its own uses them",
+          r_sv.startswith("ok saved") and pm0 == (0.0, 1.0, 7) and g_only == (1.0, 0.3) and r_p == "ok cc set"
+          and pm1 == (1.0, 0.0, 11) and own_ == (0.3, 1.0) and pm2 == (0.0, 7) and ed_ == 1 and fol_ == (1.0, 0.2)
+          and kept == (0.0, 1) and old_ == 1.0,
+          f"{r_sv!r} {pm0} {g_only} {r_p!r} {pm1} {own_} {pm2} {ed_} {fol_} {kept} {old_}")
+    ccl("cc clear p"); ccl("cc clear g"); reply("preset 1")
     # v60e: the Wah block: first in a fixed chain (Settings > Chain > Wah in fixed chains; off: the eight, as before);
     # one in a free chain (Home's Add); moving the pedal is no edit of the preset; Delete preset (the Preset page)
     ch_on = reply("chain"); wf(sym["s_wah_fixed"], 0.0); call("chain_normalize"); ch_off = reply("chain")
@@ -3033,11 +3134,12 @@ if "command" in sym and "accept_upload" in sym:
     check("app (v61): the Tiny Stomp (model 3): left / right footswitch and knob press count (GPIO1_14 / 19 / 20), the "
           "Lite's other buttons never (pins low), nor its knob pins; the knob turns on GPIO1_21 / 17; volume ADC1 IN12, "
           "the battery IN7 (v61b); "
-          "outputs GPIO1_10 / 15 / 16, GPIO2_25; inputs 14 / 17 / 19 / 20 / 21 / 23; no expression pedal even if forced on",
+          "outputs GPIO1_10 / 15 / 16, GPIO2_25; inputs 9 / 12 / 13 (build 122: the Exp / Ctrl jack) / 14 / 17 / 19 / 20 / 21 / 23; "
+          "Jack forced to Expression: in use (build 122)",
           rd(sym["tiny"]) == 1 and d_(p0, p1) == [1, 0, 0, 0, 0, 0, 0] and d_(p1, p2) == [0, 1, 0, 0, 0, 0, 0]
           and d_(p2, p3) == [0, 0, 1, 0, 0, 0, 0] and d_(p3, p4) == [0] * 7
           and cw == 1 and ccw == 0xFFFFFFFF and lite_knob == 0 and rd(sym["vol_ch"]) == 12 and rd(sym["bat_ch"]) == 7
-          and gd1 & 0x00018400 == 0x00018400 and gd1 & 0x00BA4000 == 0 and gd2 >> 25 & 1 and ex_on == 0,
+          and gd1 & 0x00018400 == 0x00018400 and gd1 & 0x00BA7200 == 0 and gd2 >> 25 & 1 and ex_on == 1,
           f"{d_(p0, p1)} {d_(p1, p2)} {d_(p2, p3)} {d_(p3, p4)} cw {cw} ccw {ccw:#x} lite {lite_knob} gdir {gd1:#x} {gd2:#x} exp {ex_on}")
     # build 93: a saved crash record, shown at start, goes away with the Tiny Stomp's own knob press (GPIO1_20), the
     # Lite's knob pin (GPIO2_24) floating low there (build 92 waited on it for ever: no screen change, no USB)
@@ -3114,11 +3216,11 @@ if "command" in sym and "accept_upload" in sym:
           d0.startswith("home:") and d1 == d6 != d0 and d2.startswith("menu:") and d3 == d6 and d4 == d5
           and d7 == d6 and d8 == d5, f"{d0} {d1} {d2} {d6} {d3} {d4} {d5} {d7} {d8}")
     check("app (v62; build 104): knob only (the Tiny): Settings: Knob and Buttons has the menu's rows, not the buttons'; "
-          "Footswitches without Footswitch Lights; no Expression Pedal; Home's menu "
+          "Footswitches without Footswitch Lights; Expression Pedal (build 122: its Exp / Ctrl jack); Home's menu "
           "icon opens the menu, a row closes it and does it (Save: the save list); a hold is Back (the Name page: Store / "
           "Delete letter / Back to the list, on its slot; Home: the menu; a block tile: moves it); Footswitches in "
           "menus: as on Home by default, left Back / right Home, right a press",
-          tgn[:2] == ["Footswitches", "Knob and Buttons"] and "Expression Pedal" not in tgn and tfs_n == 15
+          tgn[:2] == ["Footswitches", "Knob and Buttons"] and "Expression Pedal" in tgn and tfs_n == 15
           and tkb_p == sym["g_kb_tiny"]
           and k1 == "home:menu" and k2 == "menu:0" and kgo == 3 and k3 == "home:menu" and k4.startswith("save:")
           and k5 == "name:0" and kw == 1 and k6 == "pick:0" and k7 == k4 and k8 == "home:menu" and k9 == "menu:0"

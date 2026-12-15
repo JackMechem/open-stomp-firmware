@@ -336,21 +336,34 @@ reads high, so the level only goes up then, by at most 1 % a minute.
 
 ## Expression Pedal
 
-Shown on a full Dual Stomp only, not on the Dual Stomp Lite or the Tiny Stomp. See [Expression pedal](controls.md#expression-pedal-full-dual-stomp).
+Shown on a full Dual Stomp and a Tiny Stomp (its Exp / Ctrl jack), not on the Dual Stomp Lite. See
+[Expression pedal](controls.md#expression-pedal-full-dual-stomp) and
+[The Tiny Stomp's Exp / Ctrl jack](controls.md#the-tiny-stomp-s-exp-ctrl-jack). The mappings here are the global ones;
+a preset's own are on its Preset page.
 
 - **Expression Pedal** [Auto]: Auto (on only on a full Dual Stomp), Off (the pedal and its button do nothing), On.
+- **Exp / Ctrl Jack** [Auto] (Tiny Stomp, instead of the row above): Auto (an expression pedal or a footswitch, as
+  plugged in), Off, Expression, Footswitch (also a dual one).
+- **Wiring** [Auto] (Tiny Stomp): Auto, Tip (the tip is the wiper: Roland, Boss, M-Audio, or a pot on a mono cable),
+  Ring (Yamaha, Korg).
 - **Now On** [A: Volume]: the slot the pedal drives; the button switches it (with a Wah in the chain: the Wah's on / off). Each choice says what that slot drives.
 - **Slot A**, **Slot B** [Volume, Wah]: what each slot drives. Press one, select a control, then move the pedal to map
   that slot to it ([Expression pedal](controls.md#expression-pedal-full-dual-stomp)).
 - **A at Heel**, **A at Toe**, **Clear Slot A** (and the same for B): only while that slot is mapped: the control's
-  value at the heel and at the toe (percent of its range), and removing the mapping.
+  value at the heel and at the toe (percent of its range), and removing the mapping. With several controls, they set
+  all of them.
+- **A: Delay Mix** (a row per control the slot drives) [its range]: press it to set its **At Heel** and **At Toe**,
+  its **Slot**, **Map** (global or this preset) or **Remove** it.
+- **A: Add Control**, **B: Add Control**: adds a control to the slot and opens it (pick it in **Parameter**).
 - **Learn Into** [Global]: Global or This preset, for a new mapping (the same setting as on the MIDI card).
 - **Position**: where the pedal is now, in %, and the raw reading (**Not in use** when the pedal is off).
-- **Calibrate**: press, rock the pedal fully back (heel), press, fully forward (toe), press. The pedal says
+- **Calibrate**: press, rock the pedal fully back (heel), press, fully forward (toe), press (the Tiny Stomp also learns
+  the ends by itself as you rock the pedal). The pedal says
   **Expression pedal calibrated**, or **Too little travel: not changed** if the two ends were too close. After a minute
   without the next press, it gives up.
 - **Pedal Button** [Switch A / B]: or Tuner, Tap tempo, Previous preset, Next preset, Previous scene, Next scene,
-  Footswitch mode, Looper, Nothing.
+  Footswitch mode, Looper, Nothing. On the Tiny Stomp: **Footswitch** (a footswitch in the jack) and **Footswitch 2
+  (Ring)** [Nothing] (a dual footswitch's second switch), with the same choices.
 - **Reset the Calibration**: back to the ends the pedal came with (**Calibration: as it came**).
 
 ## Info and Reset
@@ -463,5 +476,6 @@ Where a feature changed how the pedal behaves, a setting brings back the earlier
 | Sound > **Wah in Fixed Chains: Off** | Fixed chains of the eight blocks, no Wah. |
 | Sound > **Tails Across Presets: As before** | An off Delay's repeats ring on after a preset change, an off Reverb's tail is dropped. |
 | Expression Pedal > **Expression Pedal: Off** | The full Dual Stomp's pedal and its button do nothing (as before v60). |
+| Expression Pedal > **Exp / Ctrl Jack: Off** | The Tiny Stomp's jack does nothing (as before build 122). |
 | MIDI > **Delays at a Load: Keep saved time** | A Delay on Sync: Tempo plays its saved time after a preset or scene load, until the next tap or clock change. |
 | Sound > **Output: Mono** | Both outputs carry the same mono sound, as before 1.1.0. |
