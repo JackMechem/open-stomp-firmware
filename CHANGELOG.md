@@ -108,7 +108,9 @@ New features come out first in betas: pre-releases like `1.1.0-beta.1`, for tryi
   (and so was everything else in that pass of the main loop), which the Manager showed as "the pedal didn't answer".
   Replies go ahead of status lines. Commands from the Manager are checked and answered, so a damaged one is sent
   again rather than run as something else, and a lost one is sent again. A Manager starting again on a connection
-  that stayed up gets the whole status at once, and nothing meant for the one before.
+  that stayed up gets the whole status at once, and nothing meant for the one before. The pedal's short control messages
+  (credits, sync answers, command answers) carry a check byte, so one spliced with another on the way is dropped
+  instead of read wrong.
   ([#70](https://github.com/JackMechem/open-stomp-firmware/issues/70))
 - **The battery level holds steady.** On battery it is now worked out from the full-resolution reading every 3 s
   and goes down about 1 % at a time. Before, the stock-style reading moved in steps of about 5 %, so near a step's

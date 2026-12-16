@@ -2220,6 +2220,8 @@ if "command" in sym and "accept_upload" in sym:
         a_ = b_ = 0
         for x in bs: a_ = (a_ + x) % 127; b_ = (b_ + a_) % 127
         return a_, b_
+    def ckp(t_, pl):                                        # build 136: a control message's payload and check byte
+        return bytes(pl) + bytes([fl127(bytes([t_]) + bytes(pl))[1]])
     def text06(fr_list):                                    # v50: the text of numbered frames (seq, sums checked)
         out_ = []
         for h_, t_, p_ in fr_list:
@@ -2302,7 +2304,7 @@ if "command" in sym and "accept_upload" in sym:
     ble_feed(os_frame(7, bytes([(top - 100) & 127]))); tx.clear(); ble_all(3000)
     gone = [(t_, p_) for h_, t_, p_ in frames(bytes(tx))]
     check("app: Bluetooth tunnel (v50): 07 sends the last two frames again, in order; asked for one long gone: 08 "
-          "<where to go on>", again == [(top - 2) & 127, (top - 1) & 127] and gone == [(8, bytes([top & 127]))],
+          "<where to go on>", again == [(top - 2) & 127, (top - 1) & 127] and gone == [(8, ckp(8, [top & 127]))],
           f"{top} {again} {gone}")
     # v50c: a long reply keeps the last 40 frames sent for resends (v50: a full queue pushed them all out), and
     # the UART ring holds at most 256 B of text, so what counts as sent is what is nearly on the air
@@ -2319,7 +2321,7 @@ if "command" in sym and "accept_upload" in sym:
     fr_ = frames(bytes(tx)); lost_ = [(t_, p_) for h_, t_, p_ in fr_ if t_ == 8]; re64 = text06(fr_)
     check("app: Bluetooth tunnel (v51, build 132): asked for one made but gone (120 back): 08 <the oldest kept (110 "
           "back)>, then all 110 again",
-          lost_ == [(8, bytes([(top - 110) & 127]))] and [q_ for q_, p_ in re64] == [(top - 110 + i) & 127 for i in range(110)]
+          lost_ == [(8, ckp(8, [(top - 110) & 127]))] and [q_ for q_, p_ in re64] == [(top - 110 + i) & 127 for i in range(110)]
           and all(sent_.get(q_) == p_ for q_, p_ in re64), f"{top} {lost_} {len(re64)}")
     mu.mem_write(LN2, b"x" * 50 + b"\r\n\0")
     for i in range(30): call("ble_text", LN2)               # (not drained: the module is slow)
@@ -2379,8 +2381,9 @@ if "command" in sym and "accept_upload" in sym:
     # v50b: sync: 09 -> 0A <the next seq>, after what is already queued
     ble_feed(os_frame(9, b"")); tx.clear(); ble_all(3000)
     sy = [(t_, p_) for h_, t_, p_ in frames(bytes(tx))]
-    check("app: Bluetooth tunnel (v50b): 09 is answered 0A <the next seq> (then flags: 01 0B taken, 02 0C taken)",
-          sy == [(0x0A, bytes([rd(sym["h_top"]) & 127, 3]))], f"{sy} {rd(sym['h_top'])}")
+    check("app: Bluetooth tunnel (v50b): 09 is answered 0A <the next seq> (then flags: 01 0B taken, 02 0C taken, "
+          "04 control messages checked; build 136: then the check byte)",
+          sy == [(0x0A, ckp(0x0A, [rd(sym["h_top"]) & 127, 7]))], f"{sy} {rd(sym['h_top'])}")
     # build 135: a sync drops what wasn't sent yet (for the host before it): the answer's seq is the next new frame
     mu.mem_write(LN2, b"old reply\r\n\0")
     for i in range(30): call("ble_text", LN2)               # (not drained: some framed, the rest queued)
@@ -2411,8 +2414,8 @@ if "command" in sym and "accept_upload" in sym:
     c_next = host_in(f0c(1, b"line two\n"))
     check("app: Bluetooth tunnel (build 135): 0C frames: taken once, in order, answered 0D; damaged or ahead: dropped "
           "unanswered; again: answered again, not taken twice",
-          c_bad == ([], b"") and c_ok == ([b"\x00"], b"line one|") and c_dup == ([b"\x00"], b"")
-          and c_ahead == ([], b"") and c_next == ([b"\x01"], b"line two|") and rd(sym["ble_st"] + 36) >= 1
+          c_bad == ([], b"") and c_ok == ([ckp(0x0D, [0])], b"line one|") and c_dup == ([ckp(0x0D, [0])], b"")
+          and c_ahead == ([], b"") and c_next == ([ckp(0x0D, [1])], b"line two|") and rd(sym["ble_st"] + 36) >= 1
           and rd(sym["ble_st"] + 40) >= 1, f"{c_bad} {c_ok} {c_dup} {c_ahead} {c_next}")
     # build 133: 0B <seq>: that frame again, alone (07: it and everything after); not made yet: nothing; gone: 08
     for i in range(6):
@@ -2427,9 +2430,10 @@ if "command" in sym and "accept_upload" in sym:
     drain(); ble_all(3000); drain()
     check("app: Bluetooth tunnel (build 133): 0B sends just that frame again; one not made yet: nothing; one gone: 08 "
           "<the oldest kept>", one_ == [((top - 4) & 127, b"one 2\r\n")] and none_ == []
-          and gone_ == [(8, bytes([(top - 110) & 127]))], f"{top} {one_} {none_} {gone_}")
+          and gone_ == [(8, ckp(8, [(top - 110) & 127]))], f"{top} {one_} {none_} {gone_}")
     check("app: Bluetooth tunnel: binary bytes (all 256 values) come through whole; a credit when 256 are taken",
-          got_raw == blob and len(cr) == 1 and cr[0][0] | cr[0][1] << 7 | cr[0][2] << 14 == 256,
+          got_raw == blob and len(cr) == 1 and cr[0][0] | cr[0][1] << 7 | cr[0][2] << 14 == 256
+          and cr[0] == ckp(5, cr[0][:3]),
           f"{n_raw} {got_raw == blob} {cr}")
     mo2 = []
     hk = [stub("usb_midi_write", lambda uc: mo2.append(1)), stub("usb_write")]

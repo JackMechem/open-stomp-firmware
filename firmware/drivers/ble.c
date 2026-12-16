@@ -235,6 +235,19 @@ static uint8_t one_n;
 static const uint8_t os_hdr[4] = {0xF0, 0x7D, 'O', 'S'};
 static void hist_feed(void);
 static void frame_fill(void);
+/* build 136: the pedal's control messages end in a check byte before F7: Fletcher's second sum mod 127 over the type
+ * and the payload. The link loses ~20-byte BLE packets, and a message can arrive spliced to another's end (seen:
+ * F0 7D 4F 53 0A 25 2E 39 F7, a sync answer with a text frame's last bytes): without it, a wrong seq, wrong flags, a
+ * 0D for a command never taken. Hosts before build 136 read the payload and ignore the rest. */
+static int ctl_msg(uint8_t *m, uint8_t type, const uint8_t *p, int n)   /* m: n + 7 bytes; returns the length */
+{
+    uint32_t a = type % 127u, b = a;
+    m[0] = 0xF0; m[1] = 0x7D; m[2] = 'O'; m[3] = 'S'; m[4] = type;
+    for (int i = 0; i < n; i++) { m[5 + i] = p[i]; a = (a + p[i]) % 127u; b = (b + a) % 127u; }
+    m[5 + n] = (uint8_t)b;
+    m[6 + n] = 0xF7;
+    return n + 7;
+}
 static uint8_t in_seq;                           /* build 135: the next 0C frame the host sends */
 static uint8_t fr[320] SDRAM_IO;
 static uint16_t fr_n;               /* a SysEx message being received, after F0 */
@@ -248,8 +261,8 @@ static void frame_in(void)
         return;
     }
     if (fr[3] == 0x09) {     /* v50b: sync: 0A <the next seq>, behind all queued: where numbering stands (no guessing 0) */
-        uint8_t m[8] = {0xF0, 0x7D, 'O', 'S', 0x0A, 0, 0x03, 0xF7};   /* (flags: 01 0B taken, build 133; 02 0C
-                                                                          taken, build 135) */
+        uint8_t m[9], p[2] = {0, 0x07};     /* (flags: 01 0B taken, build 133; 02 0C taken, build 135; 04 control
+                                               messages checked, build 136) */
         host = 1;
         ble_syncs++;
         in_seq = 0;                                         /* (the host's 0C frames count from 0 after a sync) */
@@ -259,8 +272,8 @@ static void frame_in(void)
         h_top = h_new = h_snd;
         for (int q = 0; q < TQN; q++) tq_t[q] = tq_h[q];
         tq_cur = -1; resend = -1; one_n = 0;
-        m[5] = (uint8_t)(h_snd & 127u);
-        put(m, 8);
+        p[0] = (uint8_t)(h_snd & 127u);
+        put(m, ctl_msg(m, 0x0A, p, 2));
         return;
     }
     int from = 4, to = fr_n;
@@ -273,9 +286,9 @@ static void frame_in(void)
         if (a != fr[fr_n - 2] || b != fr[fr_n - 1]) { ble_st.bad_in++; return; }
         uint8_t s = fr[4] & 127u, d = (uint8_t)((s - in_seq) & 127u);
         if (d && d < 64u) return;                           /* ahead: one before it was lost; it comes again */
-        uint8_t m[7] = {0xF0, 0x7D, 'O', 'S', 0x0D, s, 0xF7};
+        uint8_t m[8];
         host = 1;
-        put(m, 7);
+        put(m, ctl_msg(m, 0x0D, &s, 1));
         if (d) { ble_st.dup_in++; return; }                 /* taken before */
         in_seq = (in_seq + 1u) & 127u;
         from = 5; to = fr_n - 2;
@@ -298,9 +311,8 @@ static int sin_get(void)
     sin_tail = (sin_tail + 1u) % sizeof sin_ring;
     if (++sin_used - sin_credit >= 256u) {
         sin_credit = sin_used;
-        uint8_t m[9] = {0xF0, 0x7D, 'O', 'S', 0x05, (uint8_t)(sin_used & 127u), (uint8_t)(sin_used >> 7 & 127u),
-                        (uint8_t)(sin_used >> 14 & 127u), 0xF7};
-        put(m, 9);
+        uint8_t m[10], p[3] = {(uint8_t)(sin_used & 127u), (uint8_t)(sin_used >> 7 & 127u), (uint8_t)(sin_used >> 14 & 127u)};
+        put(m, ctl_msg(m, 0x05, p, 3));
     }
     return c;
 }
@@ -354,8 +366,8 @@ __attribute__((noinline, used)) static void hist_feed(void)   /* frames to the U
         else if (d != 0u) {                                               /* gone: tell the host where to go on: */
             uint32_t from = d <= h_top && h_top - HN < h_snd ? h_top - HN : h_snd;   /* (v51: the oldest still kept,
                                                                                          not past them) */
-            uint8_t m[7] = {0xF0, 0x7D, 'O', 'S', 0x08, (uint8_t)(from & 127u), 0xF7};
-            if (tx_free() >= 7u) { put(m, 7); ble_st.lost++; } else return;
+            uint8_t m[8], p = (uint8_t)(from & 127u);
+            if (tx_free() >= 8u) { put(m, ctl_msg(m, 0x08, &p, 1)); ble_st.lost++; } else return;
             if (from != h_snd) { ble_st.resent += h_snd - from; h_snd = from; }
         }
         resend = -1;
