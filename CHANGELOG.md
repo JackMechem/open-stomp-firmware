@@ -12,6 +12,15 @@ New features come out first in betas: pre-releases like `1.1.0-beta.1`, for tryi
 
 ### Added
 
+- **Two Amps and two Cabs** (build 139): a Free chain can hold a second Amp and a second Cab, each with its own model
+  or IR (its own NAM and IR engine), Engine, levels, cuts and Length: **Amp 2**, **Cab 2** on Home; preset keys
+  `amp2`, `amp2_model`, `amp2_in`, `amp2_out`, `amp2_mode`, `cab2`, `cab2_ir`, `cab2_level`, `cab2_lcut`, `cab2_hcut`,
+  `cab2_len`, `pos_amp2`, `pos_cab2`; the status line's `nam2=` / `ir2=` while they are in the chain. The second Amp
+  and Cab play exactly as the first with the same model and settings, and cost about a third more (their memory is
+  slower), so the overload guard won't let two Native Amps on together; a Native and a Fitted Filter Amp, or two
+  Fitted Filters, fit.
+- **Amps and Cabs in the Split's rows** (build 139): any block but the Gate can go in row A or B now, so two amps can
+  play side by side (`row_amp`, `row_cab`, `row_amp2`, `row_cab2`).
 - `slotname N [ir] <name>` (build 139): renames a NAM or IR slot in place. Only the slot's first 4 KB is rewritten,
   so the model, the IR and a model's fitted filter stay as they are, and nothing reloads. The Manager's Models & IRs
   page uses it.

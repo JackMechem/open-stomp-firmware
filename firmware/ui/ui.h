@@ -72,8 +72,8 @@ struct ui_block {
     uint8_t panel;            /* v52: a status panel under the header card (as the curve: then 3 rows show): UI_PANEL_* */
     uint8_t kind;             /* v58: 1 + the block it is a copy of (theme colour, module button); 0: itself */
 };
-#define UI_MAXB 19               /* v58: blocks the UI can hold (the eight, then the extra copies; v60e: + the Wah;
-                                    build 83: + the Split) */
+#define UI_MAXB 21               /* v58: blocks the UI can hold (the eight, then the extra copies; v60e: + the Wah;
+                                    build 83: + the Split; build 139: + the second Amp and Cab) */
 enum { UI_PANEL_NONE, UI_PANEL_LOOPER, UI_PANEL_DRUMS };   /* v52: drawn from ui_set_looper / ui_set_drums */
 
 void ui_init(const struct ui_block *blocks, int n);   /* n <= UI_MAXB; the first 8 are the module buttons' blocks */
