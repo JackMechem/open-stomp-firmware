@@ -25,7 +25,7 @@ New features come out first in betas: pre-releases like `1.1.0-beta.1`, for tryi
   - **Overdub decay**: 1, 2, 3 or 6 dB quieter a lap while overdubbing.
   - **Half speed** and **Reverse** (Looper page; USB `loop half [on|off]`, `loop rev [on|off]`).
   - **The waveform** on the Looper page (USB `loop wave`: 240 peaks; status `loop_wave=` counts its updates).
-  - **Loops over USB**: `loopread <sample> <count>` (base64 int16), `loopload <samples>`, `loopwrite <sample> <bytes>
+  - **Loops over USB**: `loopread` (`looplen <samples> <most> <state>`), `loopread <sample> <count>` (base64 int16), `loopload <samples>`, `loopwrite <sample> <bytes>
     <crc32>` + the bytes, `loopload done`: Open Stomp Manager's WAV save and load.
   - Status: `loop_levels=<undo>/<redo>`, `loop_play=` (reverse 1, half speed 2, stopping 4); `loop_undo=` keeps its
     meaning (bit 0 undo, bit 1 redo).

@@ -244,6 +244,12 @@ UI_COLD static void command(const char *c)
                                                              plays, int16 little-endian, base64 (USB) */
         float f0 = -1, fn = 0;
         while (*r == ' ') r++;
+        if (!*r) {                                         /* loopread: "looplen <samples> <most samples> <state>" */
+            static const char *const st[6] = {"empty", "rec", "play", "dub", "stop", "arm"};
+            o = put(o, "looplen "); o = fmt_u(o, LP.len); *o++ = ' '; o = fmt_u(o, LP.cap); *o++ = ' ';
+            o = put(o, st[LP.state % 6]);
+            goto done;
+        }
         if (parse_float(r, &f0)) { while (*r && *r != ' ') r++; parse_float(r, &fn); }
         uint32_t a = (uint32_t)f0, n = (uint32_t)fn, len = LP.len;
         if (out_ble || !len || LP.state == LOOP_REC || LP.state == LOOP_EMPTY || f0 < 0 || fn < 1 || n > 32768u

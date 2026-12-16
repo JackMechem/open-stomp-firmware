@@ -2660,10 +2660,12 @@ if "command" in sym and "accept_upload" in sym:
     rb_ = reply("loopread 100 2000").replace("\r\n", "")
     back = base64.b64decode(rb_.split(" ", 3)[3]) if rb_.startswith("loopread 100 2000 ") else b""
     bad_ = (reply("loopread 19999 2"), reply("loopwrite 0 2 0"))
+    ll_ = reply("loopread")
     check("app (build 140): a loop sent over USB in pieces becomes the loop (stopped); 'loopread' gives it back; reads "
           "past its end, writes without a loopload: refused",
           l0 == "ok loopload 20000" and lws == ["ok loopwrite"] * 3 and l1 == "ok loopload done" and lst_ == (4, 20000)
-          and back == smp[200:4200] and all(x_.startswith("err loop") for x_ in bad_), f"{l0} {lws} {l1} {lst_} {len(back)} {bad_}")
+          and back == smp[200:4200] and all(x_.startswith("err loop") for x_ in bad_) and ll_ == "looplen 20000 6516736 stop",
+          f"{l0} {lws} {l1} {lst_} {len(back)} {bad_} {ll_}")
     # v69: long flash work counts as progress for the hang watch (flash_beat), and a hang / fault record never uses
     # the flash while the interrupted code is inside the flash driver (flash_busy): its commands would mix with those
     # in progress (a 1 MB flashcrc tripped the watch and corrupted its own read, 2026-12-10)
