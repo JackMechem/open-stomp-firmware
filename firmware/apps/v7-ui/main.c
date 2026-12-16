@@ -134,42 +134,109 @@ static uint8_t usb_ir_image[IR_IMAGE_MAX] OCRAM_BUF;
 static struct { int active; uint32_t len, got, crc, last_ms; int ble; uint32_t dw; int fx; } up;   /* fx: v77 fxput */   /* ble: the data comes through the tunnel (v48); dw: v67 datawrite, its offset + 1 */
 static int data_restored;                                 /* v67: after a datawrite: settings are no longer saved (restart) */
 static int out_ble;                                         /* v48: the command running came through the tunnel */
-/* v49b: the status line over Bluetooth: only the fields that changed since the last one sent ("t=" always), all of
- * them for a new host and every 20 s. The module passes ~1.5 KB/s and a whole line is ~2 KB. The Manager merges. */
-static char ble_last[2560] __attribute__((section(".tuner.io")));
-static char ble_dl[2560] __attribute__((section(".tuner.io")));
-static int ble_had(const char *t, int n)                   /* the token t[0..n) is in ble_last */
+/* v49b: the status line over Bluetooth: only the fields that changed since the last one sent ("t=" always). The Manager
+ * merges. Build 131 (#70): the module passes ~2 KB/s, and the line (~3.2 KB) had outgrown these buffers (2560 bytes:
+ * its tail was sent every second, and a whole line ran over ble_dl). Now:
+ *   - the fields by kind: a change of state (preset, blocks, UI, tuner, ...) goes within a status tick (200 ms); the
+ *     meters and DSP once a second; the diagnostics (timings, counters) every 10 s;
+ *   - all of them for a new host and every 30 s, with full=1 after t= (the Manager replaces what it has: fields that
+ *     went away go);
+ *   - ble_last holds the fields as the host has them: each one's value last sent (not the line's latest). */
+static char st_line[8192] __attribute__((section(".tuner.io")));   /* build 131: the status line */
+static unsigned settings_gen;                              /* build 131: settings saved (sgen=) */
+#define BLE_LINE 8192
+static char ble_last[BLE_LINE] __attribute__((section(".tuner.io")));
+static char ble_next[BLE_LINE] __attribute__((section(".tuner.io")));
+static char ble_dl[BLE_LINE] __attribute__((section(".tuner.io")));
+static const char *ble_lpos;                               /* where the next field is likely in ble_last (same order) */
+enum { BC_NOW, BC_LIVE, BC_SLOW };
+static const char *const ble_live_keys[] = {"t", "dsp", "lv", "lvb", "in", "in4", "exp", "pd", "knob", "bat",
+                                                     "loop_pos_ms", 0};
+static const char *const ble_slow_keys[] = {"max", "late", "ovl", "ovl_gap", "ovl_cyc", "ovl_after",
+    "ovl_starved", "starve", "err", "rate", "tun_us", "midi_rx", "midi_tx", "ble_rx", "ble_tx", "ble_msgs", "ble_err",
+    "ble_txdrop", "ble_resent", "ble_lost", "enc", "ui_ms_max", "pass_ms_max", "dma_ms_max", "cpu_send_ms_max", "px_dma",
+    "px_cpu", "draw_waits", "draw_wait_ms_max", "lcd_dma", "lcd_diff", "lcd_whole", "dcache", "fb_mem", "dly_mem",
+    "ua_rec", "ua_play", "ua_fifo", "ua_under", "ua_blocks", "ua_db", "bat_now", "bat_mv", "bat_adc", "bat_raw",
+    "bat_mvf", "gpio2_20", "ir_skip", 0};
+static int key_is(const char *t, int kl, const char *k)
 {
-    for (const char *q = ble_last; *q; ) {
-        int k = 0;
-        while (q[k] && q[k] != ' ' && q[k] != '\r') k++;
-        if (k == n) { int j = 0; while (j < n && q[j] == t[j]) j++; if (j == n) return 1; }
-        q += k;
-        while (*q == ' ' || *q == '\r' || *q == '\n') q++;
+    int i = 0;
+    while (i < kl && k[i] && k[i] == t[i]) i++;
+    return i == kl && !k[i];
+}
+static int ble_class(const char *t, int kl)
+{
+    for (int i = 0; ble_slow_keys[i]; i++) if (key_is(t, kl, ble_slow_keys[i])) return BC_SLOW;
+    for (int i = 0; ble_live_keys[i]; i++) if (key_is(t, kl, ble_live_keys[i])) return BC_LIVE;
+    return BC_NOW;
+}
+/* the field in ble_last with t's key (kl characters, then '='): its length, *at its start; -1: none */
+static int ble_find(const char *t, int kl, const char **at)
+{
+    for (int pass = 0; pass < 2; pass++) {
+        const char *q = pass ? ble_last : ble_lpos;
+        while (q && *q) {
+            int k = 0, j = 0;
+            while (q[k] && q[k] != ' ') k++;
+            while (j < kl && q[j] == t[j]) j++;
+            if (j == kl && k > kl && q[kl] == '=') {
+                *at = q;
+                ble_lpos = q[k] ? q + k + 1 : q + k;
+                return k;
+            }
+            if (!pass) break;                              /* (first: only where it was expected) */
+            q += k;
+            while (*q == ' ') q++;
+        }
     }
-    return 0;
+    return -1;
 }
 static int ble_fresh = 1;                                  /* no host since the last whole line: the next is whole */
+static char *ble_cpy(char *o, const char *end, const char *t, int n)   /* " " + t[0..n) if it fits */
+{
+    if (o + n + 2 >= end) return o;
+    *o++ = ' ';
+    for (int j = 0; j < n; j++) *o++ = t[j];
+    return o;
+}
 __attribute__((noinline, used)) static void ble_status(const char *line, uint32_t ms)
 {
-    static uint32_t full_at;
-    int full = ble_fresh || ms - full_at >= 20000u;
-    char *o = ble_dl;
+    static uint32_t full_at, live_at, slow_at;
+    int full = ble_fresh || ms - full_at >= 30000u;
+    int live = full || ms - live_at >= 1000u, slow = full || ms - slow_at >= 10000u, any = live;
+    char *o = ble_dl, *x = ble_next;
+    const char *oe = ble_dl + BLE_LINE - 8, *xe = ble_next + BLE_LINE - 8;
+    ble_lpos = ble_last;
     for (const char *q = line; *q && *q != '\r'; ) {
-        int k = 0;
+        int k = 0, kl = 0;
         while (q[k] && q[k] != ' ' && q[k] != '\r') k++;
-        if (full || q == line || !ble_had(q, k)) {
-            if (o != ble_dl) *o++ = ' ';
-            for (int j = 0; j < k; j++) *o++ = q[j];
-        }
+        while (kl < k && q[kl] != '=') kl++;
+        const char *at = 0;
+        int n = ble_find(q, kl, &at), same = n == k;
+        for (int j = 0; same && j < k; j++) same = at[j] == q[j];
+        int c = ble_class(q, kl), first = q == line;       /* (t=, first: always) */
+        int send = first || full || (!same && (c == BC_NOW || (c == BC_LIVE && live) || (c == BC_SLOW && slow)));
+        if (send) {
+            o = ble_cpy(o, oe, q, k);
+            x = ble_cpy(x, xe, q, k);
+            if (first && full) o = ble_cpy(o, oe, "full=1", 6);
+            if (!first) any = 1;
+        } else if (n > 0) x = ble_cpy(x, xe, at, n);
         q += k;
         while (*q == ' ') q++;
     }
+    if (!any) return;
     *o++ = '\r'; *o++ = '\n'; *o = 0;
-    if (ble_text(ble_dl)) {
+    *x = 0;
+    uint32_t len = (uint32_t)(o - ble_dl) - 1u, need = len < 4600u ? len : 4600u;   /* (ble_text's most at once) */
+    if (ble_room() < need) return;                         /* (busy: the next tick, with what has changed by then) */
+    if (ble_text(ble_dl + 1)) {                            /* (+1: the space before t=) */
+        const char *f = x > ble_next ? ble_next + 1 : ble_next;   /* (past the first space) */
         int i = 0;
-        for (; line[i] && i < (int)sizeof ble_last - 1; i++) ble_last[i] = line[i];
+        for (; f[i]; i++) ble_last[i] = f[i];
         ble_last[i] = 0;
+        if (live) live_at = ms;
+        if (slow) slow_at = ms;
         if (full) { full_at = ms; ble_fresh = 0; }
     }
 }
@@ -2457,7 +2524,7 @@ __attribute__((noipa)) static int settings_save(void)      /* only when somethin
         if (!part) e = settings_write(&pbuf);
         else if (pbuf.n || set_two) { e = settings2_write(&pbuf); if (!e) set_two = pbuf.n != 0; }   /* (none: erased) */
     }
-    if (!e) { for (unsigned k = 0; k < NSKEYS; k++) set_saved[k] = *skeys[k].v; ccg_dirty = 0; }
+    if (!e) { for (unsigned k = 0; k < NSKEYS; k++) set_saved[k] = *skeys[k].v; ccg_dirty = 0; settings_gen++; }
     return e;
 }
 
@@ -3538,7 +3605,6 @@ int main(void)
     IN.bt_ticks_seen = bt_ticks - 1u;
     uint32_t ms = 0, t_prev = DWT_CYCCNT, t_rate = DWT_CYCCNT, rate = 0;
     uint32_t last_in = 0, last_ui = 0, last_foot = 0, last_status = 0, last_rate = 0, pk_in = 0, dmax = 0;
-    uint32_t last_ble_status = 0;                           /* v48: the status line over Bluetooth, once a second */
     uint32_t pk4[AUDIO_CH] = {0};                           /* v48: every input's peak (status in4=: where Bluetooth audio comes in) */
     for (;;) {
         main_beat++;
@@ -3661,12 +3727,10 @@ int main(void)
             rate = (uint32_t)((uint64_t)(r.frames[0] - prev_rate.frames[0]) * hz / (c ? c : 1));
             prev_rate = r; t_rate += c; last_rate = ms;
         }
-        int ble_due = ble_host() && ms - last_ble_status >= 1000;
         if (!ble_host()) ble_fresh = 1;
-        if (ms - last_status >= 200 && (usb_connected() || ble_due)) {
+        if (ms - last_status >= 200 && (usb_connected() || ble_host())) {   /* (build 131: Bluetooth, each tick too) */
             last_status = ms;
-            char b[3584], *o = b;                           /* ~1600 characters (~55 keys shown + power); v58: + up to
-                                                              ~1000 for copies in the chain */
+            char *b = st_line, *o = b;                     /* ~3.2 KB (build 131: was 3584 on the stack) */
             o = put(o, "t="); o = fmt_fix(o, (int32_t)(ms / 100), 1);
             o = put(o, " dsp="); o = fmt_fix(o, (int32_t)((uint64_t)s.dsp_cycles * 1000u / period), 1);
             o = put(o, " max="); o = fmt_fix(o, (int32_t)((uint64_t)dmax * 1000u / period), 1);
@@ -3724,6 +3788,8 @@ int main(void)
             o = put(o, " fs_mode="); o = fmt_u(o, (uint32_t)sidx(&s_fs_mode));   /* v43: 0 presets 1 scenes 2 stomp */
             o = put(o, " scene_vals="); o = fmt_u(o, (uint32_t)scene_vals);
             o = put(o, " preset="); o = fmt_u(o, (uint32_t)(preset_cur + 1));
+            o = put(o, " pgen="); o = fmt_u(o, preset_gen);   /* build 131: the preset list / settings changed (#70) */
+            o = put(o, " sgen="); o = fmt_u(o, settings_gen);
             o = put(o, p_edited() ? " edited=1" : " edited=0");
             o = put(o, " enc="); o = fmt_u(o, enc_raw[0]); o = put(o, "/"); o = fmt_u(o, enc_raw[1]);
             o = put(o, " knob="); o = fmt_u(o, IN.vol_kv < 0 ? 0 : (uint32_t)IN.vol_kv);
@@ -3736,6 +3802,7 @@ int main(void)
                 else if (g >= 100) { if (!inst_in(DSP_BLOCKS + g - 100)) continue; }   /* v58: a copy out of the chain */
                 else if (g >= 90) { if (*tv_type[g - 90] < (float)OSFX_NUM_BASE) continue; }   /* v77 */
                 else if (g && g - tbase[grp] != tsel[grp]) continue;     /* other types' knobs */
+                if (o > b + sizeof st_line - 1536) break;  /* build 131: room for the rest (~1.2 KB) kept */
                 *o++ = ' '; o = put(o, keys[i].key); *o++ = '=';
                 o = fmt_val(o, *keys[i].v);                /* (v77: a module's number, whole) */
             }
@@ -3798,7 +3865,7 @@ int main(void)
             o = put(o, " ir_skip="); o = fmt_u(o, ir_skipped());   /* the IR's leading silence dropped (samples) */
             o = put(o, "\r\n");
             if (usb_connected()) usb_write(b);
-            if (ble_due && ble_room() > 4096u) { ble_status(b, ms); last_ble_status = ms; }   /* (busy: later) */
+            if (ble_host()) ble_status(b, ms);              /* (build 131: it decides what goes, and when) */
             pk_in = dmax = 0;
             for (int c = 0; c < AUDIO_CH; c++) pk4[c] = 0;
         }

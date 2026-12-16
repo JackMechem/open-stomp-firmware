@@ -1021,7 +1021,12 @@ if "command" in sym and "accept_upload" in sym:
     st["ops"].clear()
     cmd("charge_usb 1")
     check("app: 'charge_usb 1' sets the setting and writes nothing yet", fl(sv) == 1.0 and not st["ops"], str(fl(sv)))
+    sg0 = rd(sym["settings_gen"])
     r = call("settings_save")
+    sg1 = rd(sym["settings_gen"]); call("settings_save"); sg2 = rd(sym["settings_gen"])
+    pg0 = rd(sym["preset_gen"]); call("presets_scan"); pg1 = rd(sym["preset_gen"])
+    check("app (build 131): sgen counts settings saves (not a save with nothing changed), pgen preset-list scans",
+          sg1 == sg0 + 1 and sg2 == sg1 and pg1 == pg0 + 1, f"{sg0} {sg1} {sg2} {pg0} {pg1}")
     check("app: settings_save writes only the settings sector", r == 0 and st["ops"] and
           all(SET <= a and a + n <= SET + 0x1000 for _, a, n, _w in st["ops"]) and flash[SET:SET + 4] == b"OSPR" and
           b"charge_usb" in flash[SET:SET + 0x100], f"{r} {[(o[0], hex(o[1]), o[2]) for o in st['ops']][:4]}")
@@ -2248,10 +2253,31 @@ if "command" in sym and "accept_upload" in sym:
     def ble_stat(line, ms_):
         mu.mem_write(SL, line + b"\0"); tx.clear(); call("ble_status", SL, ms_); drain()
         return b"".join(p_ for q_, p_ in text06(frames(bytes(tx))))
+    # build 131 (#70): by kind: a change of state at once, meters / DSP once a second, diagnostics every 10 s; whole
+    # (full=1) for a new host and every 30 s; what the host has is what was sent (a field not sent keeps its old value)
     wr(sym["ble_fresh"], 1)
-    st1 = ble_stat(b"t=1.0 dsp=40.0 gate=1.000 nam=Fuzz\r\n", 5000)
-    st2 = ble_stat(b"t=2.0 dsp=40.0 gate=0.000 nam=Fuzz\r\n", 6000)
-    st3 = ble_stat(b"t=3.0 dsp=40.0 gate=0.000 nam=Fuzz\r\n", 26000)
+    st1 = ble_stat(b"t=1.0 dsp=40.0 gate=1.000 nam=Fuzz ble_tx=10 tun_note=E2\r\n", 5000)
+    st2 = ble_stat(b"t=1.2 dsp=41.0 gate=0.000 nam=Fuzz ble_tx=20 tun_note=E2\r\n", 5200)   # gate: now
+    st2b = ble_stat(b"t=1.4 dsp=42.0 gate=0.000 nam=Fuzz ble_tx=30 tun_note=E2\r\n", 5400)  # dsp, ble_tx: later
+    st2c = ble_stat(b"t=2.0 dsp=42.0 gate=0.000 nam=Fuzz ble_tx=30 tun_note=E2\r\n", 6000)  # 1 s: dsp
+    st2d = ble_stat(b"t=11.0 dsp=42.0 gate=0.000 nam=Fuzz ble_tx=40 tun_note=E2\r\n", 15000)  # 10 s: ble_tx
+    st3 = ble_stat(b"t=31.0 dsp=42.0 gate=0.000 nam=Fuzz ble_tx=40\r\n", 35000)             # 30 s: whole
+    # a long line (~4.2 KB, past the old 2560-byte buffers): whole, then only its last field when that changes
+    SLB = BUF2 + 0x3000
+    def ble_stat_big(line, ms_):
+        mu.mem_write(SLB, line + b"\0"); tx.clear(); call("ble_status", SLB, ms_); drain()
+        return b"".join(p_ for q_, p_ in text06(frames(bytes(tx))))
+    big = lambda last: b"t=40.0 " + b" ".join(b"k%03d=%s" % (i, b"0.000000" if i < 299 else last) for i in range(300)) + b"\r\n"
+    wr(sym["ble_fresh"], 1)
+    bg1 = ble_stat_big(big(b"0.000000"), 40000)
+    bg2 = ble_stat_big(big(b"1.000000"), 40200)
+    check("app: Bluetooth status (build 131): whole first (full=1); a change of state at once, DSP once a second, "
+          "diagnostics every 10 s, whole again after 30 s; a 4.2 KB line whole, then only its last field",
+          st1 == b"t=1.0 full=1 dsp=40.0 gate=1.000 nam=Fuzz ble_tx=10 tun_note=E2\r\n" and st2 == b"t=1.2 gate=0.000\r\n"
+          and st2b == b"" and st2c == b"t=2.0 dsp=42.0\r\n" and st2d == b"t=11.0 ble_tx=40\r\n"
+          and st3 == b"t=31.0 full=1 dsp=42.0 gate=0.000 nam=Fuzz ble_tx=40\r\n"
+          and bg1 == big(b"0.000000").replace(b"t=40.0 ", b"t=40.0 full=1 ") and bg2 == b"t=40.0 k299=1.000000\r\n",
+          f"{st1} {st2} {st2b} {st2c} {st2d} {st3} {len(bg1)} {bg2[:80]}")
     # v50: a resend: 07 <seq> from the host sends the kept frames again from there, in order; one no longer kept: 08
     top = rd(sym["h_top"])
     ble_feed(os_frame(7, bytes([(top - 2) & 127]))); tx.clear(); ble_all(3000)
@@ -2322,9 +2348,6 @@ if "command" in sym and "accept_upload" in sym:
     sy = [(t_, p_) for h_, t_, p_ in frames(bytes(tx))]
     check("app: Bluetooth tunnel (v50b): 09 is answered 0A <the next seq>", sy == [(0x0A, bytes([rd(sym["h_top"]) & 127]))],
           f"{sy} {rd(sym['h_top'])}")
-    check("app: Bluetooth status (v49b): whole first, then t= and the changes, whole again after 20 s",
-          st1 == b"t=1.0 dsp=40.0 gate=1.000 nam=Fuzz\r\n" and st2 == b"t=2.0 gate=0.000\r\n" and
-          st3 == b"t=3.0 dsp=40.0 gate=0.000 nam=Fuzz\r\n", f"{st1} {st2} {st3}")
     check("app: Bluetooth tunnel: binary bytes (all 256 values) come through whole; a credit when 256 are taken",
           got_raw == blob and len(cr) == 1 and cr[0][0] | cr[0][1] << 7 | cr[0][2] << 14 == 256,
           f"{n_raw} {got_raw == blob} {cr}")
@@ -3545,6 +3568,9 @@ if "command" in sym and "accept_upload" in sym:
           r_ == f"ok fxput num={num} val={num} id=test.chorus-two" and bytes(flash[0x708040:0x708040 + len(m2)]) == m2
           and flash[0x708000:0x708004] == b"FXST" and all(LO3 <= a and a + n <= HI3 for _, a, n, _w in st["ops"]), r_)
     l1 = fxcmd("fxlist"); i29 = fxinfo(29)
+    sum_ = lambda l_: dict(kv.split("=", 1) for kv in l_.split()[1:] if "=" in kv).get("sum")
+    check("app (build 131): fxlist's sum= changes when the list does, and stays the same while it doesn't",
+          sum_(l0) and sum_(l1) and sum_(l0) != sum_(l1) and sum_(fxcmd("fxlist")) == sum_(l1), f"{l0} | {l1}")
     check("app (v77): fxlist / fxinfo show it (installed, its number, id, name, author, version)",
           l1.startswith("fxlist n=30 store=1/63 ") and i29.get("where") == "installed" and i29.get("num") == str(num)
           and i29.get("id") == "test.chorus-two" and i29.get("name") == "Chorus%20Two" and i29.get("author") == "Test"

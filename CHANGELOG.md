@@ -95,6 +95,12 @@ New features come out first in betas: pre-releases like `1.1.0-beta.1`, for tryi
 
 ### Changed
 
+- **The Manager over Bluetooth is quicker and steadier.** The pedal's status takes much less of the Bluetooth link
+  (which carries only about 2 KB/s): a change on the pedal (preset, blocks, the screen, the tuner) reaches the Manager
+  within 0.2 s instead of up to a second; the meters and DSP go once a second, and the diagnostics every 10 s. The
+  status now counts preset and settings saves (`pgen=`, `sgen=`), and `fxlist` gives the effect list's checksum
+  (`sum=`), so the Manager reads those again only when they change.
+  ([#70](https://github.com/JackMechem/open-stomp-firmware/issues/70))
 - **The battery level holds steady.** On battery it is now worked out from the full-resolution reading every 3 s
   and goes down about 1 % at a time. Before, the stock-style reading moved in steps of about 5 %, so near a step's
   edge the level went down and back up, and it read up to 5 % low. Settings > Power > **Exact Battery Level** (On)
@@ -111,6 +117,10 @@ New features come out first in betas: pre-releases like `1.1.0-beta.1`, for tryi
 
 ### Fixed
 
+- **Bluetooth status buffers too small.** The status line had grown past the buffers that track what was sent over
+  Bluetooth, so its last ~60 fields were sent again every second, and a whole line ran past its buffer. The line is
+  also no longer built on the stack, where a preset with many copies in the chain could overrun it.
+  ([#70](https://github.com/JackMechem/open-stomp-firmware/issues/70))
 - A MIDI CC or expression pedal mapped to an effect module's knob (Talker's Attack, say) now moves it across that
   knob's own range and taper. It went far past the knob's ends (up to 1,000,000 ms).
 - The Tiny Stomp's Exp / Ctrl jack no longer learns a too-high toe from the plug going in (the tip read above the
