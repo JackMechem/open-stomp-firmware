@@ -216,6 +216,11 @@ static void setup(uint32_t ms)               /* stock FUN_0000b894: 0xFF, the na
 static uint8_t hist[HN][HMAX] SDRAM_IO, hlen[HN] SDRAM_IO;
 static uint32_t h_top, h_snd, h_new;            /* h_new: the first frame never sent (a resend moves h_snd back, not it) */
 static int32_t resend = -1;                      /* a host's 07 <seq>, until handled */
+/* build 133 (#70): a host's 0B <seq>s: just that frame again (07 sends it and everything after it: with ~5 % of frames
+ * damaged over BlueZ, most of the link went on frames the host already had). The host knows it may ask so from the
+ * sync's answer: 0A <seq> 01 (bit 0: 0B taken). */
+static uint8_t one_q[16];
+static uint8_t one_n;
 static const uint8_t os_hdr[4] = {0xF0, 0x7D, 'O', 'S'};
 static void hist_feed(void);
 static uint8_t fr[320] SDRAM_IO;
@@ -224,12 +229,17 @@ static void frame_in(void)
 {
     if (fr_n < 4 || fr[0] != 0x7D || fr[1] != 'O' || fr[2] != 'S') return;
     if (fr[3] == 0x07) { if (fr_n >= 5) { resend = fr[4] & 127; hist_feed(); } return; }   /* v50: again from seq */
+    if (fr[3] == 0x0B) {                                    /* build 133: just that one again */
+        if (fr_n >= 5 && one_n < sizeof one_q) one_q[one_n++] = fr[4] & 127;
+        hist_feed();
+        return;
+    }
     if (fr[3] == 0x09) {     /* v50b: sync: 0A <the next seq>, behind all queued: where numbering stands (no guessing 0) */
-        uint8_t m[7] = {0xF0, 0x7D, 'O', 'S', 0x0A, 0, 0xF7};
+        uint8_t m[8] = {0xF0, 0x7D, 'O', 'S', 0x0A, 0, 0x01, 0xF7};   /* (build 133: 01, 0B taken) */
         host = 1;
         hist_feed();
         m[5] = (uint8_t)(h_snd & 127u);
-        put(m, 7);
+        put(m, 8);
         return;
     }
     if (fr[3] != 0x04) return;
@@ -288,6 +298,18 @@ int ble_read_raw(uint8_t *buf, int cap)
  * back and nothing arrives out of order. Asked for one no longer kept: 08 <seq> ("lost: carry on from seq"). */
 __attribute__((noinline, used)) static void hist_feed(void)   /* frames to the UART ring while it has room (never waits) */
 {
+    while (one_n && resend < 0) {                          /* build 133: 0B: one frame again, before new ones */
+        uint32_t s = one_q[0], d = (h_top - s) & 127u, c = h_top - d, k = c % HN;
+        if (d >= 1u && d <= HN && d <= h_top) {
+            if (c < h_snd) {                               /* (not sent yet: it comes anyway) */
+                if ((sizeof tx_ring - 1u - tx_free()) + hlen[k] > TXQ) return;   /* (no room: the next call) */
+                put(hist[k], hlen[k]);
+                ble_st.resent++;
+            }
+        } else if (d != 0u) resend = (int32_t)s;           /* gone: as 07 (08, on from the oldest kept) */
+        one_n--;
+        for (uint32_t i = 0; i < one_n; i++) one_q[i] = one_q[i + 1];
+    }
     if (resend >= 0) {
         uint32_t d = (h_top - (uint32_t)resend) & 127u, c = h_top - d;   /* c: the latest frame with that seq */
         if (d >= 1u && d <= HN && d <= h_top) { if (c < h_snd) { ble_st.resent += h_snd - c; h_snd = c; } }
@@ -407,7 +429,8 @@ static void line(void)
                                                               until it speaks the tunnel) */
         sin_used = sin_credit = 0;
         h_top = h_snd = h_new = 0;                         /* v50: seq from 0 */
-        resend = -1;                         /* v49: the tunnel's count from 0 for each host (its first
+        resend = -1;
+        one_n = 0;                         /* v49: the tunnel's count from 0 for each host (its first
                                                               credit: 256, as from a fresh pedal) */
         sin_tail = sin_head;
     }

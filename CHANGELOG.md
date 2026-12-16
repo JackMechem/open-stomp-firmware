@@ -101,7 +101,9 @@ New features come out first in betas: pre-releases like `1.1.0-beta.1`, for tryi
   status now counts preset-list and settings changes (`pgen=`, `sgen=`), and `fxlist` gives the effect list's checksum
   (`sum=`), so the Manager reads those again only when they change. Text now goes over Bluetooth in 60-byte frames
   (was 200): the link damages a frame now and then, more often the longer it is (about 1 in 7 at full length, 1 in
-  100 at 60 bytes), and a damaged frame is sent again with everything after it.
+  100 at 60 bytes). The Manager now asks for just the damaged frame again, not it and everything after it; numbers
+  go without trailing zeros (`1` for `1.000`, a third less to send on a preset change); and the whole status line
+  goes every 5 minutes instead of every 30 s (it held up whatever came after it for 1-2 s).
   ([#70](https://github.com/JackMechem/open-stomp-firmware/issues/70))
 - **The battery level holds steady.** On battery it is now worked out from the full-resolution reading every 3 s
   and goes down about 1 % at a time. Before, the stock-style reading moved in steps of about 5 %, so near a step's

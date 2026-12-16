@@ -199,10 +199,30 @@ static char *ble_cpy(char *o, const char *end, const char *t, int n)   /* " " + 
     for (int j = 0; j < n; j++) *o++ = t[j];
     return o;
 }
+/* build 133 (#70): a field as ble_cpy, with a number's trailing zeros left out ("1.000" -> "1", "0.350" -> "0.35"):
+ * a preset change sends ~120 values, most of them x.000 (a third of the bytes) */
+static char *ble_cpyc(char *o, const char *end, const char *t, int n, int kl)
+{
+    int e = n, num = kl + 1 < n, dot = 0;
+    for (int j = kl + 1; j < n && num; j++) {
+        char ch = t[j];
+        if (ch == '.') { num = !dot && j > kl + 1; dot = j; }
+        else num = (ch >= '0' && ch <= '9') || (ch == '-' && j == kl + 1);
+    }
+    if (num && dot && dot < n - 1) {
+        while (e > dot + 1 && t[e - 1] == '0') e--;
+        if (e == dot + 1) e = dot;
+    }
+    return ble_cpy(o, end, t, e);
+}
+static int ble_full_due;                                   /* build 133: the host lost text (08): a whole line next */
 __attribute__((noinline, used)) static void ble_status(const char *line, uint32_t ms)
 {
-    static uint32_t full_at, live_at, slow_at;
-    int full = ble_fresh || ms - full_at >= 30000u;
+    static uint32_t full_at, live_at, slow_at, lost_seen;
+    if (ble_st.lost != lost_seen) { lost_seen = ble_st.lost; ble_full_due = 1; }
+    int full = ble_fresh || ble_full_due || ms - full_at >= 300000u;   /* (build 133: 5 min, was 30 s: the link
+                                                              now loses nothing it isn't asked for again, and a whole
+                                                              line is ~3 KB: 1-2 s that a preset change waited behind) */
     int live = full || ms - live_at >= 1000u, slow = full || ms - slow_at >= 10000u, any = live;
     char *o = ble_dl, *x = ble_next;
     const char *oe = ble_dl + BLE_LINE - 8, *xe = ble_next + BLE_LINE - 8;
@@ -217,7 +237,7 @@ __attribute__((noinline, used)) static void ble_status(const char *line, uint32_
         int c = ble_class(q, kl), first = q == line;       /* (t=, first: always) */
         int send = first || full || (!same && (c == BC_NOW || (c == BC_LIVE && live) || (c == BC_SLOW && slow)));
         if (send) {
-            o = ble_cpy(o, oe, q, k);
+            o = first ? ble_cpy(o, oe, q, k) : ble_cpyc(o, oe, q, k, kl);
             x = ble_cpy(x, xe, q, k);
             if (first && full) o = ble_cpy(o, oe, "full=1", 6);
             if (!first) any = 1;
@@ -237,7 +257,7 @@ __attribute__((noinline, used)) static void ble_status(const char *line, uint32_
         ble_last[i] = 0;
         if (live) live_at = ms;
         if (slow) slow_at = ms;
-        if (full) { full_at = ms; ble_fresh = 0; }
+        if (full) { full_at = ms; ble_fresh = 0; ble_full_due = 0; }
     }
 }
 static void out_write(const char *s) { if (out_ble) ble_text(s); else usb_write(s); }   /* its replies go back there */

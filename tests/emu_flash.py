@@ -2257,14 +2257,21 @@ if "command" in sym and "accept_upload" in sym:
         mu.mem_write(SL, line + b"\0"); tx.clear(); call("ble_status", SL, ms_); drain()
         return b"".join(p_ for q_, p_ in text06(frames(bytes(tx))))
     # build 131 (#70): by kind: a change of state at once, meters / DSP once a second, diagnostics every 10 s; whole
-    # (full=1) for a new host and every 30 s; what the host has is what was sent (a field not sent keeps its old value)
+    # (full=1) for a new host and every 30 s; what the host has is what was sent (a field not sent keeps its old value).
+    # Build 133: numbers without their trailing zeros; whole every 5 min (was 30 s), and after the host lost text (08)
+    wr(sym["ble_fresh"], 1)
+    st0 = ble_stat(b"t=0.5 pos=-1.000 k=0.350 v=1.2.0 w=10 d=95.000 e=1. f=A.0 g=-0.500\r\n", 4000)
     wr(sym["ble_fresh"], 1)
     st1 = ble_stat(b"t=1.0 dsp=40.0 gate=1.000 nam=Fuzz ble_tx=10 tun_note=E2\r\n", 5000)
     st2 = ble_stat(b"t=1.2 dsp=41.0 gate=0.000 nam=Fuzz ble_tx=20 tun_note=E2\r\n", 5200)   # gate: now
     st2b = ble_stat(b"t=1.4 dsp=42.0 gate=0.000 nam=Fuzz ble_tx=30 tun_note=E2\r\n", 5400)  # dsp, ble_tx: later
     st2c = ble_stat(b"t=2.0 dsp=42.0 gate=0.000 nam=Fuzz ble_tx=30 tun_note=E2\r\n", 6000)  # 1 s: dsp
     st2d = ble_stat(b"t=11.0 dsp=42.0 gate=0.000 nam=Fuzz ble_tx=40 tun_note=E2\r\n", 15000)  # 10 s: ble_tx
-    st3 = ble_stat(b"t=31.0 dsp=42.0 gate=0.000 nam=Fuzz ble_tx=40\r\n", 35000)             # 30 s: whole
+    st3a = ble_stat(b"t=31.0 dsp=42.0 gate=0.000 nam=Fuzz ble_tx=40\r\n", 35000)            # 30 s: no longer whole (t= alone: once a second)
+    st3 = ble_stat(b"t=301.0 dsp=42.0 gate=0.000 nam=Fuzz ble_tx=40\r\n", 305000)           # 5 min: whole
+    wr(sym["ble_st"] + 32, rd(sym["ble_st"] + 32) + 1)                                   # an 08 sent
+    st4 = ble_stat(b"t=302.0 dsp=42.0 gate=0.000 nam=Fuzz ble_tx=40\r\n", 306000)
+    st5 = ble_stat(b"t=303.0 dsp=42.0 gate=0.000 nam=Fuzz ble_tx=40\r\n", 307000)
     # a long line (~4.2 KB, past the old 2560-byte buffers): whole, then only its last field when that changes
     SLB = BUF2 + 0x3000
     def ble_stat_big(line, ms_):
@@ -2275,12 +2282,15 @@ if "command" in sym and "accept_upload" in sym:
     bg1 = ble_stat_big(big(b"0.000000"), 40000)
     bg2 = ble_stat_big(big(b"1.000000"), 40200)
     check("app: Bluetooth status (build 131): whole first (full=1); a change of state at once, DSP once a second, "
-          "diagnostics every 10 s, whole again after 30 s; a 4.2 KB line whole, then only its last field",
-          st1 == b"t=1.0 full=1 dsp=40.0 gate=1.000 nam=Fuzz ble_tx=10 tun_note=E2\r\n" and st2 == b"t=1.2 gate=0.000\r\n"
-          and st2b == b"" and st2c == b"t=2.0 dsp=42.0\r\n" and st2d == b"t=11.0 ble_tx=40\r\n"
-          and st3 == b"t=31.0 full=1 dsp=42.0 gate=0.000 nam=Fuzz ble_tx=40\r\n"
-          and bg1 == big(b"0.000000").replace(b"t=40.0 ", b"t=40.0 full=1 ") and bg2 == b"t=40.0 k299=1.000000\r\n",
-          f"{st1} {st2} {st2b} {st2c} {st2d} {st3} {len(bg1)} {bg2[:80]}")
+          "diagnostics every 10 s; a 4.2 KB line whole, then only its last field. Build 133: numbers without trailing "
+          "zeros; whole again after 5 min (not 30 s), and after an 08",
+          st0 == b"t=0.5 full=1 pos=-1 k=0.35 v=1.2.0 w=10 d=95 e=1. f=A.0 g=-0.5\r\n"
+          and st1 == b"t=1.0 full=1 dsp=40 gate=1 nam=Fuzz ble_tx=10 tun_note=E2\r\n" and st2 == b"t=1.2 gate=0\r\n"
+          and st2b == b"" and st2c == b"t=2.0 dsp=42\r\n" and st2d == b"t=11.0 ble_tx=40\r\n" and st3a == b"t=31.0\r\n"
+          and st3 == b"t=301.0 full=1 dsp=42 gate=0 nam=Fuzz ble_tx=40\r\n"
+          and st4 == b"t=302.0 full=1 dsp=42 gate=0 nam=Fuzz ble_tx=40\r\n" and st5 == b"t=303.0\r\n"
+          and bg1 == big(b"0").replace(b"0.000000", b"0").replace(b"t=40.0 ", b"t=40.0 full=1 ") and bg2 == b"t=40.0 k299=1\r\n",
+          f"{st0} {st1} {st2} {st2b} {st2c} {st2d} {st3a} {st3} {st4} {st5} {len(bg1)} {bg2[:80]}")
     # v50: a resend: 07 <seq> from the host sends the kept frames again from there, in order; one no longer kept: 08
     top = rd(sym["h_top"])
     ble_feed(os_frame(7, bytes([(top - 2) & 127]))); tx.clear(); ble_all(3000)
@@ -2350,8 +2360,22 @@ if "command" in sym and "accept_upload" in sym:
     # v50b: sync: 09 -> 0A <the next seq>, after what is already queued
     ble_feed(os_frame(9, b"")); tx.clear(); ble_all(3000)
     sy = [(t_, p_) for h_, t_, p_ in frames(bytes(tx))]
-    check("app: Bluetooth tunnel (v50b): 09 is answered 0A <the next seq>", sy == [(0x0A, bytes([rd(sym["h_top"]) & 127]))],
-          f"{sy} {rd(sym['h_top'])}")
+    check("app: Bluetooth tunnel (v50b): 09 is answered 0A <the next seq> (build 133: then 01, 0B taken)",
+          sy == [(0x0A, bytes([rd(sym["h_top"]) & 127, 1]))], f"{sy} {rd(sym['h_top'])}")
+    # build 133: 0B <seq>: that frame again, alone (07: it and everything after); not made yet: nothing; gone: 08
+    for i in range(6):
+        mu.mem_write(LN2, b"one %d\r\n\0" % i); tx.clear(); call("ble_text", LN2); drain()
+    top = rd(sym["h_top"])
+    ble_feed(os_frame(11, bytes([(top - 4) & 127]))); tx.clear(); ble_all(3000)
+    one_ = text06(frames(bytes(tx)))
+    ble_feed(os_frame(11, bytes([top & 127]))); tx.clear(); ble_all(3000)
+    none_ = frames(bytes(tx))
+    ble_feed(os_frame(11, bytes([(top - 120) & 127]))); tx.clear(); ble_all(3000)
+    gone_ = [(t_, p_) for h_, t_, p_ in frames(bytes(tx)) if t_ == 8]
+    drain(); ble_all(3000); drain()
+    check("app: Bluetooth tunnel (build 133): 0B sends just that frame again; one not made yet: nothing; one gone: 08 "
+          "<the oldest kept>", one_ == [((top - 4) & 127, b"one 2\r\n")] and none_ == []
+          and gone_ == [(8, bytes([(top - 110) & 127]))], f"{top} {one_} {none_} {gone_}")
     check("app: Bluetooth tunnel: binary bytes (all 256 values) come through whole; a credit when 256 are taken",
           got_raw == blob and len(cr) == 1 and cr[0][0] | cr[0][1] << 7 | cr[0][2] << 14 == 256,
           f"{n_raw} {got_raw == blob} {cr}")
