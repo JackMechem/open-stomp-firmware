@@ -103,7 +103,12 @@ New features come out first in betas: pre-releases like `1.1.0-beta.1`, for tryi
   (was 200): the link damages a frame now and then, more often the longer it is (about 1 in 7 at full length, 1 in
   100 at 60 bytes). The Manager now asks for just the damaged frame again, not it and everything after it; numbers
   go without trailing zeros (`1` for `1.000`, a third less to send on a preset change); and the whole status line
-  goes every 5 minutes instead of every 30 s (it held up whatever came after it for 1-2 s).
+  goes every 5 minutes instead of every 30 s (it held up whatever came after it for 1-2 s). Text for the Manager now
+  waits in a queue instead of the pedal waiting for room: before, a reply that found no room in 0.3 s was dropped
+  (and so was everything else in that pass of the main loop), which the Manager showed as "the pedal didn't answer".
+  Replies go ahead of status lines. Commands from the Manager are checked and answered, so a damaged one is sent
+  again rather than run as something else, and a lost one is sent again. A Manager starting again on a connection
+  that stayed up gets the whole status at once, and nothing meant for the one before.
   ([#70](https://github.com/JackMechem/open-stomp-firmware/issues/70))
 - **The battery level holds steady.** On battery it is now worked out from the full-resolution reading every 3 s
   and goes down about 1 % at a time. Before, the stock-style reading moved in steps of about 5 %, so near a step's

@@ -204,11 +204,21 @@ static void setup(uint32_t ms)               /* stock FUN_0000b894: 0xFF, the na
  * it: 209-byte frames came 7-19 % damaged, 60-byte ones ~1 % (was 200) */
 #define FT 60u
 #define HN 110u                                  /* (< 128: seq numbers wrap at 128) */
-#define HQ 70u                                   /* v50c: at most this many of them still to go, so the last 40 sent
+#define HQ 8u                                    /* v50c: at most this many of them still to go, so the last ones sent
                                                     stay kept (v50: all 64 could be unsent: a long reply pushed out every
                                                     sent frame, resends found nothing, and the host's seq came round
-                                                    again 128 frames on: whole replies skipped). Build 132: 70 x 60 B
-                                                    (was 24 x 200): a whole status line still fits */
+                                                    again 128 frames on: whole replies skipped). Build 135: 8 (was 70):
+                                                    text waits in the queues below, not in frames, so a reply can still
+                                                    go ahead of a status line */
+/* build 135 (#70): text waits here until frames have room, never in the main loop (ble_text waited up to 300 ms, then
+ * dropped the text, and everything else in that main-loop pass: a reply lost, the Manager's "didn't answer"). Two
+ * queues: replies and events (TQ_REPLY) go ahead of status lines (TQ_STATUS), taking turns only at a line's end.
+ * 32 KB each: ~10 s of what the link passes. */
+#define TQ_CAP 32768u
+enum { TQ_REPLY, TQ_STATUS, TQN };
+static uint8_t tq[TQN][TQ_CAP] SDRAM_IO;
+static uint32_t tq_h[TQN], tq_t[TQN];            /* counts written / framed (free-running) */
+static int tq_cur = -1;                          /* the queue whose line is being framed (-1: at a line's end) */
 #define HMAX (6u + FT + 3u + 3u)
 #define TXQ 256u                                 /* v50c: text frames go to the UART ring only while it holds less than
                                                     this: what is there counts as sent, and has to stay within the kept
@@ -224,6 +234,8 @@ static uint8_t one_q[16];
 static uint8_t one_n;
 static const uint8_t os_hdr[4] = {0xF0, 0x7D, 'O', 'S'};
 static void hist_feed(void);
+static void frame_fill(void);
+static uint8_t in_seq;                           /* build 135: the next 0C frame the host sends */
 static uint8_t fr[320] SDRAM_IO;
 static uint16_t fr_n;               /* a SysEx message being received, after F0 */
 static void frame_in(void)
@@ -236,19 +248,42 @@ static void frame_in(void)
         return;
     }
     if (fr[3] == 0x09) {     /* v50b: sync: 0A <the next seq>, behind all queued: where numbering stands (no guessing 0) */
-        uint8_t m[8] = {0xF0, 0x7D, 'O', 'S', 0x0A, 0, 0x01, 0xF7};   /* (build 133: 01, 0B taken) */
+        uint8_t m[8] = {0xF0, 0x7D, 'O', 'S', 0x0A, 0, 0x03, 0xF7};   /* (flags: 01 0B taken, build 133; 02 0C
+                                                                          taken, build 135) */
         host = 1;
         ble_syncs++;
+        in_seq = 0;                                         /* (the host's 0C frames count from 0 after a sync) */
         hist_feed();
+        /* build 135: what wasn't sent yet was for the host before (a Manager started again on a link still up): an old
+           reply taken for the answer to a new command. Dropped: the frames not sent, the queues, resends asked for */
+        h_top = h_new = h_snd;
+        for (int q = 0; q < TQN; q++) tq_t[q] = tq_h[q];
+        tq_cur = -1; resend = -1; one_n = 0;
         m[5] = (uint8_t)(h_snd & 127u);
         put(m, 8);
         return;
     }
-    if (fr[3] != 0x04) return;
+    int from = 4, to = fr_n;
+    if (fr[3] == 0x0C) {     /* build 135: 0C <seq> <packed> <a> <b>: checked and numbered; answered 0D <seq> once taken
+                                (or already taken: the 0D was lost), so the host sends it again until then. Damaged
+                                (UART errors, the link) or out of order: dropped, unanswered */
+        if (fr_n < 7) return;
+        uint32_t a = 0, b = 0;
+        for (int i = 4; i < fr_n - 2; i++) { a = (a + fr[i]) % 127u; b = (b + a) % 127u; }
+        if (a != fr[fr_n - 2] || b != fr[fr_n - 1]) { ble_st.bad_in++; return; }
+        uint8_t s = fr[4] & 127u, d = (uint8_t)((s - in_seq) & 127u);
+        if (d && d < 64u) return;                           /* ahead: one before it was lost; it comes again */
+        uint8_t m[7] = {0xF0, 0x7D, 'O', 'S', 0x0D, s, 0xF7};
+        host = 1;
+        put(m, 7);
+        if (d) { ble_st.dup_in++; return; }                 /* taken before */
+        in_seq = (in_seq + 1u) & 127u;
+        from = 5; to = fr_n - 2;
+    } else if (fr[3] != 0x04) return;
     host = 1;
-    for (int i = 4; i < fr_n; ) {
+    for (int i = from; i < to; ) {
         uint8_t hi = fr[i++];
-        for (int k = 0; k < 7 && i < fr_n; k++, i++) {
+        for (int k = 0; k < 7 && i < to; k++, i++) {
             uint32_t n = (sin_head + 1u) % sizeof sin_ring;
             if (n == sin_tail) { ble_st.dropped++; continue; }
             sin_ring[sin_head] = (uint8_t)(fr[i] | ((hi >> k & 1u) << 7));
@@ -300,6 +335,7 @@ int ble_read_raw(uint8_t *buf, int cap)
  * back and nothing arrives out of order. Asked for one no longer kept: 08 <seq> ("lost: carry on from seq"). */
 __attribute__((noinline, used)) static void hist_feed(void)   /* frames to the UART ring while it has room (never waits) */
 {
+    frame_fill();
     while (one_n && resend < 0) {                          /* build 133: 0B: one frame again, before new ones */
         uint32_t s = one_q[0], d = (h_top - s) & 127u, c = h_top - d, k = c % HN;
         if (d >= 1u && d <= HN && d <= h_top) {
@@ -329,32 +365,19 @@ __attribute__((noinline, used)) static void hist_feed(void)   /* frames to the U
         put(hist[k], hlen[k]);
         h_snd++;
         if ((int32_t)(h_snd - h_new) > 0) h_new = h_snd;
+        frame_fill();                                      /* (room for one more frame: the queues' next text) */
     }
 }
-static uint32_t text_room(void)              /* text that can go into frames now (the last one's room, new ones) */
+static int tq_pick(void)                     /* the queue to frame from next: a line under way, else replies first */
 {
-    uint32_t r = 0, q = h_top - h_new, w = h_top - h_snd;
-    if (h_top != h_new) r = 6u + FT + 3u - hlen[(h_top - 1u) % HN];
-    q = q < HQ ? HQ - q : 0u;
-    w = w < HN ? HN - w : 0u;
-    return r + (q < w ? q : w) * FT;
+    if (tq_cur >= 0) return tq_h[tq_cur] != tq_t[tq_cur] ? tq_cur : -1;   /* (its line's rest not written yet: wait) */
+    for (int q = 0; q < TQN; q++) if (tq_h[q] != tq_t[q]) return q;
+    return -1;
 }
-int ble_text(const char *s)
+static void frame_fill(void)                 /* build 135: the queues' text into frames, while frames have room */
 {
-    if (!ble_host()) return 0;
-    {                                        /* v51: room for all of it first (or up to HQ frames), else none of it:
-                                                cut short, a line had no gap for the host to see, and ran into the
-                                                next one */
-        uint32_t len = 0, t0 = DWT_CYCCNT;
-        while (s[len]) len++;
-        if (len > (HQ - 1u) * FT) len = (HQ - 1u) * FT;
-        while (text_room() < len) {
-            if (timed_out(t0)) { ble_st.tx_drop += len; return 0; }
-            pump();
-            hist_feed();
-        }
-    }
-    while (*s) {
+    int q;
+    while ((q = tq_pick()) >= 0) {
         uint8_t *m;
         uint32_t n;
         if (h_top != h_new && hlen[(h_top - 1u) % HN] < 6u + FT + 3u) {   /* v50c: the last frame hasn't gone yet
@@ -363,37 +386,48 @@ int ble_text(const char *s)
             m = hist[(h_top - 1u) % HN];
             n = hlen[(h_top - 1u) % HN] - 3u;              /* (its sums and F7 written again below) */
         } else {
-            uint32_t t0 = DWT_CYCCNT;
-            while (h_top - h_new >= HQ || h_top - h_snd >= HN) {   /* HQ new frames still to go, or the next would
-                                                              take the place of one a resend still has to send: wait
-                                                              for the module (v50d: new ones only; not counting a resend's,
-                                                              which made new text wait so long it was dropped) */
-                if (timed_out(t0)) { while (*s) { s++; ble_st.tx_drop++; } return 0; }
-                pump();
-                hist_feed();
-            }
+            if (h_top - h_new >= HQ || h_top - h_snd >= HN) return;   /* HQ new frames still to go, or the next would
+                                                              take the place of one a resend still has to send */
             m = hist[h_top % HN];
             for (n = 0; n < 4; n++) m[n] = os_hdr[n];
             m[n++] = 0x06;
             m[n++] = (uint8_t)(h_top & 127u);
             h_top++;
         }
-        for (; *s && n < 6u + FT; s++) m[n++] = (uint8_t)*s < 0x80 ? (uint8_t)*s : '?';
+        while (n < 6u + FT && q >= 0) {
+            uint8_t c = tq[q][tq_t[q]++ & (TQ_CAP - 1u)];
+            m[n++] = c;
+            tq_cur = c == '\n' ? -1 : q;
+            if (c == '\n' || tq_h[q] == tq_t[q]) q = tq_pick();
+        }
         uint32_t a = 0, b = 0;
         for (uint32_t i = 5; i < n; i++) { a = (a + m[i]) % 127u; b = (b + a) % 127u; }
         m[n++] = (uint8_t)a;
         m[n++] = (uint8_t)b;
         m[n++] = 0xF7;
         hlen[(h_top - 1u) % HN] = (uint8_t)n;
-        hist_feed();
     }
+}
+static int tq_put(int q, const char *s)      /* all of s into queue q, or none (full: dropped, counted) */
+{
+    if (!ble_host()) return 0;
+    uint32_t len = 0;
+    while (s[len]) len++;
+    if (TQ_CAP - (tq_h[q] - tq_t[q]) < len) { ble_st.tx_drop += len; return 0; }
+    for (uint32_t i = 0; i < len; i++) {
+        uint8_t c = (uint8_t)s[i];
+        tq[q][tq_h[q]++ & (TQ_CAP - 1u)] = c < 0x80 ? c : '?';
+    }
+    hist_feed();
     return 1;
 }
-uint32_t ble_text_max(void) { return (HQ - 1u) * FT; }
-uint32_t ble_room(void)                          /* (what more text can go without waiting) */
+int ble_text(const char *s) { return tq_put(TQ_REPLY, s); }
+int ble_status_text(const char *s) { return tq_put(TQ_STATUS, s); }
+uint32_t ble_text_max(void) { return TQ_CAP - 1u; }
+uint32_t ble_room(void)                          /* build 135: room for a status line: none while one still waits (the
+                                                    next then carries what changed since the one before) */
 {
-    uint32_t f = tx_free(), q = h_top - h_new, hk = (q < HQ ? HQ - q : 0u) * FT;
-    return f < hk ? f : hk;
+    return tq_h[TQ_STATUS] == tq_t[TQ_STATUS] ? TQ_CAP - 1u : 0u;
 }
 int ble_burst(int n) { if (n > 0) tx_burst = n > 256 ? 256 : n; return tx_burst; }
 uint32_t ble_rate(uint32_t bps)
@@ -432,9 +466,12 @@ static void line(void)
         sin_used = sin_credit = 0;
         h_top = h_snd = h_new = 0;                         /* v50: seq from 0 */
         resend = -1;
-        one_n = 0;                         /* v49: the tunnel's count from 0 for each host (its first
+        one_n = 0;
+        for (int q = 0; q < TQN; q++) tq_t[q] = tq_h[q];
+        tq_cur = -1;                         /* v49: the tunnel's count from 0 for each host (its first
                                                               credit: 256, as from a fresh pedal) */
         sin_tail = sin_head;
+        in_seq = 0;
     }
     ble_st.msgs++;
 }

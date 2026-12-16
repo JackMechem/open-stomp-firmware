@@ -2171,8 +2171,9 @@ if "command" in sym and "accept_upload" in sym:
         for _ in range(400):                                #  v49b: as fast as it is allowed: all, here; v50c: the
             wr(sym["tx_allow"], 1 << 20)                    #  waiting frames go 256 bytes at a time)
             wr(U5 + 0x18, rd(U5 + 0x18) | 1 << 23); call("LPUART5_IRQHandler")
-            if rd(sym["h_snd"]) == rd(sym["h_top"]) and rd(sym["resend"]) & 0x80000000: break
-            call("hist_feed")
+            if (rd(sym["h_snd"]) == rd(sym["h_top"]) and rd(sym["resend"]) & 0x80000000
+                    and rd(sym["tq_h"]) == rd(sym["tq_t"]) and rd(sym["tq_h"] + 4) == rd(sym["tq_t"] + 4)): break
+            call("hist_feed")                               # (build 135: and the text queues empty)
     def ble_all(ms_):
         got = []
         while call("ble_midi", PKB, ms_):
@@ -2345,26 +2346,74 @@ if "command" in sym and "accept_upload" in sym:
     check("app: Bluetooth tunnel (v50d): text written while a resend is pending goes at once, in a new frame after it",
           r_ == 1 and rd(sym["ble_st"] + 24) == d0 and got and got[-1] == (top & 127, b"after the resend\r\n") and
           [q_ for q_, p_ in got[:-1]] == [(top - 30 + i) & 127 for i in range(30)], f"{r_} {got[-1:]} {len(got)}")
-    # v51b: the module stuck (nothing drains): the first line waits its 300 ms and is dropped, the rest of the pass
-    # drop at once (v50c: 300 ms each: seconds without a pass, a "hang"); the next pass (ble_midi) waits again
+    # build 135: the module stuck (nothing drains): text waits in the queues, never in the main loop (v51b waited 300 ms
+    # a pass, then dropped it and the rest of the pass); 32 KB a queue, then dropped whole and counted
     mu.mem_write(LN2, b"y" * 150 + b"\r\n\0")
-    for i in range(40): call("ble_text", LN2)               # (not drained: queue full)
-    call("ble_midi", PKB, 3000)                             # (a new pass: the fill above ran out its wait)
-    d0 = rd(sym["ble_st"] + 24); b0 = rd(sym["ble_beat"])
-    c0 = st["cyc"]; r1_ = call("ble_text", LN2); c1 = st["cyc"]; r2_ = call("ble_text", LN2); c2 = st["cyc"]
-    call("ble_midi", PKB, 3000); c3 = st["cyc"]; r3_ = call("ble_text", LN2); c4 = st["cyc"]
+    d0 = rd(sym["ble_st"] + 24); c0 = st["cyc"]
+    rs_ = [call("ble_text", LN2) for i in range(40)]
+    c1 = st["cyc"]
+    while call("ble_text", LN2): pass                       # (to full)
+    c2 = st["cyc"]; full_ = rd(sym["tq_h"]) - rd(sym["tq_t"]); dr_ = rd(sym["ble_st"] + 24) - d0
     ms_ = lambda c: c / 600_000
-    check("app: Bluetooth (v51b): stuck, one wait (300 ms) a main-loop pass, then drops at once; the next pass waits "
-          "again; the hang watch sees the waits", (r1_, r2_, r3_) == (0, 0, 0) and 290 < ms_(c1 - c0) < 400
-          and ms_(c2 - c1) < 5 and 290 < ms_(c4 - c3) < 400 and rd(sym["ble_st"] + 24) - d0 == 3 * 152
-          and rd(sym["ble_beat"]) - b0 > 1000, f"{ms_(c1 - c0):.0f} {ms_(c2 - c1):.0f} {ms_(c4 - c3):.0f} "
-          f"{rd(sym['ble_st'] + 24) - d0}")
+    check("app: Bluetooth (build 135): stuck, text waits in the queue (no wait in the main loop); full (32 KB): "
+          "dropped whole and counted", rs_ == [1] * 40 and ms_(c1 - c0) < 40 and 32768 - 152 < full_ <= 32768
+          and dr_ == 152, f"{ms_(c1 - c0):.1f} ms {full_} {dr_} {rs_[:3]}")
+    tx.clear(); drain()
+    ys_ = b"".join(p_ for q_, p_ in text06(frames(bytes(tx))))
+    check("app: Bluetooth (build 135): all of the queued text comes once the module takes it, whole and in order",
+          ys_.endswith(b"y" * 150 + b"\r\n") and len(ys_) >= full_ and set(ys_) <= set(b"y\r\n")
+          and ys_.count(b"\r\n") * 152 == len(ys_), f"{len(ys_)} {full_}")
+    # build 135: a reply goes ahead of a status line still waiting (taking turns at a line's end)
+    mu.mem_write(LN2, b"r" * 58 + b"\r\n\0")
+    for i in range(12): call("ble_text", LN2)               # (stuck: the frames that may wait are full of these)
+    SLS = BUF2 + 0x500; mu.mem_write(SLS, b"t=9.0 " + b"s" * 200 + b"\r\n\0")
+    room0 = call("ble_room"); call("ble_status_text", SLS); room1 = call("ble_room")
+    mu.mem_write(LN2, b"ok reply\r\n\0"); call("ble_text", LN2)
+    tx.clear(); drain()
+    pr_ = b"".join(p_ for q_, p_ in text06(frames(bytes(tx))))
+    check("app: Bluetooth (build 135): a reply goes ahead of a waiting status line; no room for another status line "
+          "while one waits", pr_.find(b"ok reply") >= 0 and pr_.find(b"ok reply") < pr_.find(b"t=9.0")
+          and room0 > 0 and room1 == 0 and call("ble_room") > 0, f"{pr_.find(b'ok reply')} {pr_.find(b't=9.0')} "
+          f"{room0} {room1}")
     drain(); ble_all(3000); drain()
     # v50b: sync: 09 -> 0A <the next seq>, after what is already queued
     ble_feed(os_frame(9, b"")); tx.clear(); ble_all(3000)
     sy = [(t_, p_) for h_, t_, p_ in frames(bytes(tx))]
-    check("app: Bluetooth tunnel (v50b): 09 is answered 0A <the next seq> (build 133: then 01, 0B taken)",
-          sy == [(0x0A, bytes([rd(sym["h_top"]) & 127, 1]))], f"{sy} {rd(sym['h_top'])}")
+    check("app: Bluetooth tunnel (v50b): 09 is answered 0A <the next seq> (then flags: 01 0B taken, 02 0C taken)",
+          sy == [(0x0A, bytes([rd(sym["h_top"]) & 127, 3]))], f"{sy} {rd(sym['h_top'])}")
+    # build 135: a sync drops what wasn't sent yet (for the host before it): the answer's seq is the next new frame
+    mu.mem_write(LN2, b"old reply\r\n\0")
+    for i in range(30): call("ble_text", LN2)               # (not drained: some framed, the rest queued)
+    ble_feed(os_frame(9, b"")); tx.clear(); ble_all(3000)
+    sy2 = [(t_, p_) for h_, t_, p_ in frames(bytes(tx)) if t_ == 0x0A]
+    mu.mem_write(LN2, b"new reply\r\n\0"); call("ble_text", LN2); drain()
+    fs_ = frames(bytes(tx)); ia_ = [i for i, f_ in enumerate(fs_) if f_[1] == 0x0A]
+    # (frames before the answer were already on their way: the host drops them as older than the sync)
+    after_ = text06(fs_[ia_[0] + 1:] if ia_ else [])
+    check("app: Bluetooth tunnel (build 135): a sync drops the text not sent yet; the next frame is the answer's seq",
+          len(sy2) == 1 and [p_ for q_, p_ in after_ if b"old reply" in p_] == []
+          and after_ and after_[0] == (sy2[0][1][0], b"new reply\r\n"), f"{sy2} {after_[:3]}")
+    # build 135: 0C <seq> <packed> <a> <b>: checked, numbered host bytes, answered 0D <seq>; damaged: dropped, no
+    # answer; again (its 0D lost): answered again, not taken twice; ahead of the next: dropped, no answer
+    def f0c(seq, data, bad=False):
+        body = bytes([seq]) + pack7(data); a_, b_ = fl127(body)
+        return os_frame(0x0C, body + bytes([a_, (b_ + bad) % 127]))
+    def host_in(fr_b):
+        ble_feed(fr_b); tx.clear(); ble_all(3000)
+        acks = [p_ for h_, t_, p_ in frames(bytes(tx)) if t_ == 0x0D]
+        got_ = b""
+        while call("ble_read_line", LN, 96): got_ += bytes(mu.mem_read(LN, 96)).split(b"\0")[0] + b"|"
+        return acks, got_
+    c_bad = host_in(f0c(0, b"bad\n", bad=True))
+    c_ok = host_in(f0c(0, b"line one\n"))
+    c_dup = host_in(f0c(0, b"line one\n"))
+    c_ahead = host_in(f0c(2, b"line three\n"))
+    c_next = host_in(f0c(1, b"line two\n"))
+    check("app: Bluetooth tunnel (build 135): 0C frames: taken once, in order, answered 0D; damaged or ahead: dropped "
+          "unanswered; again: answered again, not taken twice",
+          c_bad == ([], b"") and c_ok == ([b"\x00"], b"line one|") and c_dup == ([b"\x00"], b"")
+          and c_ahead == ([], b"") and c_next == ([b"\x01"], b"line two|") and rd(sym["ble_st"] + 36) >= 1
+          and rd(sym["ble_st"] + 40) >= 1, f"{c_bad} {c_ok} {c_dup} {c_ahead} {c_next}")
     # build 133: 0B <seq>: that frame again, alone (07: it and everything after); not made yet: nothing; gone: 08
     for i in range(6):
         mu.mem_write(LN2, b"one %d\r\n\0" % i); tx.clear(); call("ble_text", LN2); drain()

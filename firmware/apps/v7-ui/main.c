@@ -154,7 +154,7 @@ static const char *const ble_live_keys[] = {"t", "dsp", "lv", "lvb", "in", "in4"
                                                      "loop_pos_ms", 0};
 static const char *const ble_slow_keys[] = {"max", "late", "ovl", "ovl_gap", "ovl_cyc", "ovl_after",
     "ovl_starved", "starve", "err", "rate", "tun_us", "midi_rx", "midi_tx", "ble_rx", "ble_tx", "ble_msgs", "ble_err",
-    "ble_txdrop", "ble_resent", "ble_lost", "enc", "ui_ms_max", "pass_ms_max", "dma_ms_max", "cpu_send_ms_max", "px_dma",
+    "ble_txdrop", "ble_resent", "ble_lost", "ble_bad_in", "ble_dup_in", "ble_ovr", "enc", "ui_ms_max", "pass_ms_max", "dma_ms_max", "cpu_send_ms_max", "px_dma",
     "px_cpu", "draw_waits", "draw_wait_ms_max", "lcd_dma", "lcd_diff", "lcd_whole", "dcache", "fb_mem", "dly_mem",
     "ua_rec", "ua_play", "ua_fifo", "ua_under", "ua_blocks", "ua_db", "bat_now", "bat_mv", "bat_adc", "bat_raw",
     "bat_mvf", "gpio2_20", "ir_skip", 0};
@@ -253,7 +253,7 @@ __attribute__((noinline, used)) static void ble_status(const char *line, uint32_
     *x = 0;
     uint32_t len = (uint32_t)(o - ble_dl) - 1u, mx = ble_text_max(), need = len < mx ? len : mx;   /* (its most at once) */
     if (ble_room() < need) return;                         /* (busy: the next tick, with what has changed by then) */
-    if (ble_text(ble_dl + 1)) {                            /* (+1: the space before t=) */
+    if (ble_status_text(ble_dl + 1)) {                     /* (+1: the space before t=) */
         const char *f = x > ble_next ? ble_next + 1 : ble_next;   /* (past the first space) */
         int i = 0;
         for (; f[i]; i++) ble_last[i] = f[i];
@@ -3801,6 +3801,9 @@ int main(void)
                 o = put(o, " ble_txdrop="); o = fmt_u(o, ble_st.tx_drop);   /* v50d: apart (text the module had no room for) */
                 o = put(o, " ble_resent="); o = fmt_u(o, ble_st.resent);   /* v50 */
                 o = put(o, " ble_lost="); o = fmt_u(o, ble_st.lost);
+                o = put(o, " ble_bad_in="); o = fmt_u(o, ble_st.bad_in);   /* build 135 */
+                o = put(o, " ble_dup_in="); o = fmt_u(o, ble_st.dup_in);
+                o = put(o, " ble_ovr="); o = fmt_u(o, ble_st.overruns);
                 o = put(o, ble_host() ? " ble_host=1" : " ble_host=0");   /* v48: the Manager over Bluetooth */
             }
             o = put(o, " bpm="); o = fmt_u(o, tap_beat ? (60000u + tap_beat / 2u) / tap_beat : 0u);
