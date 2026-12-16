@@ -98,8 +98,10 @@ New features come out first in betas: pre-releases like `1.1.0-beta.1`, for tryi
 - **The Manager over Bluetooth is quicker and steadier.** The pedal's status takes much less of the Bluetooth link
   (which carries only about 2 KB/s): a change on the pedal (preset, blocks, the screen, the tuner) reaches the Manager
   within 0.2 s instead of up to a second; the meters and DSP go once a second, and the diagnostics every 10 s. The
-  status now counts preset and settings saves (`pgen=`, `sgen=`), and `fxlist` gives the effect list's checksum
-  (`sum=`), so the Manager reads those again only when they change.
+  status now counts preset-list and settings changes (`pgen=`, `sgen=`), and `fxlist` gives the effect list's checksum
+  (`sum=`), so the Manager reads those again only when they change. Text now goes over Bluetooth in 60-byte frames
+  (was 200): the link damages a frame now and then, more often the longer it is (about 1 in 7 at full length, 1 in
+  100 at 60 bytes), and a damaged frame is sent again with everything after it.
   ([#70](https://github.com/JackMechem/open-stomp-firmware/issues/70))
 - **The battery level holds steady.** On battery it is now worked out from the full-resolution reading every 3 s
   and goes down about 1 % at a time. Before, the stock-style reading moved in steps of about 5 %, so near a step's

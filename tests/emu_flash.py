@@ -629,7 +629,9 @@ if "command" in sym and "accept_upload" in sym:
     setf("drive", 0.81); setf("eq", 1); setf("eq_bass", 5); setf("rev_mix", 0.6)
     setf("od_type", 4); setf("boostrc_bass", 0.8); setf("fuzz_tone", 0.25)   # OD/FX type + knobs of two types
     st["ops"].clear()
+    plg0 = rd(sym["preset_list_gen"])
     cmd("preset_save 3 My Bass Tone")
+    check("app (build 131): pgen changes when a save changes the preset list", rd(sym["preset_list_gen"]) != plg0)
     lo3 = PBASE + 2 * 0x1000
     check("app: 'preset_save 3' writes preset 3 + the last-used log only",
           st["ops"] and all((lo3 <= a and a + n <= lo3 + 0x1000) or (PLOG <= a and a + n <= PLOG + 0x1000) for _, a, n, _w in st["ops"]),
@@ -1024,9 +1026,10 @@ if "command" in sym and "accept_upload" in sym:
     sg0 = rd(sym["settings_gen"])
     r = call("settings_save")
     sg1 = rd(sym["settings_gen"]); call("settings_save"); sg2 = rd(sym["settings_gen"])
-    pg0 = rd(sym["preset_gen"]); call("presets_scan"); pg1 = rd(sym["preset_gen"])
-    check("app (build 131): sgen counts settings saves (not a save with nothing changed), pgen preset-list scans",
-          sg1 == sg0 + 1 and sg2 == sg1 and pg1 == pg0 + 1, f"{sg0} {sg1} {sg2} {pg0} {pg1}")
+    pg0 = rd(sym["preset_list_gen"]); call("presets_scan"); pg1 = rd(sym["preset_list_gen"])
+    check("app (build 131): sgen counts settings saves (not a save with nothing changed); pgen doesn't move on a scan "
+          "of an unchanged preset list ('presets' scans: the Manager read it again and again)",
+          sg1 == sg0 + 1 and sg2 == sg1 and pg1 == pg0, f"{sg0} {sg1} {sg2} {pg0} {pg1}")
     check("app: settings_save writes only the settings sector", r == 0 and st["ops"] and
           all(SET <= a and a + n <= SET + 0x1000 for _, a, n, _w in st["ops"]) and flash[SET:SET + 4] == b"OSPR" and
           b"charge_usb" in flash[SET:SET + 0x100], f"{r} {[(o[0], hex(o[1]), o[2]) for o in st['ops']][:4]}")
@@ -2291,17 +2294,18 @@ if "command" in sym and "accept_upload" in sym:
     # the UART ring holds at most 256 B of text, so what counts as sent is what is nearly on the air
     LN2 = BUF2 + 0x600
     sent_ = {}
-    for i in range(70):
+    for i in range(125):                                    # (build 132: 110 frames kept, was 64)
         mu.mem_write(LN2, b"line %03d\r\n\0" % i); tx.clear(); call("ble_text", LN2); drain()
         for q_, p_ in text06(frames(bytes(tx))): sent_[q_] = p_
     top = rd(sym["h_top"])
     ble_feed(os_frame(7, bytes([(top - 40) & 127]))); tx.clear(); ble_all(3000)
     re40 = text06(frames(bytes(tx)))
     # v51: asked for one gone while later ones are still kept: 08 <the oldest kept>, then those, in order
-    ble_feed(os_frame(7, bytes([(top - 70) & 127]))); tx.clear(); ble_all(3000)
+    ble_feed(os_frame(7, bytes([(top - 120) & 127]))); tx.clear(); ble_all(3000)
     fr_ = frames(bytes(tx)); lost_ = [(t_, p_) for h_, t_, p_ in fr_ if t_ == 8]; re64 = text06(fr_)
-    check("app: Bluetooth tunnel (v51): asked for one made but gone (70 back): 08 <the oldest kept (64 back)>, then all 64 again",
-          lost_ == [(8, bytes([(top - 64) & 127]))] and [q_ for q_, p_ in re64] == [(top - 64 + i) & 127 for i in range(64)]
+    check("app: Bluetooth tunnel (v51, build 132): asked for one made but gone (120 back): 08 <the oldest kept (110 "
+          "back)>, then all 110 again",
+          lost_ == [(8, bytes([(top - 110) & 127]))] and [q_ for q_, p_ in re64] == [(top - 110 + i) & 127 for i in range(110)]
           and all(sent_.get(q_) == p_ for q_, p_ in re64), f"{top} {lost_} {len(re64)}")
     mu.mem_write(LN2, b"x" * 50 + b"\r\n\0")
     for i in range(30): call("ble_text", LN2)               # (not drained: the module is slow)
@@ -2311,14 +2315,14 @@ if "command" in sym and "accept_upload" in sym:
           "<= 256 B of text and the rest waits in the queue (<= 24)",
           len(re40) == 40 and all(sent_.get(q_) == p_ for q_, p_ in re40) and pend <= 256 and 0 < queued <= 24,
           f"{len(re40)} {pend} {queued}")
-    # v50c: lines written while the last frame is still waiting join it (up to 200 characters)
+    # v50c: lines written while the last frame is still waiting join it (up to 60 characters since build 132, was 200)
     tx.clear(); f0 = rd(sym["h_top"])
     for i in range(40):                                     # (not drained: they wait)
         mu.mem_write(LN2, b"%02d slot name\r\n\0" % i); call("ble_text", LN2)
     f1 = rd(sym["h_top"]); drain(); ble_all(3000); drain()
     joined = b"".join(p_ for q_, p_ in text06(frames(bytes(tx))))
     check("app: Bluetooth tunnel (v50c): 40 short lines written while the module is busy go in a few frames, whole",
-          f1 - f0 <= 16 and joined.endswith(b"".join(b"%02d slot name\r\n" % i for i in range(40))), f"{f1 - f0} {joined[-40:]}")
+          f1 - f0 <= 20 and joined.endswith(b"".join(b"%02d slot name\r\n" % i for i in range(40))), f"{f1 - f0} {joined[-40:]}")
     # v50d: after a resend, new text doesn't wait behind it (and isn't dropped), and joins no frame already sent
     d0 = rd(sym["ble_st"] + 24); top = rd(sym["h_top"])
     ble_feed(os_frame(7, bytes([(top - 30) & 127]))); tx.clear()

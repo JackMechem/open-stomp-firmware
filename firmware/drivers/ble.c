@@ -198,12 +198,17 @@ static void setup(uint32_t ms)               /* stock FUN_0000b894: 0xFF, the na
  *   05 pedal -> host: credit: the count of tunnel bytes taken so far (3 x 7 bits, low first, wraps at 2^21), sent
  *      every 256 bytes taken: the host keeps what it sent minus this under its window, so an upload never overruns
  *      the module (its BLE side is faster than this UART). */
-#define HN 64u
-#define HQ 24u                                   /* v50c: at most this many of them still to go, so the last 40 sent
+/* build 132 (#70): a frame's text, at most. The module splits a frame into ~20-byte BLE packets, and a damaged packet
+ * (measured: ~1.5 % of them, through BlueZ) damages its frame, which the host then asks for again with everything after
+ * it: 209-byte frames came 7-19 % damaged, 60-byte ones ~1 % (was 200) */
+#define FT 60u
+#define HN 110u                                  /* (< 128: seq numbers wrap at 128) */
+#define HQ 70u                                   /* v50c: at most this many of them still to go, so the last 40 sent
                                                     stay kept (v50: all 64 could be unsent: a long reply pushed out every
                                                     sent frame, resends found nothing, and the host's seq came round
-                                                    again 128 frames on: whole replies skipped) */
-#define HMAX 212
+                                                    again 128 frames on: whole replies skipped). Build 132: 70 x 60 B
+                                                    (was 24 x 200): a whole status line still fits */
+#define HMAX (6u + FT + 3u + 3u)
 #define TXQ 256u                                 /* v50c: text frames go to the UART ring only while it holds less than
                                                     this: what is there counts as sent, and has to stay within the kept
                                                     frames for a resend (8 KB of 56-byte lines would be 145 frames).
@@ -305,10 +310,10 @@ __attribute__((noinline, used)) static void hist_feed(void)   /* frames to the U
 static uint32_t text_room(void)              /* text that can go into frames now (the last one's room, new ones) */
 {
     uint32_t r = 0, q = h_top - h_new, w = h_top - h_snd;
-    if (h_top != h_new) r = 6u + 200u + 3u - hlen[(h_top - 1u) % HN];
+    if (h_top != h_new) r = 6u + FT + 3u - hlen[(h_top - 1u) % HN];
     q = q < HQ ? HQ - q : 0u;
     w = w < HN ? HN - w : 0u;
-    return r + (q < w ? q : w) * 200u;
+    return r + (q < w ? q : w) * FT;
 }
 int ble_text(const char *s)
 {
@@ -318,7 +323,7 @@ int ble_text(const char *s)
                                                 next one */
         uint32_t len = 0, t0 = DWT_CYCCNT;
         while (s[len]) len++;
-        if (len > (HQ - 1u) * 200u) len = (HQ - 1u) * 200u;
+        if (len > (HQ - 1u) * FT) len = (HQ - 1u) * FT;
         while (text_room() < len) {
             if (timed_out(t0)) { ble_st.tx_drop += len; return 0; }
             pump();
@@ -328,7 +333,7 @@ int ble_text(const char *s)
     while (*s) {
         uint8_t *m;
         uint32_t n;
-        if (h_top != h_new && hlen[(h_top - 1u) % HN] < 6u + 200u + 3u) {   /* v50c: the last frame hasn't gone yet
+        if (h_top != h_new && hlen[(h_top - 1u) % HN] < 6u + FT + 3u) {   /* v50c: the last frame hasn't gone yet
                                                                                and has room: the text joins it (a
                                                                                100-line list: 20 frames, not 100) */
             m = hist[(h_top - 1u) % HN];
@@ -349,7 +354,7 @@ int ble_text(const char *s)
             m[n++] = (uint8_t)(h_top & 127u);
             h_top++;
         }
-        for (; *s && n < 6u + 200u; s++) m[n++] = (uint8_t)*s < 0x80 ? (uint8_t)*s : '?';
+        for (; *s && n < 6u + FT; s++) m[n++] = (uint8_t)*s < 0x80 ? (uint8_t)*s : '?';
         uint32_t a = 0, b = 0;
         for (uint32_t i = 5; i < n; i++) { a = (a + m[i]) % 127u; b = (b + a) % 127u; }
         m[n++] = (uint8_t)a;
@@ -360,9 +365,10 @@ int ble_text(const char *s)
     }
     return 1;
 }
+uint32_t ble_text_max(void) { return (HQ - 1u) * FT; }
 uint32_t ble_room(void)                          /* (what more text can go without waiting) */
 {
-    uint32_t f = tx_free(), q = h_top - h_new, hk = (q < HQ ? HQ - q : 0u) * 200u;
+    uint32_t f = tx_free(), q = h_top - h_new, hk = (q < HQ ? HQ - q : 0u) * FT;
     return f < hk ? f : hk;
 }
 int ble_burst(int n) { if (n > 0) tx_burst = n > 256 ? 256 : n; return tx_burst; }

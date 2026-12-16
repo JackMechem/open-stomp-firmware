@@ -228,7 +228,7 @@ __attribute__((noinline, used)) static void ble_status(const char *line, uint32_
     if (!any) return;
     *o++ = '\r'; *o++ = '\n'; *o = 0;
     *x = 0;
-    uint32_t len = (uint32_t)(o - ble_dl) - 1u, need = len < 4600u ? len : 4600u;   /* (ble_text's most at once) */
+    uint32_t len = (uint32_t)(o - ble_dl) - 1u, mx = ble_text_max(), need = len < mx ? len : mx;   /* (its most at once) */
     if (ble_room() < need) return;                         /* (busy: the next tick, with what has changed by then) */
     if (ble_text(ble_dl + 1)) {                            /* (+1: the space before t=) */
         const char *f = x > ble_next ? ble_next + 1 : ble_next;   /* (past the first space) */
@@ -1157,11 +1157,22 @@ static int preset_cur = -1, preset_settle;
  * was heard as two or three dropouts. */
 static int preset_hold;
 static unsigned preset_gen;
+static unsigned preset_list_gen;                           /* build 131: pgen=, changes only when the list does (a scan
+                                                              alone, e.g. "presets", must not: the Manager reads the list
+                                                              when it changes, and that read scans) */
 
 static void presets_scan(void)
 {
-    for (int i = 0; i < PRESET_COUNT; i++)
+    static uint32_t was;
+    uint32_t h = 2166136261u;
+    for (int i = 0; i < PRESET_COUNT; i++) {
         preset_used[i] = flash_ok && preset_info(i, preset_names[i]) == 1;
+        h = (h ^ (uint32_t)preset_used[i]) * 16777619u;
+        for (const char *q = preset_used[i] ? preset_names[i] : ""; *q; q++) h = (h ^ (uint8_t)*q) * 16777619u;
+        h = (h ^ 0xFFu) * 16777619u;
+    }
+    if (h != was) preset_list_gen++;
+    was = h;
     preset_gen++;
 }
 
@@ -3788,7 +3799,7 @@ int main(void)
             o = put(o, " fs_mode="); o = fmt_u(o, (uint32_t)sidx(&s_fs_mode));   /* v43: 0 presets 1 scenes 2 stomp */
             o = put(o, " scene_vals="); o = fmt_u(o, (uint32_t)scene_vals);
             o = put(o, " preset="); o = fmt_u(o, (uint32_t)(preset_cur + 1));
-            o = put(o, " pgen="); o = fmt_u(o, preset_gen);   /* build 131: the preset list / settings changed (#70) */
+            o = put(o, " pgen="); o = fmt_u(o, preset_list_gen);   /* build 131: the preset list / settings changed (#70) */
             o = put(o, " sgen="); o = fmt_u(o, settings_gen);
             o = put(o, p_edited() ? " edited=1" : " edited=0");
             o = put(o, " enc="); o = fmt_u(o, enc_raw[0]); o = put(o, "/"); o = fmt_u(o, enc_raw[1]);
