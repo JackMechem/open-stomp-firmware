@@ -700,6 +700,19 @@ if "command" in sym and "accept_upload" in sym:
     cmd("preset 3")
     cmd("preset_delete 3")
     check("app: 'preset_delete 3' erases it; no current preset", flash[lo3:lo3 + 4] == b"\xff" * 4 and rd(sym["preset_cur"]) == 0xFFFFFFFF)
+    # build 138: preset_new N [free|fixed]: as pressing an empty preset on the pedal (p_create), not on a used one
+    setf("drive", 0.77); setf("chain_free", 0.0)
+    cmd("preset_new 3")
+    pn1 = (bytes(flash[lo3 + 16:lo3 + 40]).split(b"\0")[0], rd(sym["preset_cur"]), getf("chain_free"), getf("drive"))
+    st["ops"].clear(); setf("drive", 0.66); cmd("preset_new 3")
+    pn2 = (bool(st["ops"]), getf("drive"))
+    cmd("preset_delete 3"); cmd("preset_new 3 fixed")
+    pn3 = (bytes(flash[lo3:lo3 + 4]), getf("chain_free"))
+    cmd("preset_delete 3")
+    check("app: 'preset_new 3' (build 138): a new preset there, every value at its default, a free chain, named and in "
+          "use; on a used one: nothing; 'fixed': the fixed chain",
+          pn1[:3] == (b"Preset 3", 2, 1.0) and abs(pn1[3] - 0.77) > 0.1 and abs(pn2[1] - 0.66) < 1e-6 and not pn2[0]
+          and pn3 == (b"OSPR", 0.0), f"{pn1} {pn2} {pn3} {dflt('drive')}")
     # footswitches: previous / next saved preset, skipping empty ones, wrapping around
     for i in range(20):
         call("preset_delete", i)

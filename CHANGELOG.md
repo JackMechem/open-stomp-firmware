@@ -12,6 +12,10 @@ New features come out first in betas: pre-releases like `1.1.0-beta.1`, for tryi
 
 ### Added
 
+- `preset_new N [free|fixed]` (build 138): a new preset in an empty one, as pressing it in the pedal's preset list
+  (every value at its default; a free chain with no blocks, or the fixed chain), so the Manager can offer it when an
+  empty preset is clicked.
+
 - **Settings > Info > Battery and Power: Voltage**, to the millivolt. The battery is now also read at the ADC's full 12
   bits, so a load's small dip in voltage shows. Over USB, the status line has
   `bat_raw` and `bat_mvf`.

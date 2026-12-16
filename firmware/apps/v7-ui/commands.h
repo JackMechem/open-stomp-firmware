@@ -373,12 +373,14 @@ UI_COLD static void command(const char *c)
         o = put(o, flash_ok ? "ok presets" : "err flash not ready");
         goto done;
     }
-    /* preset N | preset_save N [name] | preset_name N name | preset_delete N
+    /* preset N | preset_save N [name] | preset_name N name | preset_delete N | preset_new N [free|fixed] (build 138:
+     * as pressing an empty preset in the pedal's list: every value at its default, a free chain with no blocks (the
+     * default) or the fixed chain, named "Preset NN", saved and in use; one that isn't empty: err)
      * (a loop, not c[7]: Unicorn mis-runs the IT block GCC made of that, see tests/emu_flash.py) */
     static const struct { const char *w; char what; } pcmd[] = {
-        {"preset", 'l'}, {"preset_save", 's'}, {"preset_name", 'n'}, {"preset_delete", 'd'}};
+        {"preset", 'l'}, {"preset_save", 's'}, {"preset_name", 'n'}, {"preset_delete", 'd'}, {"preset_new", 'c'}};
     char what = 0;
-    for (unsigned k = 0; k < 4 && !what; k++) if ((r = word(c, pcmd[k].w))) what = pcmd[k].what;
+    for (unsigned k = 0; k < 5 && !what; k++) if ((r = word(c, pcmd[k].w))) what = pcmd[k].what;
     if (what) {
         float fn = 0;
         if (!parse_float(r, &fn) || fn < 1 || fn > PRESET_COUNT) { o = put(o, "err preset 1..100"); goto done; }
@@ -389,6 +391,11 @@ UI_COLD static void command(const char *c)
         while (*nm == ' ') nm++;
         if (!flash_ok) { o = put(o, "err flash not ready"); goto done; }
         if (what == 'l') { e = p_load(i); if (!e) ctl_src_preset = SRC_USB; }
+        else if (what == 'c') {
+            if (preset_used[i]) { o = put(o, "err preset_new: not empty"); goto done; }
+            e = p_create(i, !word(nm, "fixed"));
+            if (!e) ctl_src_preset = SRC_USB;
+        }
         else if (what == 's') e = p_save_named(i, nm);
         else if (what == 'd') {
             e = preset_delete(i);
@@ -407,7 +414,8 @@ UI_COLD static void command(const char *c)
         }
         if (e == SCENE_FULL) { o = put(o, "err preset: the scenes change too many values"); goto done; }
         if (e) { o = put(o, "err preset "); o = put(o, e < 0 ? "-" : ""); o = fmt_u(o, (uint32_t)(e < 0 ? -e : e)); goto done; }
-        o = put(o, what == 'l' ? "ok loaded " : what == 's' ? "ok saved " : what == 'd' ? "ok deleted " : "ok renamed ");
+        o = put(o, what == 'l' ? "ok loaded " : what == 's' ? "ok saved " : what == 'd' ? "ok deleted " : what == 'c' ? "ok created "
+                                                                                                    : "ok renamed ");
         o = fmt_u(o, (uint32_t)i + 1);
         if (what != 'd') { *o++ = ' '; o = put(o, preset_names[i]); }
         goto done;
