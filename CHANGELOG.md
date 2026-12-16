@@ -12,6 +12,12 @@ New features come out first in betas: pre-releases like `1.1.0-beta.1`, for tryi
 
 ### Added
 
+- `slotname N [ir] <name>` (build 139): renames a NAM or IR slot in place. Only the slot's first 4 KB is rewritten,
+  so the model, the IR and a model's fitted filter stay as they are, and nothing reloads. The Manager's Models & IRs
+  page uses it.
+- `upload <len> <crc32> keep` and `save N keep` (build 139): a model or IR is saved to a slot without the Amp or Cab
+  switching to it, so importing doesn't change what you hear. Without `keep` they select it, as before.
+
 - `preset_new N [free|fixed]` (build 138): a new preset in an empty one, as pressing it in the pedal's preset list
   (every value at its default; a free chain with no blocks, or the fixed chain), so the Manager can offer it when an
   empty preset is clicked.

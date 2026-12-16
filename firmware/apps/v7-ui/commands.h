@@ -235,10 +235,13 @@ UI_COLD static void command(const char *c)
         while (*q && *q != ' ') q++;
         while (*q == ' ') q++;
         for (; *q >= '0' && *q <= '9'; q++) crc = crc * 10u + (uint32_t)(*q - '0');
+        while (*q == ' ') q++;
+        int keep = !dw && word(q, "keep") != 0;            /* build 139: upload .. keep: the Amp / Cab keep their pick */
         uint32_t len = (uint32_t)fl, a = (uint32_t)fo;
         if (dw ? (out_ble || !flash_ok || (a | len) & 0xFFFu || !len || len > 0x4000u || !flash_writable(a, len))
                : (len < SLOT_HDR || len > UPLOAD_MAX)) { o = put(o, dw ? "err datawrite range" : "err upload size"); goto done; }
         up.active = 1; up.ble = out_ble; up.len = len; up.got = 0; up.crc = crc; up.last_ms = 0; up.dw = dw ? a + 1 : 0; up.fx = 0;
+        up.keep = keep;
         o = put(o, "ready");
         goto done;
     }
@@ -427,7 +430,30 @@ UI_COLD static void command(const char *c)
         o = put(o, flash_ok ? "ok slots" : "err flash not ready");
         goto done;
     }
-    if ((r = word(c, "save")) || (r = word(c, "delete"))) {   /* save N (the last upload) | delete N [ir] */
+    /* build 139: slotname N [ir] <name>: a NAM / IR slot renamed in place (its first 4 KB sector only: the model and a
+     * NAM slot's fitted filter stay, nothing reloads) */
+    if ((r = word(c, "slotname"))) {
+        static uint8_t sec[0x1000] __attribute__((section(".tuner.io")));
+        float fn = 0;
+        if (!parse_float(r, &fn) || fn < 1 || fn > SLOT_COUNT) { o = put(o, "err slotname 1..100 [ir] name"); goto done; }
+        const char *q = r;
+        while (*q == ' ') q++;
+        while (*q && *q != ' ') q++;
+        while (*q == ' ') q++;
+        const char *a = word(q, "ir");
+        struct picker *pk = a ? &pk_ir : &pk_nam;
+        if (a) { q = a; while (*q == ' ') q++; }
+        if (!*q) { o = put(o, "err slotname 1..100 [ir] name"); goto done; }
+        if (!flash_ok) { o = put(o, "err flash not ready"); goto done; }
+        audio_dsp_pause(0);
+        int i = (int)fn - 1, e = slot_rename(pk->kind, i, q, sec);
+        scan_slots(pk);
+        if (e) { o = put(o, "err slotname "); o = put(o, e < 0 ? "-" : ""); o = fmt_u(o, (uint32_t)(e < 0 ? -e : e)); goto done; }
+        o = put(o, "ok renamed "); o = put(o, pk->kind == SLOT_KIND_IR ? "ir " : "");
+        o = put(o, slot_label(pk, i));
+        goto done;
+    }
+    if ((r = word(c, "save")) || (r = word(c, "delete"))) {   /* save N (the last upload) [keep] | delete N [ir] */
         int del = c[0] == 'd';
         float fn = 0;
         if (!parse_float(r, &fn) || fn < 1 || fn > SLOT_COUNT) { o = put(o, "err slot 1..100"); goto done; }
@@ -445,7 +471,7 @@ UI_COLD static void command(const char *c)
         if (e) { o = put(o, del ? "err delete " : "err save "); o = put(o, e < 0 ? "-" : ""); o = fmt_u(o, (uint32_t)(e < 0 ? -e : e)); goto done; }
         o = put(o, del ? "ok deleted " : "ok saved "); o = put(o, pk->kind == SLOT_KIND_IR ? "ir " : "");
         o = put(o, slot_label(pk, i));
-        if (!del) *pk->sel = (float)(M_SLOT0 + i);
+        if (!del && !word(q + (*q == ' '), "keep")) *pk->sel = (float)(M_SLOT0 + i);   /* (build 139: 'keep': not selected) */
         goto done;
     }
     if ((r = word(c, "perf"))) {                           /* perf | perf bench [n] (settings: fb_mem, dly_mem, lcd_dma, lcd_diff) */

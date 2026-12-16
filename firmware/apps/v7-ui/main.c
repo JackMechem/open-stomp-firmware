@@ -131,7 +131,7 @@ static volatile float rev_kv[5][4] = {{0.5f, 0.6f, 0.3f}, {0.5f, 20, 0.5f, 0.35f
 static uint8_t rx_buf[UPLOAD_MAX] OCRAM_BUF;             /* uploads; also slot loads */
 static uint8_t usb_nam_image[NAM_IMAGE_MAX] OCRAM_BUF;
 static uint8_t usb_ir_image[IR_IMAGE_MAX] OCRAM_BUF;
-static struct { int active; uint32_t len, got, crc, last_ms; int ble; uint32_t dw; int fx; } up;   /* fx: v77 fxput */   /* ble: the data comes through the tunnel (v48); dw: v67 datawrite, its offset + 1 */
+static struct { int active; uint32_t len, got, crc, last_ms; int ble; uint32_t dw; int fx; int keep; } up;   /* fx: v77 fxput; keep: build 139 'upload .. keep' */   /* ble: the data comes through the tunnel (v48); dw: v67 datawrite, its offset + 1 */
 static int data_restored;                                 /* v67: after a datawrite: settings are no longer saved (restart) */
 static int out_ble;                                         /* v48: the command running came through the tunnel */
 /* v49b: the status line over Bluetooth: only the fields that changed since the last one sent ("t=" always). The Manager
@@ -3043,7 +3043,7 @@ __attribute__((noinline)) static const char *accept_upload(void)
     for (int i = 0; i < 47 && h[24 + i]; i++) *o++ = (char)h[24 + i];
     *o = 0;
     last_upload = pk;
-    *pk->sel = (float)M_USB;                              /* select it; the main loop loads it */
+    if (!up.keep) *pk->sel = (float)M_USB;                /* select it; the main loop loads it (build 139: not for 'keep') */
     return 0;
 }
 

@@ -3642,6 +3642,35 @@ if "command" in sym and "accept_upload" in sym:
           and (am_, ac_) == (1.0, 3.0), f"{pl_} {om_} {oc_} {pc_} {nm_} {nc_} {a2_} {a3_} {am_} {ac_}")
     cmd(f"preset_delete {new_ + 1}")
     wf(sym["s_def_amp"], 0.0); wf(sym["s_def_cab"], 0.0); wf(sym["amp_mode"], 0.0); wf(sym["cab_len"], 0.0)
+    # build 139: 'slotname 7 <name>' renames slot 7 in place: only its first 4 KB sector is rewritten, so the model
+    # and the fitted filter in its last sector stay; an empty slot, a bad number or no name: an error, nothing written
+    before7 = bytes(flash[S7:S7 + 0x4000])
+    st["ops"].clear()
+    rn1 = reply("slotname 7 Renamed Amp | Crunch")
+    ops_rn = list(st["ops"])
+    lab7 = label(pk_nam, 6)
+    st["ops"].clear()
+    rn2 = reply("slotname 8 Nothing Here"); rn3 = reply("slotname 7 ir Nope"); rn4 = reply("slotname 101 X"); rn5 = reply("slotname 7")
+    check("app (build 139): 'slotname 7 <name>' renames slot 7 in place (first sector only: the model and its fitted "
+          "filter stay); an empty slot, IR slot 7 (empty), slot 101 and no name are refused, nothing written",
+          lab7 == "7 Renamed Amp | Crunch"
+          and ops_rn and all(S7 <= a_ and a_ + n_ <= S7 + 0x1000 for _, a_, n_, _w in ops_rn)
+          and bytes(flash[S7 + 72:S7 + 0x4000]) == before7[72:] and bytes(flash[S7:S7 + 24]) == before7[:24]
+          and bytes(flash[S7 + 24:S7 + 72]).rstrip(b"\0") == b"Renamed Amp | Crunch"
+          and not st["ops"] and label(pk_nam, 7) == "8 (empty)" and label(pk_nam, 6) == lab7,
+          f"{rn1} {lab7!r} {ops_rn} {rn2} {rn3} {rn4} {rn5} {st['ops']}")
+    # build 139: 'upload .. keep' and 'save N keep' leave the Amp's pick alone; without keep they select, as before
+    wf(sym["amp_model"], 6.0)
+    wr(up + 32, 1); k1 = upload(img2); p1 = fl(sym["amp_model"]); wr(up + 32, 0)
+    cmd("save 9 keep"); p2 = fl(sym["amp_model"])
+    k3 = upload(img2); p3 = fl(sym["amp_model"])
+    cmd("save 10"); p4 = fl(sym["amp_model"])
+    check("app (build 139): 'upload .. keep' and 'save 9 keep' keep the Amp's model (slot 7); a plain upload selects "
+          "the USB entry and a plain 'save 10' slot 10, as before",
+          (k1, p1, p2, k3, p3, p4) == ("", 6.0, 6.0, "", 100.0, 9.0), f"{k1!r} {p1} {p2} {k3!r} {p3} {p4}")
+    cmd(f"upload {len(img2)} 5 keep"); kp1 = rd(up + 32); cmd(f"upload {len(img2)} 5"); kp2 = rd(up + 32); wr(up, 0)
+    check("app (build 139): the 'upload' command takes 'keep' after the CRC", (kp1, kp2) == (1, 0), f"{kp1} {kp2}")
+    cmd("delete 9"); cmd("delete 10"); wf(sym["amp_model"], 6.0)
     cmd("delete 7"); call("amp_sync")
 
     diff = [i for i in range(0, 0x1000000, 0x1000) if flash[i:i + 0x1000] != FLASH0[i:i + 0x1000]]
