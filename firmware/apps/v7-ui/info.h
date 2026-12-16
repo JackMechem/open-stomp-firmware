@@ -29,7 +29,8 @@ static int info_line(int i, char *l, char *v)
     case 2:
         put(l, "Battery");
         if (ps->pct < 0) { put(o, "measuring..."); return UI_INFO_DIM; }
-        o = fmt_u(o, (uint32_t)ps->pct); o = put(o, "%   "); o = fmt_fix(o, ps->mv / 10, 2); put(o, " V");
+        o = fmt_u(o, (uint32_t)ps->pct); o = put(o, "%   ");
+        o = fmt_fix(o, (s_bat_exact > 0.5f ? ps->mv_fine : ps->mv) / 10, 2); put(o, " V");   /* (build 130) */
         return ps->pct <= 10 && !ps->charging ? UI_INFO_WARN : UI_INFO_TEXT;
     case 3: put(l, "Charging"); put(o, ps->charging ? "Yes" : ps->paused ? "Paused (computer)" : "No");
         return ps->charging ? UI_INFO_GOOD : ps->paused ? UI_INFO_WARN : UI_INFO_DIM;

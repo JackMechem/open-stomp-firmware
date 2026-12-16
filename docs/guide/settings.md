@@ -325,6 +325,11 @@ More in [USB audio interface](midi-bluetooth-usb.md#usb-audio-interface) and
   charges from it (an older port or an unpowered hub may not give enough current). Charging starts about 3 s after USB power comes.
 - **Low Battery Warning** [10%]: Off, 5%, 10%, 20%. At that level (and not charging) the pedal shows **Battery low:
   N%**, and again every 5 minutes while the battery stays low.
+- **Exact Battery Level** [On]: on battery, the level is worked out from the battery's full-resolution reading every
+  3 s, so it holds steady and goes down about 1 % at a time as the battery runs down. Off: as the stock firmware, whose
+  coarser reading moves in steps of about 5 % (the level shown walks toward each one 1 % every 3 s, and near a step's
+  edge it can go down and back up). Either way, while charging the level only creeps up (charging makes the battery
+  read high), and for 2 minutes after charging it doesn't rise.
 
 **Startup**
 

@@ -1,7 +1,8 @@
 /* Battery level, USB power and the charger, following stock (analysis/charging_report.md,
  * analysis/battery.md):
  *   battery: ADC1 IN2, 8-bit samples averaged, stock's level table (include/battery.h); the level shown
- *            starts at the first full average, then moves 1 % toward the measured level every 3 s; while
+ *            starts at the first full average, then moves 1 % toward the measured level every 3 s (build 130: by
+ *            default, on battery, the 12-bit average's level every 3 s instead: power_set_exact); while
  *            charging (which reads high) it only rises, by at most 1 % a minute.
  *   USB power: USB1 VBUS_VALID (USB_ANALOG), or a computer on the port.
  *   charger: GPIO2_15, an output the boot program leaves high; low = charging. Low only when USB power
@@ -27,4 +28,7 @@ struct power_status {
 /* Call at 100 Hz. host: a computer is connected; allow_host: charge while one is. */
 void power_set_bat_ch(unsigned ch);  /* v61b: the battery's ADC1 input (default IN2; the Tiny Stomp: IN7) */
 void power_update(uint32_t ms, int host, int allow_host);
+/* build 130: 1 (default): on battery the level shown is the 12-bit average's, every 3 s; 0: stock's (8-bit samples, the
+ * level shown moving 1 % every 3 s toward theirs) */
+void power_set_exact(int on);
 const struct power_status *power_get(void);
