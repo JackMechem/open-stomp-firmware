@@ -3057,6 +3057,7 @@ void ui_set_prefs(const struct ui_prefs *p)
     for (unsigned i = 0; i < sizeof PF; i++) if (a[i] != b[i]) { PF = *p; need_full = 1; break; }
     if (!PF.scene && (on_preset == 2 || on_preset == 3)) on_preset = 1;        /* (the scenes went away) */
     if (!MICON() && on_preset == 5) on_preset = 1;                             /* (v62: the menu icon went away) */
+    if (!PF.perf && on_preset == 6) on_preset = 1;                             /* (#79: the Performance Home went away) */
 }
 int ui_step_preset(int dir) { return step_preset(dir); }
 void ui_power(const struct ui_power *p) { pw = *p; }
