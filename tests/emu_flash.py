@@ -2771,6 +2771,11 @@ if "command" in sym and "accept_upload" in sym:
           and ed3 == 1 and q3.startswith("err fsmap") and q4 == "ok fsmap clear" and q5 == q0 and q6.startswith("?")
           and fs1 != fs2,
           f"{q0!r} {q1!r} {q2!r} {ed3} {q3!r} {q4!r} {q5!r} {q6!r}")
+    # build 139: the second Amp's model and the second Cab's IR, as the first's
+    r1 = reply("fsmap set l amp2_model 0 1"); r2 = reply("fsmap set l cab2_ir 2 3"); r3 = reply("fsmap")
+    reply("fsmap clear l")
+    check("app (build 139): a Per Preset footswitch can flip the second Amp's model and the second Cab's IR",
+          r1 == "ok fsmap set" and r2 == "ok fsmap set" and r3.startswith("fsmap l=cab2_ir,2.000,3.000"), f"{r1!r} {r2!r} {r3!r}")
     reply("chain gate,amp,rev2")
     # a copy's type: its knobs go to that type's defaults; presets keep the copies, their types and knobs
     call("chain_add", 6, 0); call("chain_add", 6, 0)                              # Delay, Delay 2

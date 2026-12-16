@@ -20,7 +20,8 @@ New features come out first in betas: pre-releases like `1.1.0-beta.1`, for tryi
   slower), so the overload guard won't let two Native Amps on together; a Native and a Fitted Filter Amp, or two
   Fitted Filters, fit.
 - **Amps and Cabs in the Split's rows** (build 139): any block but the Gate can go in row A or B now, so two amps can
-  play side by side (`row_amp`, `row_cab`, `row_amp2`, `row_cab2`).
+  play side by side (`row_amp`, `row_cab`, `row_amp2`, `row_cab2`). A Per Preset footswitch can flip the second
+  Amp's model or the second Cab's IR, as the first's.
 - `slotname N [ir] <name>` (build 139): renames a NAM or IR slot in place. Only the slot's first 4 KB is rewritten,
   so the model, the IR and a model's fitted filter stay as they are, and nothing reloads. The Manager's Models & IRs
   page uses it.
