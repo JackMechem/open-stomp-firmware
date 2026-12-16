@@ -174,6 +174,7 @@ void ble_power(int on, uint32_t ms)
     }
 }
 int ble_state(void) { return ble_s == BLE_READY && linked ? BLE_LINKED : ble_s; }
+volatile uint32_t ble_syncs;
 int ble_host(void) { return host && ble_state() == BLE_LINKED; }
 
 static void setup(uint32_t ms)               /* stock FUN_0000b894: 0xFF, the names, the DAC on, 0xFE */
@@ -237,6 +238,7 @@ static void frame_in(void)
     if (fr[3] == 0x09) {     /* v50b: sync: 0A <the next seq>, behind all queued: where numbering stands (no guessing 0) */
         uint8_t m[8] = {0xF0, 0x7D, 'O', 'S', 0x0A, 0, 0x01, 0xF7};   /* (build 133: 01, 0B taken) */
         host = 1;
+        ble_syncs++;
         hist_feed();
         m[5] = (uint8_t)(h_snd & 127u);
         put(m, 8);

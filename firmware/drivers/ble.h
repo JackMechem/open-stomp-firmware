@@ -24,6 +24,8 @@ void ble_send(const uint8_t *p, int n);      /* MIDI bytes out, while a device i
  * through it since connecting. ble_read_line / ble_read_raw read its bytes as usb_read_line / usb_read_raw do; ble_text
  * sends text (0: not linked, or no room within 50 ms); ble_room: bytes free to send (the status line waits for it). */
 int ble_host(void);
+extern volatile uint32_t ble_syncs;          /* build 134: syncs (09) taken: each a host starting afresh (a Manager
+                                                started again on a link still up: the pedal saw no new connection) */
 int ble_read_line(char *buf, int cap);
 int ble_read_raw(uint8_t *buf, int cap);
 int ble_text(const char *s);

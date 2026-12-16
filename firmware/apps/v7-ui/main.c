@@ -218,8 +218,11 @@ static char *ble_cpyc(char *o, const char *end, const char *t, int n, int kl)
 static int ble_full_due;                                   /* build 133: the host lost text (08): a whole line next */
 __attribute__((noinline, used)) static void ble_status(const char *line, uint32_t ms)
 {
-    static uint32_t full_at, live_at, slow_at, lost_seen;
+    static uint32_t full_at, live_at, slow_at, lost_seen, syncs_seen;
     if (ble_st.lost != lost_seen) { lost_seen = ble_st.lost; ble_full_due = 1; }
+    if (ble_syncs != syncs_seen) { syncs_seen = ble_syncs; ble_full_due = 1; }   /* build 134: a Manager starting
+                                                              again on a link still up has nothing yet: whole (it got
+                                                              only changes, up to 5 min) */
     int full = ble_fresh || ble_full_due || ms - full_at >= 300000u;   /* (build 133: 5 min, was 30 s: the link
                                                               now loses nothing it isn't asked for again, and a whole
                                                               line is ~3 KB: 1-2 s that a preset change waited behind) */

@@ -2272,6 +2272,8 @@ if "command" in sym and "accept_upload" in sym:
     wr(sym["ble_st"] + 32, rd(sym["ble_st"] + 32) + 1)                                   # an 08 sent
     st4 = ble_stat(b"t=302.0 dsp=42.0 gate=0.000 nam=Fuzz ble_tx=40\r\n", 306000)
     st5 = ble_stat(b"t=303.0 dsp=42.0 gate=0.000 nam=Fuzz ble_tx=40\r\n", 307000)
+    ble_feed(os_frame(9, b"")); drain(); ble_all(3000); drain()                          # build 134: a sync (09)
+    st6 = ble_stat(b"t=304.0 dsp=42.0 gate=0.000 nam=Fuzz ble_tx=40\r\n", 308000)
     # a long line (~4.2 KB, past the old 2560-byte buffers): whole, then only its last field when that changes
     SLB = BUF2 + 0x3000
     def ble_stat_big(line, ms_):
@@ -2283,14 +2285,15 @@ if "command" in sym and "accept_upload" in sym:
     bg2 = ble_stat_big(big(b"1.000000"), 40200)
     check("app: Bluetooth status (build 131): whole first (full=1); a change of state at once, DSP once a second, "
           "diagnostics every 10 s; a 4.2 KB line whole, then only its last field. Build 133: numbers without trailing "
-          "zeros; whole again after 5 min (not 30 s), and after an 08",
+          "zeros; whole again after 5 min (not 30 s), and after an 08; build 134: after a sync",
           st0 == b"t=0.5 full=1 pos=-1 k=0.35 v=1.2.0 w=10 d=95 e=1. f=A.0 g=-0.5\r\n"
           and st1 == b"t=1.0 full=1 dsp=40 gate=1 nam=Fuzz ble_tx=10 tun_note=E2\r\n" and st2 == b"t=1.2 gate=0\r\n"
           and st2b == b"" and st2c == b"t=2.0 dsp=42\r\n" and st2d == b"t=11.0 ble_tx=40\r\n" and st3a == b"t=31.0\r\n"
           and st3 == b"t=301.0 full=1 dsp=42 gate=0 nam=Fuzz ble_tx=40\r\n"
           and st4 == b"t=302.0 full=1 dsp=42 gate=0 nam=Fuzz ble_tx=40\r\n" and st5 == b"t=303.0\r\n"
+          and st6 == b"t=304.0 full=1 dsp=42 gate=0 nam=Fuzz ble_tx=40\r\n"
           and bg1 == big(b"0").replace(b"0.000000", b"0").replace(b"t=40.0 ", b"t=40.0 full=1 ") and bg2 == b"t=40.0 k299=1\r\n",
-          f"{st0} {st1} {st2} {st2b} {st2c} {st2d} {st3a} {st3} {st4} {st5} {len(bg1)} {bg2[:80]}")
+          f"{st0} {st1} {st2} {st2b} {st2c} {st2d} {st3a} {st3} {st4} {st5} {st6} {len(bg1)} {bg2[:80]}")
     # v50: a resend: 07 <seq> from the host sends the kept frames again from there, in order; one no longer kept: 08
     top = rd(sym["h_top"])
     ble_feed(os_frame(7, bytes([(top - 2) & 127]))); tx.clear(); ble_all(3000)
