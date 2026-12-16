@@ -369,9 +369,18 @@ def screens(elf, nam):
         p.tick()
         out[name] = p.png()
 
+    def perf():                                             # #79: the Performance Home, the knob hidden
+        p.call("ui_home_button"); p.call("ui_home_button")
+        p.tick()
+
+    def home():                                             # the chain view: its strip pressed (as a player opens it)
+        perf()
+        p.ui(press=1); p.ui(turn=30); p.ui(press=1)
+        p.tick()
+
     def load(n):
         p.cmd(f"preset {n}")
-        p.call("ui_home_button")
+        home()
         p.ui(turn=-30)                                      # (the preset's name selected, as after loading it)
 
     def page(b):                                            # a block's page, as pressing it on Home opens it
@@ -379,11 +388,11 @@ def screens(elf, nam):
         p.call("ui_select", b)
         p.ui(press=1)
 
-    def home():
-        p.call("ui_home_button")
-        p.tick()
-
     presets(p)
+
+    # #79: the Performance Home, its knob on the chain strip
+    p.cmd("preset 4"); perf(); shot("home-performance")
+    p.ui(press=1); p.ui(turn=30); shot("home-performance-chain")
 
     # Home: a free chain, a fixed one, and moving around
     load(4)
@@ -520,6 +529,7 @@ def screens(elf, nam):
         p.cmd(f"{k} {v}")
     p.cmd("preset_save 12 Wide Delays")
     p.dsp = None
+    p.cmd("preset 12"); perf(); shot("home-performance-split")
     load(12); p.call("ui_select", SPLIT); shot("home-split-tile")
     p.ui(press=1); shot("home-split-view")
     p.ui(turn=-2); p.ui(press=1); shot("split-page")
@@ -537,7 +547,7 @@ def screens(elf, nam):
     # the Tiny Stomp: its menu instead of the buttons
     t = Pedal(elf, nam, tiny=True)
     presets(t)
-    t.cmd("preset 4"); t.call("ui_home_button"); t.ui(turn=-30)
+    t.cmd("preset 4"); t.call("ui_home_button"); t.call("ui_home_button"); t.ui(press=1); t.ui(turn=-30)
     t.tick(); out["tiny-home"] = t.png()
     t.ui(press=1)
     t.tick(); out["tiny-menu"] = t.png()

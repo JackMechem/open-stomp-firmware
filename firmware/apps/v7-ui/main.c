@@ -1597,6 +1597,9 @@ static volatile float s_list_hold = 0;
 /* Home's scene boxes (v43): 0 always (the knob can reach them to make scenes), 1 only when the preset has scenes, one
  * is in use or the footswitches are on scenes */
 static volatile float s_show_scn = 0;
+/* #79: Home: 0 the Performance Home (the preset big, the chain as a strip: its button opens the chain view), 1 the
+ * chain (as before); the chain's tiles: 0 the blocks' icons, 1 their names (as before) */
+static volatile float s_home = 0, s_tile_names = 0;
 /* Audio */
 static volatile float s_in_trim = 0, s_ovl = 1, s_monitor = 1, s_ovl_warn = 1;
 static volatile float s_out_stereo = 1;                    /* build 77: Settings > Audio > Output: 0 Mono, 1 Stereo
@@ -1655,6 +1658,8 @@ LABELS(lab_list_rows, "Press opens the list", "Hold opens the list")
 LABELS(lab_ko_menu, "Icon and hold", "Icon on Home", "Hold on Home")
 LABELS(lab_ko_fs, "As on Home", "Left: back, right: Home", "Left: back, right: press")
 LABELS(lab_show_scn, "Always", "When the preset has them")
+LABELS(lab_home, "Performance", "Chain")
+LABELS(lab_tile_lab, "Icons", "Names")
 LABELS(lab_lcd_whole, "Faster", "Whole frames")
 LABELS(lab_loop_keep, "On its page only", "Until switched off")   /* v52b */
 LABELS(lab_dr_via, "Drums", "Blocks only")
@@ -1792,7 +1797,7 @@ static const struct ui_param p_looper[] = {
     {"Half speed", &s_loop_half, 0, 1, 1, UI_ONOFF, 0, 0},
     {"Reverse", &s_loop_rev, 0, 1, 1, UI_ONOFF, 0, 0},
 };
-static const struct ui_block looper_page = {"Looper", &s_loop_on, p_looper, 12, RGB565(110, 220, 140), 0, 0, 0, UI_PANEL_LOOPER, 0};
+static const struct ui_block looper_page = {"Looper", &s_loop_on, p_looper, 12, RGB565(110, 220, 140), 0, 0, 0, UI_PANEL_LOOPER, 0, 0};
 static const struct ui_param p_drums[] = {
     {"Pattern", &s_dr_pat, 0, DRUMS_PATTERNS - 1, 1, UI_LIST, 0, lab_dr_pat},
     {"Tempo", &s_dr_bpm, 40, 240, 1, UI_LIST, 0, lab_bpm},
@@ -1800,7 +1805,7 @@ static const struct ui_param p_drums[] = {
     {"Tempo follows tap", &s_dr_tap, 0, 1, 1, UI_ONOFF, 0, 0},
     {"Start on opening", &s_dr_start, 0, 1, 1, UI_ONOFF, 0, 0},   /* (build 104: from Settings > Drums) */
 };
-static const struct ui_block drums_page = {"Drums", &s_dr_run, p_drums, 5, RGB565(250, 120, 190), 0, 0, 0, UI_PANEL_DRUMS, 0};
+static const struct ui_block drums_page = {"Drums", &s_dr_run, p_drums, 5, RGB565(250, 120, 190), 0, 0, 0, UI_PANEL_DRUMS, 0, 0};
 /* build 92 (#19): the Mixer: a page (Settings > Mixer, a button, the Tiny Stomp's menu) of the levels that are not the
  * master knob's, each with a meter (Level meters on: mixer_mtr). This preset is a preset key, the rest settings; the
  * others stay in their own groups too. */
@@ -1813,7 +1818,7 @@ static const struct ui_param p_mixer[] = {
     {"Level meters", &s_meters, 0, 1, 1, UI_ONOFF, 0, 0},
 };
 static const int8_t mixer_mtr[] = {UI_MTR_OUT, UI_MTR_OUT, UI_MTR_PLAY, UI_MTR_LOOP, UI_MTR_DRUMS, -1};
-static const struct ui_block mixer_page = {"Mixer", 0, p_mixer, 6, 0, 0, 0, 0, 0, 0};
+static const struct ui_block mixer_page = {"Mixer", 0, p_mixer, 6, 0, 0, 0, 0, 0, 0, 0};
 /* v55: Settings > MIDI CCs: MIDI learn, Learn into, then the assignments (ccmap.h fills them in) */
 static volatile float s_cc_into = 0;
 LABELS(lab_cc_into, "Global", "This preset")
@@ -2101,12 +2106,14 @@ static const struct ui_param g_look[] = {
     HEAD("Look"), {"Theme", &set_theme, 0, UI_THEMES, 1, UI_LIST, 0, theme_label}, LST("Preset Name Size", &s_name_size, 2, lab_name_size),
     LST("Edited Mark", &s_edited_word, 1, lab_edited), LST("Chain Tiles Show", &s_tiles, 2, lab_tiles),
     LST("Scenes on Home", &s_show_scn, 1, lab_show_scn), SW("Level Meters", &s_meters),
+    LST("Home Screen", &s_home, 1, lab_home), LST("Tile Labels", &s_tile_names, 1, lab_tile_lab),   /* #79 */
     HEAD("Top Bar"), SW("DSP Load", &s_dsp), LST("Battery", &s_battery, 3, lab_battery), SW("Footswitch Bar", &s_bar),
     HEAD("Messages"), LST("Message Time", &s_msg, 3, lab_msg),
 };
 static const char *const h_look[] = {
     0, "Colour theme. Previews as you turn.", "The preset name on Home.", "How an edited preset is marked.",
     "What the chain tiles show.", "The scene boxes by the preset name.", "Level meters on Home, pages, the Mixer.",
+    "The preset big, or the chain.", "Blocks on the chain as icons or names.",
     0, "The DSP load at the top.", "The battery at the top.", "Home's footswitch bar.",
     0, "How long messages stay.",
 };
@@ -2428,6 +2435,7 @@ static const struct { const char *key; volatile float *v; float lo, hi; } skeys[
     PDK(1) PDK(2) PDK(3) PDK(4) PDK(5) PDK(6) PDK(7) PDK(8)   /* build 124 (#66): the pedals (pedals.h) */
     {"loop_stop", &s_loop_stop, 0, 2}, {"loop_sync", &s_loop_sync, 0, 1}, {"loop_auto", &s_loop_auto, 0, 1},   /* build 140 */
     {"loop_decay", &s_loop_decay, 0, 4}, {"loop_undo", &s_loop_undo, 0, 1},
+    {"home_view", &s_home, 0, 1}, {"tile_names", &s_tile_names, 0, 1},   /* #79 */
 };
 
 /* theme colours: RGB888 <-> the panel's RGB565 */
@@ -2557,6 +2565,7 @@ __attribute__((noipa)) static void prefs_apply(void)       /* every main-loop pa
                            || scenes_in_preset() ? scene_cur + 1 : 0),
         .fs_mode = (uint8_t)(sidx(&s_fs_mode) + 1), .list_hold = s_list_hold > 0.5f, .fs_tag_bg = fs_tag_rgb(),
         .edited_word = s_edited_word > 0.5f,
+        .perf = s_home < 0.5f, .names = s_tile_names > 0.5f,   /* #79 */
         .knob_only = (uint8_t)(tiny ? UI_KO_ON | (sidx(&s_ko_menu) != 2 ? UI_KO_ICON : 0) | (sidx(&s_ko_menu) != 1 ? UI_KO_HOLD : 0)
                                     : 0),          /* v62: the Tiny Stomp */
     };
