@@ -226,6 +226,15 @@ static int tq_cur = -1;                          /* the queue whose line is bein
                                                     256: ~85 ms at 3 KB/s, while later lines join the waiting frame */
 static uint8_t hist[HN][HMAX] SDRAM_IO, hlen[HN] SDRAM_IO;
 static uint32_t h_top, h_snd, h_new;            /* h_new: the first frame never sent (a resend moves h_snd back, not it) */
+/* build 137: the module passes on ~1.3-1.8 KB/s over BLE (it depends on the connection) and takes more from the UART;
+ * what it can't send yet waits in a buffer of ~1 KB, and past that, new bytes overwrite packets still waiting (seen:
+ * a sync answer carrying text sent 15 frames later; every sync answer at 2 KB/s, none at 1 KB/s). So a host that says
+ * so (09 01) confirms what it has (0E <the next seq it expects>), and at most WIN frames go out unconfirmed. No 0E
+ * for ACK_WAIT ms: on anyway (a host gone quiet doesn't stop the pedal; what's lost is asked for again). */
+#define WIN 6u
+#define ACK_WAIT 1000u
+static uint32_t h_ack, ack_ms, now_ms;           /* h_ack: frames before it confirmed; now_ms: ble_midi's clock */
+static int acks;                                 /* the host confirms frames (its sync said so) */
 static int32_t resend = -1;                      /* a host's 07 <seq>, until handled */
 /* build 133 (#70): a host's 0B <seq>s: just that frame again (07 sends it and everything after it: with ~5 % of frames
  * damaged over BlueZ, most of the link went on frames the host already had). The host knows it may ask so from the
@@ -260,9 +269,17 @@ static void frame_in(void)
         hist_feed();
         return;
     }
+    if (fr[3] == 0x0E) {                                    /* build 137: 0E <the next seq the host expects> */
+        if (fr_n >= 5) {
+            uint32_t d = (h_snd - fr[4]) & 127u;
+            if (d <= h_snd - h_ack) { h_ack = h_snd - d; ack_ms = now_ms; }   /* (not back, not ahead of what went) */
+            hist_feed();
+        }
+        return;
+    }
     if (fr[3] == 0x09) {     /* v50b: sync: 0A <the next seq>, behind all queued: where numbering stands (no guessing 0) */
-        uint8_t m[9], p[2] = {0, 0x07};     /* (flags: 01 0B taken, build 133; 02 0C taken, build 135; 04 control
-                                               messages checked, build 136) */
+        uint8_t m[9], p[2] = {0, 0x0F};     /* (flags: 01 0B taken, build 133; 02 0C taken, build 135; 04 control
+                                               messages checked, build 136; 08 frames confirmed (0E), build 137) */
         host = 1;
         ble_syncs++;
         in_seq = 0;                                         /* (the host's 0C frames count from 0 after a sync) */
@@ -272,6 +289,8 @@ static void frame_in(void)
         h_top = h_new = h_snd;
         for (int q = 0; q < TQN; q++) tq_t[q] = tq_h[q];
         tq_cur = -1; resend = -1; one_n = 0;
+        acks = fr_n >= 5 && (fr[4] & 1u);                  /* build 137: 09 01: the host confirms frames */
+        h_ack = h_snd; ack_ms = now_ms;
         p[0] = (uint8_t)(h_snd & 127u);
         put(m, ctl_msg(m, 0x0A, p, 2));
         return;
@@ -362,17 +381,25 @@ __attribute__((noinline, used)) static void hist_feed(void)   /* frames to the U
     }
     if (resend >= 0) {
         uint32_t d = (h_top - (uint32_t)resend) & 127u, c = h_top - d;   /* c: the latest frame with that seq */
-        if (d >= 1u && d <= HN && d <= h_top) { if (c < h_snd) { ble_st.resent += h_snd - c; h_snd = c; } }
+        if (d >= 1u && d <= HN && d <= h_top) {
+            if (c < h_snd) { ble_st.resent += h_snd - c; h_snd = c; }
+            if ((int32_t)(h_ack - h_snd) > 0) h_ack = h_snd;   /* (build 137: what goes again counts as unconfirmed) */
+        }
         else if (d != 0u) {                                               /* gone: tell the host where to go on: */
             uint32_t from = d <= h_top && h_top - HN < h_snd ? h_top - HN : h_snd;   /* (v51: the oldest still kept,
                                                                                          not past them) */
             uint8_t m[8], p = (uint8_t)(from & 127u);
             if (tx_free() >= 8u) { put(m, ctl_msg(m, 0x08, &p, 1)); ble_st.lost++; } else return;
             if (from != h_snd) { ble_st.resent += h_snd - from; h_snd = from; }
+            if ((int32_t)(h_ack - h_snd) > 0) h_ack = h_snd;
         }
         resend = -1;
     }
-    while (h_snd != h_top && (sizeof tx_ring - 1u - tx_free()) + hlen[h_snd % HN] <= TXQ) {
+    if (acks && h_snd - h_ack >= WIN && now_ms - ack_ms >= ACK_WAIT) {   /* build 137: no 0E for a while: on */
+        h_ack = h_snd; ack_ms = now_ms; ble_st.ack_late++;
+    }
+    while (h_snd != h_top && (sizeof tx_ring - 1u - tx_free()) + hlen[h_snd % HN] <= TXQ
+           && (!acks || h_snd - h_ack < WIN)) {
         uint32_t k = h_snd % HN;
         put(hist[k], hlen[k]);
         h_snd++;
@@ -476,7 +503,8 @@ static void line(void)
         host = 0;                                          /* (v51: a lost DISCONNECTED line: a new device isn't the host
                                                               until it speaks the tunnel) */
         sin_used = sin_credit = 0;
-        h_top = h_snd = h_new = 0;                         /* v50: seq from 0 */
+        h_top = h_snd = h_new = h_ack = 0;                 /* v50: seq from 0 */
+        acks = 0;
         resend = -1;
         one_n = 0;
         for (int q = 0; q < TQN; q++) tq_t[q] = tq_h[q];
@@ -490,6 +518,7 @@ static void line(void)
 
 int ble_midi(uint8_t p[4], uint32_t ms)
 {
+    now_ms = ms;
     stalled = 0;                                           /* (a new main-loop pass: waits may wait again) */
     pump();
     hist_feed();

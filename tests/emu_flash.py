@@ -2277,8 +2277,8 @@ if "command" in sym and "accept_upload" in sym:
     st5 = ble_stat(b"t=303.0 dsp=42.0 gate=0.000 nam=Fuzz ble_tx=40\r\n", 307000)
     ble_feed(os_frame(9, b"")); drain(); ble_all(3000); drain()                          # build 134: a sync (09)
     st6 = ble_stat(b"t=304.0 dsp=42.0 gate=0.000 nam=Fuzz ble_tx=40\r\n", 308000)
-    # a long line (~4.2 KB, past the old 2560-byte buffers): whole, then only its last field when that changes
     SLB = BUF2 + 0x3000
+    # a long line (~4.2 KB, past the old 2560-byte buffers): whole, then only its last field when that changes
     def ble_stat_big(line, ms_):
         mu.mem_write(SLB, line + b"\0"); tx.clear(); call("ble_status", SLB, ms_); drain()
         return b"".join(p_ for q_, p_ in text06(frames(bytes(tx))))
@@ -2382,8 +2382,8 @@ if "command" in sym and "accept_upload" in sym:
     ble_feed(os_frame(9, b"")); tx.clear(); ble_all(3000)
     sy = [(t_, p_) for h_, t_, p_ in frames(bytes(tx))]
     check("app: Bluetooth tunnel (v50b): 09 is answered 0A <the next seq> (then flags: 01 0B taken, 02 0C taken, "
-          "04 control messages checked; build 136: then the check byte)",
-          sy == [(0x0A, ckp(0x0A, [rd(sym["h_top"]) & 127, 7]))], f"{sy} {rd(sym['h_top'])}")
+          "04 control messages checked, 08 frames confirmed; build 136: then the check byte)",
+          sy == [(0x0A, ckp(0x0A, [rd(sym["h_top"]) & 127, 0x0F]))], f"{sy} {rd(sym['h_top'])}")
     # build 135: a sync drops what wasn't sent yet (for the host before it): the answer's seq is the next new frame
     mu.mem_write(LN2, b"old reply\r\n\0")
     for i in range(30): call("ble_text", LN2)               # (not drained: some framed, the rest queued)
@@ -2431,6 +2431,50 @@ if "command" in sym and "accept_upload" in sym:
     check("app: Bluetooth tunnel (build 133): 0B sends just that frame again; one not made yet: nothing; one gone: 08 "
           "<the oldest kept>", one_ == [((top - 4) & 127, b"one 2\r\n")] and none_ == []
           and gone_ == [(8, ckp(8, [(top - 110) & 127]))], f"{top} {one_} {none_} {gone_}")
+    # build 137: a sync while a whole line is going out at the real pace (a few bytes at a time): the answer whole
+    def trickle(nbytes):                                    # the interrupt sends nbytes; the main loop feeds frames
+        for _ in range(nbytes // 16):
+            wr(sym["tx_allow"], 16); wr(U5 + 0x18, rd(U5 + 0x18) | 1 << 23); call("LPUART5_IRQHandler")
+            call("hist_feed")
+    bigs = lambda t_: b"t=%d.0 " % t_ + b" ".join(b"k%03d=%d" % (i, i) for i in range(300)) + b"\r\n"
+    wr(sym["ble_fresh"], 1)
+    mu.mem_write(SLB, bigs(50) + b"\0"); tx.clear(); call("ble_status", SLB, 50000); trickle(800)
+    ble_feed(os_frame(9, b"")); call("ble_midi", PKB, 50001); trickle(64)
+    mu.mem_write(SLB, bigs(51) + b"\0"); call("ble_status", SLB, 51000); trickle(800); drain()
+    fs7 = frames(bytes(tx)); i7 = [i for i, f_ in enumerate(fs7) if f_[1] == 0x0A]
+    raw7 = bytes(tx); k7 = raw7.find(bytes([0xF0, 0x7D, 0x4F, 0x53, 0x0A]))
+    ans7 = raw7[k7:k7 + 9] if k7 >= 0 else b""
+    after7 = b"".join(p_ for q_, p_ in text06(fs7[i7[0] + 1:])) if i7 else b""
+    check("app: Bluetooth tunnel (build 137): a sync while a whole line goes out a few bytes at a time: the answer "
+          "whole (9 bytes, its check right), and the new whole line after it",
+          len(i7) == 1 and len(ans7) == 9 and ans7[8] == 0xF7 and ans7[7] == fl127(ans7[4:7])[1]
+          and after7.startswith(b"t=51.0 full=1 k000=0"), f"{i7} {ans7.hex(' ')} {after7[:40]}")
+    # build 137: 09 01: the host confirms frames (0E <the next seq it expects>); at most 6 go out unconfirmed; none
+    # confirmed for 1 s: 6 more; a plain 09 (a host that doesn't confirm): all, as before
+    ble_feed(os_frame(9, b"\x01")); tx.clear(); ble_all(60000)
+    sw = [p_ for h_, t_, p_ in frames(bytes(tx)) if t_ == 0x0A]
+    s0 = sw[0][0] if sw else 0
+    tx.clear()
+    for i in range(20):
+        mu.mem_write(LN2, b"w%02d " % i + b"x" * 54 + b"\r\n\0"); call("ble_text", LN2)
+    drain(); w1 = [q_ for q_, p_ in text06(frames(bytes(tx)))]
+    ble_feed(os_frame(14, bytes([(s0 + 3) & 127]))); tx.clear(); ble_all(60100); drain()
+    w2 = [q_ for q_, p_ in text06(frames(bytes(tx)))]
+    ble_feed(os_frame(14, bytes([(s0 + 1) & 127]))); tx.clear(); ble_all(60200); drain()   # (back: ignored)
+    w3 = [q_ for q_, p_ in text06(frames(bytes(tx)))]
+    late0 = rd(sym["ble_st"] + 44)
+    tx.clear(); ble_all(61200); drain()
+    w4 = [q_ for q_, p_ in text06(frames(bytes(tx)))]
+    late1 = rd(sym["ble_st"] + 44)
+    ble_feed(os_frame(9, b"")); tx.clear(); ble_all(61300)
+    for i in range(10):
+        mu.mem_write(LN2, b"v%02d " % i + b"x" * 54 + b"\r\n\0"); call("ble_text", LN2)
+    drain(); w5 = [q_ for q_, p_ in text06(frames(bytes(tx)))]
+    rng = lambda a_, n_: [(s0 + a_ + k) & 127 for k in range(n_)]
+    check("app: Bluetooth tunnel (build 137): a host that confirms (09 01): 6 frames out unconfirmed, 0E lets more go, "
+          "an older 0E changes nothing, none for 1 s: 6 more (counted); a plain 09: no limit",
+          sw and sw[0][1] == 0x0F and w1 == rng(0, 6) and w2 == rng(6, 3) and w3 == [] and w4 == rng(9, 6)
+          and late1 == late0 + 1 and len(w5) == 10, f"{sw} {w1} {w2} {w3} {w4} {late0} {late1} {len(w5)}")
     check("app: Bluetooth tunnel: binary bytes (all 256 values) come through whole; a credit when 256 are taken",
           got_raw == blob and len(cr) == 1 and cr[0][0] | cr[0][1] << 7 | cr[0][2] << 14 == 256
           and cr[0] == ckp(5, cr[0][:3]),

@@ -154,7 +154,7 @@ static const char *const ble_live_keys[] = {"t", "dsp", "lv", "lvb", "in", "in4"
                                                      "loop_pos_ms", 0};
 static const char *const ble_slow_keys[] = {"max", "late", "ovl", "ovl_gap", "ovl_cyc", "ovl_after",
     "ovl_starved", "starve", "err", "rate", "tun_us", "midi_rx", "midi_tx", "ble_rx", "ble_tx", "ble_msgs", "ble_err",
-    "ble_txdrop", "ble_resent", "ble_lost", "ble_bad_in", "ble_dup_in", "ble_ovr", "enc", "ui_ms_max", "pass_ms_max", "dma_ms_max", "cpu_send_ms_max", "px_dma",
+    "ble_txdrop", "ble_resent", "ble_lost", "ble_bad_in", "ble_dup_in", "ble_ack_late", "ble_ovr", "enc", "ui_ms_max", "pass_ms_max", "dma_ms_max", "cpu_send_ms_max", "px_dma",
     "px_cpu", "draw_waits", "draw_wait_ms_max", "lcd_dma", "lcd_diff", "lcd_whole", "dcache", "fb_mem", "dly_mem",
     "ua_rec", "ua_play", "ua_fifo", "ua_under", "ua_blocks", "ua_db", "bat_now", "bat_mv", "bat_adc", "bat_raw",
     "bat_mvf", "gpio2_20", "ir_skip", 0};
@@ -3803,6 +3803,7 @@ int main(void)
                 o = put(o, " ble_lost="); o = fmt_u(o, ble_st.lost);
                 o = put(o, " ble_bad_in="); o = fmt_u(o, ble_st.bad_in);   /* build 135 */
                 o = put(o, " ble_dup_in="); o = fmt_u(o, ble_st.dup_in);
+                o = put(o, " ble_ack_late="); o = fmt_u(o, ble_st.ack_late);
                 o = put(o, " ble_ovr="); o = fmt_u(o, ble_st.overruns);
                 o = put(o, ble_host() ? " ble_host=1" : " ble_host=0");   /* v48: the Manager over Bluetooth */
             }

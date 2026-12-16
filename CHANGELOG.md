@@ -110,7 +110,10 @@ New features come out first in betas: pre-releases like `1.1.0-beta.1`, for tryi
   again rather than run as something else, and a lost one is sent again. A Manager starting again on a connection
   that stayed up gets the whole status at once, and nothing meant for the one before. The pedal's short control messages
   (credits, sync answers, command answers) carry a check byte, so one spliced with another on the way is dropped
-  instead of read wrong.
+  instead of read wrong. What looked like radio damage was mostly the pedal's Bluetooth module: it sends about 1.5 KB/s
+  over the air, and when the pedal gave it more than that, it overwrote packets it hadn't sent yet (a whole status
+  line after a sync wiped out the sync's answer every time). A Manager that says so now confirms what it receives,
+  and the pedal keeps no more than 6 frames unconfirmed, so the module never gets more than it can hold.
   ([#70](https://github.com/JackMechem/open-stomp-firmware/issues/70))
 - **The battery level holds steady.** On battery it is now worked out from the full-resolution reading every 3 s
   and goes down about 1 % at a time. Before, the stock-style reading moved in steps of about 5 %, so near a step's

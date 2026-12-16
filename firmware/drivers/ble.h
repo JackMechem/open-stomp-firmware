@@ -8,9 +8,10 @@
 #include <stdint.h>
 
 enum { BLE_OFF, BLE_START, BLE_READY, BLE_LINKED };   /* off / setting the module up / waiting / a device connected */
-struct ble_stats { uint32_t rx, tx, overruns, errors, dropped, msgs, tx_drop, resent, lost, bad_in, dup_in; };
+struct ble_stats { uint32_t rx, tx, overruns, errors, dropped, msgs, tx_drop, resent, lost, bad_in, dup_in, ack_late; };
                                                 /* resent: frames sent again (v50), lost: asked for one no longer kept;
-                                                   build 135: bad_in: host frames damaged, dup_in: sent again */
+                                                   build 135: bad_in: host frames damaged, dup_in: sent again;
+                                                   build 137: ack_late: frames sent on without the host's 0E */
 extern struct ble_stats ble_st;
 
 void ble_set_power_pin(uint32_t port, uint32_t bit);   /* v61: the module's power pin, before ble_init (default GPIO2_10) */
