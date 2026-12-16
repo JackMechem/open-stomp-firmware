@@ -421,7 +421,8 @@ bug report. Normal use doesn't need this card.
   volume knob; the expression pedal.
 - **Audio and DSP**: the DSP load, overloads and levels.
 - **MIDI and USB Monitor**: the same page as **MIDI > MIDI Monitor**.
-- **Battery and Power**: the battery, charging and USB power.
+- **Battery and Power**: the battery (its level, and its **Voltage** to the millivolt: a load such as the amp or
+  Bluetooth shows as a small dip), charging and USB power.
 - **Crash Log**: the crash or hang the last start showed, if there was one (**No crash since the last start**).
 
 **Settings**

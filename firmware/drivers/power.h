@@ -15,6 +15,8 @@ struct power_status {
     int pct_now;              /* level of the latest average (what pct moves toward) */
     int mv;                   /* battery voltage of the latest average, from stock's table */
     int adc10;                /* latest average x10, 8-bit units (stock's scale) */
+    int raw10;                /* build 129: the same samples at the ADC's full 12 bits, averaged, x10 */
+    int mv_fine;              /* build 129: the battery voltage from raw10 (about 1 mV a step: sag under a load shows) */
     uint8_t vbus;             /* USB power present */
     uint8_t host;             /* a computer is connected (USB data) */
     uint8_t charging;         /* charger enabled (GPIO2_15 low) */

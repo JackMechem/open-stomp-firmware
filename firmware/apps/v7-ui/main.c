@@ -3775,6 +3775,8 @@ int main(void)
                 o = put(o, " bat_now="); o = fmt_u(o, (uint32_t)ps->pct_now);
                 o = put(o, " bat_mv="); o = fmt_u(o, (uint32_t)ps->mv);
                 o = put(o, " bat_adc="); o = fmt_fix(o, ps->adc10, 1);
+                o = put(o, " bat_raw="); o = fmt_fix(o, ps->raw10, 1);   /* build 129: 12 bits, x10 */
+                o = put(o, " bat_mvf="); o = fmt_u(o, (uint32_t)ps->mv_fine);
                 o = put(o, " vbus="); o = fmt_u(o, ps->vbus);
                 o = put(o, " host="); o = fmt_u(o, ps->host);
                 o = put(o, " charging="); o = fmt_u(o, ps->charging);

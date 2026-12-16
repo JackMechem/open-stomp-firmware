@@ -12,6 +12,9 @@ New features come out first in betas: pre-releases like `1.1.0-beta.1`, for tryi
 
 ### Added
 
+- **Settings > Info > Battery and Power: Voltage**, to the millivolt. The battery is now also read at the ADC's full 12
+  bits (the level keeps stock's 8-bit reading), so a load's small dip in voltage shows. Over USB, the status line has
+  `bat_raw` and `bat_mvf`.
 - **Expression pedals, several at once.** **Settings > Expression Pedal** lists your pedals (up to 8, all playing at
   once): the full Dual Stomp's built-in one, the Tiny Stomp's Exp / Ctrl jack, and any pedal or footswitch that sends
   MIDI over Bluetooth, USB or a MIDI interface. **Add a Pedal**, then move the pedal or press the footswitch: it

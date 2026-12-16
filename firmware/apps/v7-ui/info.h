@@ -59,6 +59,11 @@ static int info_line(int i, char *l, char *v)
     case 12: put(l, "Cab IR"); put_cut(o, pk_ir.loaded < 0 ? "None" : pk_ir.name); return UI_INFO_TEXT;
     case 13: put(l, "Theme"); put_cut(o, theme_now.name); return UI_INFO_TEXT;
     case 14: put(l, "Flash"); put(o, flash_ok ? "OK" : "Not available"); return flash_ok ? UI_INFO_GOOD : UI_INFO_WARN;
+    case 16:                                               /* build 129: to the mV (a load's sag shows) */
+        put(l, "Voltage");
+        if (ps->pct < 0) { put(o, "measuring..."); return UI_INFO_DIM; }
+        put(fmt_fix(o, ps->mv_fine, 3), " V");
+        return UI_INFO_TEXT;
     case 15: put(l, "Audio errors"); fmt_u(o, info_err); return info_err ? UI_INFO_WARN : UI_INFO_DIM;
     default: *l = 0; return UI_INFO_END;
     }

@@ -2904,6 +2904,15 @@ if "command" in sym and "accept_upload" in sym:
         for _ in range(n): call("exp_poll"); call("pd_poll")
     def sweep(pts, n=40):                                  # (tip, ring) points, held n polls each
         for t_, r_ in pts: jack(t_, r_, 1, n)
+    # build 129: the battery at the ADC's full 12 bits (raw10, mv_fine) beside stock's 8-bit average (adc10, mv):
+    # 3365 = 210.3 in 8 bits: 3.880 V in stock's steps, 3.886 V between them
+    call("power_set_bat_ch", 9); adcv[9] = 3365
+    for k_ in range(140): call("power_update", 900000 + 10 * k_, 0, 0)
+    pw_ = struct.unpack("<6i", bytes(mu.mem_read(call("power_get"), 24)))
+    call("power_set_bat_ch", 2)
+    check("app (build 129): the battery's 12-bit average (bat_raw 3365.0) and the voltage from it to the mV (3.886 V), "
+          "beside stock's 8-bit one (210.0, 3.880 V)", pw_[3] == 2100 and pw_[2] == 3880 and pw_[4] == 33650
+          and pw_[5] == 3886, f"{pw_}")
     lohi_dual = (rf(sym["s_exp_lo"]), rf(sym["s_exp_hi"]))
     pd_clear(); wr(sym["hw_model"], 3); wr(sym["tiny"], 1); wf(sym["s_exp_en"], 0.0); wf(sym["s_exp_wire"], 0.0)
     wf(sym["s_exp_cal"], 0.0); call("groups_order"); call("pd_poll")
