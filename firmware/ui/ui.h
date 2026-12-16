@@ -224,7 +224,9 @@ void ui_set_scene_go(void (*go)(int c));
 /* v45: the looper, for the footswitch bar: state 0 empty, 1 recording, 2 playing, 3 overdubbing, 4 stopped; after_dub:
  * a recording goes on as an overdub; pos: where it plays, 0..255 of the loop; secs: recorded so far / the loop's length.
  * v52, for the Looper page: max: the longest loop (s); tenths: secs to 0.1 s */
-struct ui_looper { uint8_t state, after_dub, pos; uint16_t secs, max, tenths; };
+/* build 140: state 5 = armed; peak: the loop's peaks (npeak of them, 0..255; NULL: none), peak_gen: they changed;
+ * flags: 1 reverse, 2 half speed, 4 stopping */
+struct ui_looper { uint8_t state, after_dub, pos; uint16_t secs, max, tenths; const uint8_t *peak; uint16_t npeak, peak_gen; uint8_t flags; };
 void ui_set_looper(const struct ui_looper *l);
 /* v51: the drum machine, for the status bar: run = playing; beat: the step playing is 1 the bar's first beat, 2 another
  * beat, 0 between; bpm its tempo. v52, for the Drums page's grid: pattern pat (steps of it, per_beat a beat), now: the

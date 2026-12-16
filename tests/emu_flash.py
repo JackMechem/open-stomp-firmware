@@ -1998,9 +1998,9 @@ if "command" in sym and "accept_upload" in sym:
     LPA = sym["LP"]
     lpf = lambda off: struct.unpack("<i", bytes(mu.mem_read(LPA + off, 4)))[0]   # (struct looper: looper.h)
     lstate, llen, lpos, lcur, llayer, lundo, lredo = (lambda: lpf(20)), (lambda: lpf(12)), (lambda: lpf(16)), \
-        (lambda: lpf(24)), (lambda: lpf(28)), (lambda: lpf(40)), (lambda: lpf(44))
+        (lambda: lpf(24)), (lambda: lpf(32)), (lambda: lpf(44)), (lambda: lpf(48))   # (build 140: + slots at 28)
     LIN, LOUT = sym["loop_in"], sym["loop_out"]
-    call("looper_init", LPA, sym["loop_mem"], sym["loop_mem"] + 2 * 0x6F0000, 0x6F0000, sym["loop_bk"], 0x10000)   # (as main)
+    call("looper_init", LPA, sym["loop_mem"], 2 * 0x637000, sym["loop_bk"], 0x10000, sym["loop_pre"])   # (as main)
     def lrun(blocks, x):                                   # the DSP interrupt's call, `blocks` of 32 samples of x
         mu.mem_write(LIN, struct.pack("<32f", *([x] * 32)))
         for _ in range(blocks):
@@ -2047,7 +2047,24 @@ if "command" in sym and "accept_upload" in sym:
         mu.hook_del(h)
     check("app: MIDI CC 60 rec / play, 61 stop, 63 clear; USB 'loop a' (record, play: 6400 samples), 'loop clear'",
           (m_rec, m_play, m_stop, m_clr) == (1, 2, 4, 0) and (u_st, u_len, u_clr) == (2, 6400, 0)
-          and "? loop a|b|undo|clear" in "".join(out), f"{(m_rec, m_play, m_stop, m_clr)} {(u_st, u_len, u_clr)} {''.join(out)!r}")
+          and "? loop a|b|undo|redo|clear|half|rev|wave" in "".join(out), f"{(m_rec, m_play, m_stop, m_clr)} {(u_st, u_len, u_clr)} {''.join(out)!r}")
+    # build 140: 'loop half' / 'loop rev' (on, off, or switch), 'loop wave' (240 peaks in hex); Sync to drums with
+    # the drums stopped: 'loop a' starts them and arms the recording for one bar later (a bar's count-in)
+    hk = [stub("usb_write", grab_write)]
+    out.clear(); cmd("loop half on"); cmd("loop rev"); h1 = "".join(out); hr = (rb_f("s_loop_half"), rb_f("s_loop_rev"))
+    cmd("loop half off"); cmd("loop rev off"); hr0 = (rb_f("s_loop_half"), rb_f("s_loop_rev"))
+    out.clear(); cmd("loop wave"); wv = "".join(out).strip()
+    wf_("s_loop_sync", 1.0); call("drums_set", 0, 0); call("prefs_apply")
+    cmd("loop a"); arm = (lstate(), rd(sym["dr_on"]), lpf(108), lpf(116)); bar = call("drums_bar_len", sym["DR"])
+    cmd("loop b"); canc = (lstate(), rd(sym["dr_on"]))
+    call("drums_set", 0, 0); wf_("s_loop_sync", 0.0); call("prefs_apply")
+    for h in hk:
+        mu.hook_del(h)
+    check("app (build 140): USB 'loop half' / 'loop rev'; 'loop wave' (240 peaks); Sync to drums, drums off: 'loop a' "
+          "starts them and arms the recording a bar later; 'loop b' cancels it",
+          h1.count("ok loop on") == 2 and hr == (1.0, 1.0) and hr0 == (0.0, 0.0) and wv.startswith("loopwave ")
+          and len(wv) == len("loopwave ") + 480 and arm == (5, 1, bar + 1, bar) and bar == 115200 and canc == (0, 1),
+          f"{h1!r} {hr} {hr0} {wv[:20]!r} {len(wv)} {arm} {bar} {canc}")
     call("prefs_apply")
     pfs = bytes(mu.mem_read(sym["PF"] + 11, 2)); ptag = mu.mem_read(sym["PF"] + 17, 1)[0]
     check("app: the UI gets Looper mode's jobs (UI_FS_LOOP_A / B) and the LOOPER tag (5)", pfs == bytes([17, 18]) and ptag == 4,
@@ -2627,6 +2644,26 @@ if "command" in sym and "accept_upload" in sym:
           and w1 > 0 and dr0 == 0 and dr == 1 and same and d4 == "err datawrite crc" and bytes(flash) == before_
           and all(x_ == "err datawrite range" for x_ in refused), f"{d1} {d2} {d3} {d4} {refused} {dr}")
     wr(sym["data_restored"], 0)
+    # build 140: a loop sent over USB (loopload <samples>, loopwrite <sample> <bytes> <crc> + the bytes, loopload done:
+    # the loop, stopped), read back as it plays (loopread <sample> <count>: base64)
+    smp = struct.pack("<20000h", *[(i_ * 37) % 20000 - 10000 for i_ in range(20000)])
+    l0 = reply("loopload 20000"); lws = []
+    for at_ in range(0, len(smp), 16384):
+        ch_ = smp[at_:at_ + 16384]
+        r_ = reply(f"loopwrite {at_ // 2} {len(ch_)} {zlib.crc32(ch_)}")
+        if r_ != "ready":
+            lws.append(r_); continue
+        mu.mem_write(sym["rx_buf"], ch_); wr(upa + 8, len(ch_))
+        e_ = call("accept_loopwrite"); wr(upa, 0)
+        lws.append(bytes(mu.mem_read(e_, 40)).split(b"\0")[0].decode())
+    l1 = reply("loopload done"); lst_ = (rd(sym["LP"] + 20), rd(sym["LP"] + 12))
+    rb_ = reply("loopread 100 2000").replace("\r\n", "")
+    back = base64.b64decode(rb_.split(" ", 3)[3]) if rb_.startswith("loopread 100 2000 ") else b""
+    bad_ = (reply("loopread 19999 2"), reply("loopwrite 0 2 0"))
+    check("app (build 140): a loop sent over USB in pieces becomes the loop (stopped); 'loopread' gives it back; reads "
+          "past its end, writes without a loopload: refused",
+          l0 == "ok loopload 20000" and lws == ["ok loopwrite"] * 3 and l1 == "ok loopload done" and lst_ == (4, 20000)
+          and back == smp[200:4200] and all(x_.startswith("err loop") for x_ in bad_), f"{l0} {lws} {l1} {lst_} {len(back)} {bad_}")
     # v69: long flash work counts as progress for the hang watch (flash_beat), and a hang / fault record never uses
     # the flash while the interrupted code is inside the flash driver (flash_busy): its commands would mix with those
     # in progress (a 1 MB flashcrc tripped the watch and corrupted its own read, 2026-12-10)

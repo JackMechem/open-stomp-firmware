@@ -12,6 +12,25 @@ New features come out first in betas: pre-releases like `1.1.0-beta.1`, for tryi
 
 ### Added
 
+- **Looper** (build 140):
+  - **A clean loop point**: a recording keeps the 20 ms before the press, and its end crossfades into what was played
+    before that: no click where the loop goes round.
+  - **Undo levels**: up to 8 (as many versions as fit: a 10 s loop holds 6 levels, the longest one); Looper page >
+    **Undo: Last layer only** goes back to one. USB `loop redo`.
+  - **Stop**: Immediate, Fade out (2 s) or End of loop.
+  - **Record starts: When you play**: armed (state `arm`), it starts recording as the input passes -30 dBFS, with
+    5 ms before it.
+  - **Sync to drums**: starts and ends a recording on a bar; with the drums stopped, a bar's count-in; the drums stop
+    and start with the loop.
+  - **Overdub decay**: 1, 2, 3 or 6 dB quieter a lap while overdubbing.
+  - **Half speed** and **Reverse** (Looper page; USB `loop half [on|off]`, `loop rev [on|off]`).
+  - **The waveform** on the Looper page (USB `loop wave`: 240 peaks; status `loop_wave=` counts its updates).
+  - **Loops over USB**: `loopread <sample> <count>` (base64 int16), `loopload <samples>`, `loopwrite <sample> <bytes>
+    <crc32>` + the bytes, `loopload done`: Open Stomp Manager's WAV save and load.
+  - Status: `loop_levels=<undo>/<redo>`, `loop_play=` (reverse 1, half speed 2, stopping 4); `loop_undo=` keeps its
+    meaning (bit 0 undo, bit 1 redo).
+  - Settings keys `loop_stop`, `loop_sync`, `loop_auto`, `loop_decay`, `loop_undo`.
+  - The loop is 0.09 s shorter at most (the ring takes its memory).
 - **Two Amps and two Cabs** (build 139): a Free chain can hold a second Amp and a second Cab, each with its own model
   or IR (its own NAM and IR engine), Engine, levels, cuts and Length: **Amp 2**, **Cab 2** on Home; preset keys
   `amp2`, `amp2_model`, `amp2_in`, `amp2_out`, `amp2_mode`, `cab2`, `cab2_ir`, `cab2_level`, `cab2_lcut`, `cab2_hcut`,

@@ -134,7 +134,7 @@ static volatile float rev_kv[5][4] = {{0.5f, 0.6f, 0.3f}, {0.5f, 20, 0.5f, 0.35f
 static uint8_t rx_buf[UPLOAD_MAX] SDRAM_BUF;             /* uploads; also slot loads */
 static uint8_t usb_nam_image[NAM_IMAGE_MAX] SDRAM_BUF;
 static uint8_t usb_ir_image[IR_IMAGE_MAX] SDRAM_BUF;
-static struct { int active; uint32_t len, got, crc, last_ms; int ble; uint32_t dw; int fx; int keep; } up;   /* fx: v77 fxput; keep: build 139 'upload .. keep' */   /* ble: the data comes through the tunnel (v48); dw: v67 datawrite, its offset + 1 */
+static struct { int active; uint32_t len, got, crc, last_ms; int ble; uint32_t dw; int fx; int keep; uint32_t lw; } up;   /* lw: build 140 loopwrite, its offset + 1 */   /* fx: v77 fxput; keep: build 139 'upload .. keep' */   /* ble: the data comes through the tunnel (v48); dw: v67 datawrite, its offset + 1 */
 static int data_restored;                                 /* v67: after a datawrite: settings are no longer saved (restart) */
 static int out_ble;                                         /* v48: the command running came through the tunnel */
 /* v49b: the status line over Bluetooth: only the fields that changed since the last one sent ("t=" always). The Manager
@@ -610,15 +610,27 @@ static float s_tun, s_tun_g;                               /* interrupt: the cro
 /* ---- looper (v45, dsp/looper.h): two 14 MB int16 buffers in the SDRAM (app.ld .looper): 152 s of loop, one level of
  * undo. Before the effects (Settings > Looper > Position) it records the input and plays into the chain; after them it
  * records the chain's output without the master level (so the loop follows the knob) and plays at the master level. */
-#define LOOP_CAP 0x638000u                                 /* samples a buffer (12.4 MB: 135 s; v58: 2 MB went to the
+#define LOOP_CAP 0x637000u                                 /* samples a buffer (12.4 MB: 135 s; build 140: 4096 less: the ring; v58: 2 MB went to the
                                                               extra delays' lines; v75: the effect modules' RAM, 4 MB,
                                                               before it (fxmods.h), those lines in it) */
 #define LOOP_BK  0x10000u                                  /* an overdub's first 1.37 s, kept for its undo */
 __attribute__((section(".looper"))) static int16_t loop_mem[2][LOOP_CAP];
 __attribute__((section(".looper"))) static int16_t loop_bk[LOOP_BK];
+__attribute__((section(".looper"))) static int16_t loop_pre[LOOP_PRE];   /* build 140: the loop point's ring */
+static uint8_t loop_peak[240];                             /* build 140: the loop's waveform (looper_peaks) */
+static uint32_t loop_peak_at;
+static uint16_t loop_peak_gen;
+static uint32_t loop_load_len;                             /* build 140: loopload's samples (0: no load going on) */
 static struct looper LP;
 static OCRAM_BUF float loop_in[AUDIO_BLOCK_MAX], loop_out[AUDIO_BLOCK_MAX];   /* (DTCM is full: the stack margin) */
 static volatile float s_loop_pos = 0, s_loop_after = 0, s_loop_level = 0;
+/* build 140: Stop (Immediate, Fade out, End of loop), Sync to the drums, Record starts (On press, When you play),
+ * Overdub decay (loop_decay_tab), Undo (Several levels, Last layer only: as before); and, not saved: Half speed,
+ * Reverse */
+static volatile float s_loop_stop = 0, s_loop_sync = 0, s_loop_auto = 0, s_loop_decay = 0, s_loop_undo = 0;
+static volatile float s_loop_half = 0, s_loop_rev = 0;
+static const float loop_decay_tab[] = {1.0f, 0.891f, 0.794f, 0.708f, 0.501f};   /* Off, -1, -2, -3, -6 dB a lap */
+#define LOOP_THRESH 0.0316f                                /* Record starts: When you play: -30 dBFS */
 static volatile float s_dr_pat = 1, s_dr_bpm = 100, s_dr_level = -6, s_dr_tap = 1, s_dr_via = 0;   /* v51: Drums */
 /* v52: the button pairs open the Looper / Drums page (1; 0: they just switch, as v46 / v51); the pages' On / Off */
 static volatile float s_loop_page = 1, s_dr_page = 1, s_loop_on = 0, s_dr_run = 0;
@@ -668,6 +680,7 @@ static struct drums DR OCRAM_BUF;
 static OCRAM_BUF float dr_out[AUDIO_BLOCK_MAX];
 static volatile float dr_gain = 0.5f;
 static int dr_on;                                          /* the main loop's view: started (DR.run follows a block later) */
+static volatile int loop_dr_follow;                        /* build 140: Sync: the loop stopped the drums (its start: back) */
 /* v58: the overload guard (Settings > Chain): a block switched on (or added on) while the DSP load just measured, plus
  * what it costs, would pass OVL_LIMIT is kept off, and the main loop says which (chain.h). Costs: % of the block time
  * by kind and type, measured on the pedal (v59h, USB `prof`: each block's share of the worst block, so already on the
@@ -851,6 +864,12 @@ static void proc(const float *in, float *out_l, float *out_r, int n)
     /* v51: the master knob; build 91: muted only while the tuner is open and muted (x1: its crossfade; before, g1 made
      * them silent all the time with Output while tuning: Mute) */
     DR.level = dr_gain * kn * (1.0f - x1 * (1.0f - tg));
+    if (LP.ev_irq) {                                       /* build 140: Sync to drums: they start with the loop's top */
+        uint32_t e = LP.ev_irq;                            /* and stop with it (here: on the sample) */
+        LP.ev_irq = 0;
+        if (s_loop_sync > 0.5f && dr_on) { if (e & LOOP_EV_STOP) DR.cmd = 2; else if (e & LOOP_EV_START) DR.cmd = 1; }
+        else if (s_loop_sync > 0.5f && (e & LOOP_EV_START) && loop_dr_follow) DR.cmd = 1;
+    }
     drums_process(&DR, dr_out, n);
     if (mo && g1 > 1e-3f) mtr_up(MTR_DRUMS, pk_of(dr_out, n, 0.0f) / g1);   /* (build 92: at their level, not the knob's) */
     const float *rl = rec_src == 1 ? dry : rec_tap, *rr = rec_src == 0 ? rec_tap : dry;   /* processed / dry / both */
@@ -1626,6 +1645,10 @@ LABELS(lab_fs_mode, "Presets", "Scenes", "Stomp", "Looper")
 LABELS(lab_loop_pos, "After the effects", "Before the effects")
 LABELS(lab_loop_via, "EQ + Mod buttons", "Footswitch cycle", "Both")
 LABELS(lab_loop_after, "Play", "Overdub")
+LABELS(lab_loop_stop, "Immediate", "Fade out", "End of loop")   /* build 140 */
+LABELS(lab_loop_auto, "On press", "When you play")
+LABELS(lab_loop_decay, "Off", "1 dB a lap", "2 dB a lap", "3 dB a lap", "6 dB a lap")
+LABELS(lab_loop_undo, "Several levels", "Last layer only")
 LABELS(lab_both, "Next mode", "Tuner", "Nothing")
 LABELS(lab_tun_hold, "0.5 s", "0.8 s", "1.2 s")
 LABELS(lab_list_rows, "Press opens the list", "Hold opens the list")
@@ -1761,8 +1784,15 @@ static const struct ui_param p_looper[] = {
     {"After recording", &s_loop_after, 0, 1, 1, UI_LIST, 0, lab_loop_after},
     {"Footswitches", &s_loop_keep, 0, 1, 1, UI_LIST, 0, lab_loop_keep},   /* (build 104: from Settings > Looper) */
     {"Start on opening", &s_loop_start, 0, 1, 1, UI_ONOFF, 0, 0},
+    {"Stop", &s_loop_stop, 0, 2, 1, UI_LIST, 0, lab_loop_stop},   /* build 140 */
+    {"Record starts", &s_loop_auto, 0, 1, 1, UI_LIST, 0, lab_loop_auto},
+    {"Sync to drums", &s_loop_sync, 0, 1, 1, UI_ONOFF, 0, 0},
+    {"Overdub decay", &s_loop_decay, 0, 4, 1, UI_LIST, 0, lab_loop_decay},
+    {"Undo", &s_loop_undo, 0, 1, 1, UI_LIST, 0, lab_loop_undo},
+    {"Half speed", &s_loop_half, 0, 1, 1, UI_ONOFF, 0, 0},
+    {"Reverse", &s_loop_rev, 0, 1, 1, UI_ONOFF, 0, 0},
 };
-static const struct ui_block looper_page = {"Looper", &s_loop_on, p_looper, 5, RGB565(110, 220, 140), 0, 0, 0, UI_PANEL_LOOPER, 0};
+static const struct ui_block looper_page = {"Looper", &s_loop_on, p_looper, 12, RGB565(110, 220, 140), 0, 0, 0, UI_PANEL_LOOPER, 0};
 static const struct ui_param p_drums[] = {
     {"Pattern", &s_dr_pat, 0, DRUMS_PATTERNS - 1, 1, UI_LIST, 0, lab_dr_pat},
     {"Tempo", &s_dr_bpm, 40, 240, 1, UI_LIST, 0, lab_bpm},
@@ -2396,6 +2426,8 @@ static const struct { const char *key; volatile float *v; float lo, hi; } skeys[
                {"pc" #i, &s_pb[i - 1][1], 0, 10370}, {"pj" #i, &s_pa[i - 1][0], 0, PA_FSMODE}, \
                {"pk" #i, &s_pa[i - 1][1], 0, PA_FSMODE}, {"pe" #i, &s_pe[i - 1], 0, 16383},
     PDK(1) PDK(2) PDK(3) PDK(4) PDK(5) PDK(6) PDK(7) PDK(8)   /* build 124 (#66): the pedals (pedals.h) */
+    {"loop_stop", &s_loop_stop, 0, 2}, {"loop_sync", &s_loop_sync, 0, 1}, {"loop_auto", &s_loop_auto, 0, 1},   /* build 140 */
+    {"loop_decay", &s_loop_decay, 0, 4}, {"loop_undo", &s_loop_undo, 0, 1},
 };
 
 /* theme colours: RGB888 <-> the panel's RGB565 */
@@ -2535,6 +2567,11 @@ __attribute__((noipa)) static void prefs_apply(void)       /* every main-loop pa
     db_follow(&s_rec_db, &t_rec, &rec_gain);
     db_follow(&s_loop_level, &t_loop, &loop_gain);
     LP.after_rec_dub = s_loop_after > 0.5f;
+    LP.stop_mode = sidx(&s_loop_stop);                     /* build 140 */
+    LP.fb = loop_decay_tab[sidx(&s_loop_decay) % 5];
+    LP.max_slots = s_loop_undo > 0.5f ? 2 : (int)LOOP_SLOTS;
+    LP.thresh = s_loop_auto > 0.5f ? LOOP_THRESH : 0.0f;
+    LP.rev = s_loop_rev > 0.5f; LP.half = s_loop_half > 0.5f;
     db_follow(&s_dr_level, &t_dr, &dr_gain);               /* v51: the drums */
     DR.pat = sidx(&s_dr_pat);
     /* one tempo, when Tempo follows tap: a tap (or MIDI clock) moves the Tempo setting; the setting moved (Settings,
@@ -3063,6 +3100,16 @@ __attribute__((noinline)) static const char *accept_datawrite(void)
     return 0;
 }
 
+/* build 140: loopwrite's bytes into the loop being loaded (loopload) */
+__attribute__((noinline)) static const char *accept_loopwrite(void)
+{
+    if (crc32_image(rx_buf, up.len, CRC_NO_SKIP) != up.crc) return "err loopwrite crc";
+    if (LP.state != LOOP_EMPTY || !loop_load_len) return "err loopwrite: no loopload";
+    uint8_t *d = (uint8_t *)LP.mem + 2u * (up.lw - 1u);
+    for (uint32_t i = 0; i < up.len; i++) d[i] = rx_buf[i];
+    return "ok loopwrite";
+}
+
 /* v77: install a received module (fxput); the reply into b, returns its end */
 __attribute__((noinline)) static char *accept_fxput(char *b)
 {
@@ -3337,7 +3384,7 @@ __attribute__((noipa)) static int fs_lit(int side, int blinking)   /* the footsw
     if (a == FS_PP) return fsm_lit(side);                  /* build 117: lit on the 2nd value */
     if (a == 2 + (int)NBLOCKS && tap_beat) return (main_ms - tap_last) % tap_beat < 90u;   /* tap: flashes the beat */
     if (a >= FS_SCENE_1 && a < FS_SCENE_1 + SCENES) return a - FS_SCENE_1 == scene_cur;    /* a scene: lit when in it */
-    if (a == FS_LOOP_A) return LP.state == LOOP_REC ? (int)(main_ms / 125u & 1u) : LP.state == LOOP_DUB;   /* rec: flashing */
+    if (a == FS_LOOP_A) return LP.state == LOOP_REC || LP.state == LOOP_ARM ? (int)(main_ms / 125u & 1u) : LP.state == LOOP_DUB;   /* rec: flashing */
     if (a == FS_LOOP_B) return LP.state == LOOP_PLAY || LP.state == LOOP_DUB;                /* the loop plays */
     return !blinking;                                      /* on; off briefly on a press */
 }
@@ -3443,6 +3490,7 @@ static void link_poll(uint32_t ms)                          /* USB / Bluetooth: 
         if (up.got == up.len) {
             char b[128], *o;
             if (up.fx) o = accept_fxput(b);
+            else if (up.lw) o = put(b, accept_loopwrite());   /* build 140 */
             else {
                 const char *err = up.dw ? accept_datawrite() : accept_upload();
                 o = put(b, err ? err : up.dw ? "ok datawrite" : "ok upload ");
@@ -3676,7 +3724,7 @@ int main(void)
     perf_apply();                                           /* (as saved) */
     fx_sandbox = fxmods_init();                             /* v75: the effect modules' sandbox (the MPU is set up) */
     if (audio_init()) { lcd_text(4, 100, "Audio clock did not lock", RGB565(255, 80, 60), 0, 2); lcd_flush_sync(); for (;;) { } }
-    looper_init(&LP, loop_mem[0], loop_mem[1], LOOP_CAP, loop_bk, LOOP_BK);
+    looper_init(&LP, &loop_mem[0][0], 2u * LOOP_CAP, loop_bk, LOOP_BK, loop_pre);   /* (build 140: one block) */
     drums_init(&DR);
     audio_set_processor2(proc);
     audio_set_watch(hang_watch);
@@ -3750,11 +3798,24 @@ int main(void)
         }
         ctl_feed();                                        /* changes from anywhere -> USB events, MIDI out */
         looper_poll(&LP, 65536);                           /* (stopped mid-overdub: finish the layer, a piece a pass) */
+        {                                                  /* build 140: the loop's events: the drums (Sync), the waveform */
+            uint32_t pm = irq_save(), e = LP.ev;
+            LP.ev = 0;
+            irq_restore(pm);
+            if (s_loop_sync > 0.5f) {                      /* (the interrupt started / stopped them on the sample) */
+                if ((e & LOOP_EV_STOP) && dr_on) { dr_on = 0; loop_dr_follow = 1; }
+                else if ((e & LOOP_EV_START) && loop_dr_follow) { dr_on = 1; loop_dr_follow = 0; }
+            } else loop_dr_follow = 0;
+            if (e) loop_peak_at = 0;
+            if (looper_peaks(&LP, loop_peak, (int)sizeof loop_peak, &loop_peak_at, 16384u)) loop_peak_gen++;
+        }
         {
             uint32_t lsm = LP.state == LOOP_REC ? LP.pos : LP.len;
             struct ui_looper ul = {(uint8_t)LP.state, (uint8_t)LP.after_rec_dub,
                                    (uint8_t)(LP.len ? (uint64_t)LP.pos * 255u / LP.len : 0u),
-                                   (uint16_t)(lsm / 48000u), (uint16_t)(LOOP_CAP / 48000u), (uint16_t)(lsm / 4800u)};
+                                   (uint16_t)(lsm / 48000u), (uint16_t)(LOOP_CAP / 48000u), (uint16_t)(lsm / 4800u),
+                                   loop_peak, (uint16_t)sizeof loop_peak, loop_peak_gen,   /* build 140 */
+                                   (uint8_t)(LP.rev | LP.half << 1 | (LP.stopping ? 4 : 0))};
             ui_set_looper(&ul);
             uint32_t st = DR.now, pb = (uint32_t)drums_per_beat(DR.pat);   /* v51: the drums, for the status bar */
             int dp = sidx(&s_dr_pat);                       /* v52: the Drums page's grid (the setting's pattern) */
@@ -3876,11 +3937,15 @@ int main(void)
             o = put(o, " bpm="); o = fmt_u(o, tap_beat ? (60000u + tap_beat / 2u) / tap_beat : 0u);
             o = put(o, " scene="); o = fmt_u(o, (uint32_t)scene_cur + 1);   /* v42 */
             {                                              /* v45 */
-                static const char *const ls[5] = {"empty", "rec", "play", "dub", "stop"};
-                o = put(o, " loop="); o = put(o, ls[LP.state % 5]);
+                static const char *const ls[6] = {"empty", "rec", "play", "dub", "stop", "arm"};   /* (build 140: arm) */
+                o = put(o, " loop="); o = put(o, ls[LP.state % 6]);
                 o = put(o, " loop_len_ms="); o = fmt_u(o, LP.len / 48u);
                 o = put(o, " loop_pos_ms="); o = fmt_u(o, LP.pos / 48u);
-                o = put(o, " loop_undo="); o = fmt_u(o, (uint32_t)(LP.can_undo | LP.can_redo << 1 | LP.layer << 2));
+                o = put(o, " loop_undo="); o = fmt_u(o, (uint32_t)((LP.can_undo > 0) | (LP.can_redo > 0) << 1 | LP.layer << 2));
+                /* build 140: the levels of undo / redo; reverse | half speed << 1 | stopping << 2; the waveform's count */
+                o = put(o, " loop_levels="); o = fmt_u(o, (uint32_t)LP.can_undo); *o++ = '/'; o = fmt_u(o, (uint32_t)LP.can_redo);
+                o = put(o, " loop_play="); o = fmt_u(o, (uint32_t)(LP.rev | LP.half << 1 | (LP.stopping ? 4 : 0)));
+                o = put(o, " loop_wave="); o = fmt_u(o, loop_peak_gen);
             }
             o = put(o, " drums="); o = fmt_u(o, (uint32_t)dr_on);   /* v51 */
             o = put(o, " cc="); o = fmt_u(o, (uint32_t)nccg); *o++ = '/'; o = fmt_u(o, (uint32_t)nccp);   /* v55 */
