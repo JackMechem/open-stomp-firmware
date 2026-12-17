@@ -844,6 +844,7 @@ if "command" in sym and "accept_upload" in sym:
     call("groups_order"); call("ui_set_settings", sym["groups"], NGR)
     call("pp_init")                                        # (build 122: the Preset page's groups, as main makes them)
     call("ui_set_press_hook", sym["xk_press"])            # (build 123: Add Control's press, as main sets it)
+    call("ui_set_default_hook", sym["ctl_default"])       # (build 156: a double press's default, as main sets it)
     call("ui_sys_button"); ss = ustr()
     call("ui_sys_button"); ss2 = ustr()
     check("app: pressing the preset name opens the preset list; HOME back; SYS opens Settings, again closes it",
@@ -2060,6 +2061,32 @@ if "command" in sym and "accept_upload" in sym:
           and sorted(da) == sorted(db_) == sorted(ds) and ds != da and v1_ != v0_ and de == "Amp:" + str(int(de[4:]))
           and de2 != de and all(dfit) and all(bfit) and doff == 0 and dfit.count(True) >= 4 and "s" in dfit,
           f"{da} {db_} {ds} {v0_} {v1_} {de} {de2} {dfit} {bfit} {doff}")
+    # build 156: a double press on a dial (or slider) sets its default (the Amp's Input: 0 dB); slow (past 400 ms) or
+    # Settings > Knob > Double Press Resets off: as before (in and out of editing); ctl_default: a copy's, the Split's
+    def dbl_(slow=False):
+        call("ui_block_button", 2, 0)
+        for _ in range(8):                                 # (the knob to Input: a dial, or its slider row)
+            call("ui_input", 1, 0, 0); mu.mem_write(BUF + 8, b"\0" * 48); call("ui_selected", BUF, BUF + 8)
+            if bytes(mu.mem_read(BUF + 8, 48)).split(b"\0")[0] == b"Amp: Input": break
+        call("ui_input", 0, 1, 0); a_ = rd(BUF); call("ui_input", 3, 0, 0); call("ui_input", 0, 1, 0)
+        moved = rf(a_); call("ui_refresh"); call("ui_input", 0, 1, 0)        # (done; a press: editing again)
+        for _ in range(10 if slow else 1): call("ui_refresh")
+        call("ui_input", 0, 1, 0); e_ = rd(sym["editing"]); r_ = rf(a_)
+        mu.mem_write(a_, struct.pack("<f", 0.0)); call("ui_home_button")
+        return moved, r_, e_
+    wf_("s_dials", 0.0); call("prefs_apply")
+    dd0 = dbl_(); dd1 = dbl_(slow=True); wf_("s_dbl_def", 0.0); call("prefs_apply"); dd2 = dbl_()
+    wf_("s_dbl_def", 1.0); call("prefs_apply"); wf_("s_dials", 1.0); call("prefs_apply"); dd3 = dbl_()   # (sliders too)
+    xk_ = sym["xk"]
+    def cdef_(a_):
+        mu.mem_write(BUF, b"\0" * 4); ok_ = call("ctl_default", a_, BUF); return ok_ & 0xFF, rf(BUF)
+    cs_ = cdef_(xk_ + (10 * 16 + 2) * 4); cw_ = cdef_(xk_ + (9 * 16 + 0) * 4); cn_ = cdef_(sym["s_dials"])
+    check("app (build 156): a double press on a dial sets its default (Amp Input +3 -> 0 dB; not editing after); "
+          "slow, or Double Press Resets off: as before (it stays); sliders too; ctl_default: the Split's A pan -1, the "
+          "Wah's position 0.5, a setting: none",
+          dd0[0] != 0 and dd0[1] == 0 and dd0[2] == 0 and dd1[1] == dd1[0] != 0 and dd2[1] == dd2[0] != 0
+          and dd3[0] != 0 and dd3[1] == 0 and cs_ == (1, -1.0) and cw_ == (1, 0.5) and cn_[0] == 0,
+          f"{dd0} {dd1} {dd2} {dd3} {cs_} {cw_} {cn_}")
     wf_("s_home", 1.0); wf_("s_tile_names", 1.0); call("prefs_apply")
     # v43c: on Home a preset or scene change leaves the bar alone (the name / boxes show it); on a block page a message
     for _ in range(4):

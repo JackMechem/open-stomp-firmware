@@ -94,6 +94,8 @@ light is yellow.
 - **Hold to Move a Block** [0.5 s]: Off, 0.3 / 0.5 / 0.8 / 1.2 s.
 - **Turning on Home Loads** [Where You Stop]: on the Performance Home, turning the hidden knob loads the preset it
   stops on (after about 0.3 s), or **Each One** it passes.
+- **Double Press Resets** [On]: two quick presses on a block's dial or slider set it back to its default. Off: the
+  presses only start and end editing, as before.
 
 **Lists**
 

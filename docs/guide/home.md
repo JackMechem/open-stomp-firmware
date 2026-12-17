@@ -113,7 +113,8 @@ to switch the block on or off. Below are its controls:
 - **Dials**: the controls you turn (gain, tone, mix, time...) sit in one line of dials under the card, each with its
   value and name. Turning the knob from the card goes along the dials first, then down the rows. Press a dial to edit
   it, turn to change it, press again when done. Fast turns move further (**Fast Turning** in Settings > Knob and
-  Buttons). A control either side of zero (pan, a boost or cut) lights its ring from the middle. The line under the
+  Buttons). Press a dial twice quickly to set it back to its default (**Double Press Resets** in Settings > Knob
+  and Buttons). A control either side of zero (pan, a boost or cut) lights its ring from the middle. The line under the
   dials shows the full name and value of the one the knob is on (or was last on). A block with too many to fit in
   one line (the EQs) keeps its sliders.
 - The dials stay in place; the rows below them scroll. **Settings > Appearance > Dial Position: Bottom** puts the

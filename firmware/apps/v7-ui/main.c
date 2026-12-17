@@ -1601,6 +1601,7 @@ static volatile float s_show_scn = 0;
 /* #79: Home: 0 the Performance Home (the preset big, the chain as a strip: its button opens the chain view), 1 the
  * chain (as before); the chain's tiles: 0 the blocks' icons, 1 their names (as before) */
 static volatile float s_home = 0, s_tile_names = 0, s_turn_load = 0;   /* (#79) */
+static volatile float s_dbl_def = 1;                       /* build 156: a double press on a dial / slider: its default */
 static volatile float s_dials = 0, s_dial_pos = 0;         /* build 154: block pages: dials (0) / sliders; dials top / bottom */
 /* Audio */
 static volatile float s_in_trim = 0, s_ovl = 1, s_monitor = 1, s_ovl_warn = 1;
@@ -2022,6 +2023,7 @@ static const char *const h_fsl[] = {
 static const struct ui_param g_kb[] = {
     HEAD("Knob"), LST("Direction", &s_knob_rev, 1, lab_dir), LST("Fast Turning", &s_accel, 2, lab_accel),
     LST("Hold to Move a Block", &s_hold, 4, lab_hold), LST("Turning on Home Loads", &s_turn_load, 1, lab_turn_load),
+    SW("Double Press Resets", &s_dbl_def),                                          /* build 156 */
     HEAD("Lists"), LST("Preset List Loads", &s_list_load, 1, lab_list_load), LST("List Settings", &s_list_hold, 1, lab_list_rows),
     HEAD("Buttons"), LST("Block Buttons", &s_module, 1, lab_module), GO("Button Shortcuts", GR_BTN, 0),
     ACT("Reset the Buttons", act_bind_reset),
@@ -2030,7 +2032,7 @@ static const struct ui_param g_kb[] = {
 };
 static const char *const h_kb[] = {
     0, "Which way turning goes.", "Fast turns while editing go further.", "Hold the knob on a block to move it.",
-    "The preset you stop on, or each one you pass.",
+    "The preset you stop on, or each one you pass.", "Press a dial or slider twice: its default.",
     0, "Turning the preset list loads at once, or not.", "A press opens the list, or edits in place.",
     0, "A block button opens its page, or switches it.", "Button assignments for pages and actions.",
     "The buttons as they came.",
@@ -2040,13 +2042,14 @@ static const char *const h_kb[] = {
 static const struct ui_param g_kb_tiny[] = {   /* the Tiny Stomp: no buttons; its menu instead */
     HEAD("Knob"), LST("Direction", &s_knob_rev, 1, lab_dir), LST("Fast Turning", &s_accel, 2, lab_accel),
     LST("Hold to Move a Block", &s_hold, 4, lab_hold), LST("Turning on Home Loads", &s_turn_load, 1, lab_turn_load),
+    SW("Double Press Resets", &s_dbl_def),                                          /* build 156 */
     HEAD("Lists"), LST("Preset List Loads", &s_list_load, 1, lab_list_load), LST("List Settings", &s_list_hold, 1, lab_list_rows),
     HEAD("Menu"), LST("Open the Menu", &s_ko_menu, 2, lab_ko_menu), SW("Double Press Opens It", &s_ko_dbl),
     LST("Footswitches in Menus", &s_ko_fs, 2, lab_ko_fs), SW("Settings + Save Icons", &s_ko_btns),
 };
 static const char *const h_kb_tiny[] = {
     0, "Which way turning goes.", "Fast turns while editing go further.", "Hold the knob on a block to move it.",
-    "The preset you stop on, or each one you pass.",
+    "The preset you stop on, or each one you pass.", "Press a dial or slider twice: its default.",
     0, "Turning the preset list loads at once, or not.", "A press opens the list, or edits in place.",
     0, "The menu icon on Home, a hold on Home, or both.", "Press the knob twice fast on Home.",
     "What the footswitches do in menus.", "Top left on the Performance Home.",
@@ -2449,6 +2452,7 @@ static const struct { const char *key; volatile float *v; float lo, hi; } skeys[
     {"turn_load", &s_turn_load, 0, 1},                                   /* #79 */
     {"knob_btns", &s_ko_btns, 0, 1},                                     /* build 152: the Tiny's Settings / Save icons */
     {"block_dials", &s_dials, 0, 1}, {"dial_pos", &s_dial_pos, 0, 1},    /* build 154 */
+    {"dbl_default", &s_dbl_def, 0, 1},                                   /* build 156 */
 };
 
 /* theme colours: RGB888 <-> the panel's RGB565 */
@@ -2579,7 +2583,7 @@ __attribute__((noipa)) static void prefs_apply(void)       /* every main-loop pa
         .fs_mode = (uint8_t)(sidx(&s_fs_mode) + 1), .list_hold = s_list_hold > 0.5f, .fs_tag_bg = fs_tag_rgb(),
         .edited_word = s_edited_word > 0.5f,
         .perf = s_home < 0.5f, .names = s_tile_names > 0.5f, .load_each = s_turn_load > 0.5f,   /* #79 */
-        .dials = s_dials < 0.5f, .dial_pos = s_dial_pos > 0.5f,                                 /* build 154 */
+        .dials = s_dials < 0.5f, .dial_pos = s_dial_pos > 0.5f, .dbl_def = s_dbl_def > 0.5f,                                 /* build 154 */
         .knob_only = (uint8_t)(tiny ? UI_KO_ON | (sidx(&s_ko_menu) != 2 ? UI_KO_ICON : 0) | (sidx(&s_ko_menu) != 1 ? UI_KO_HOLD : 0)
                                       | (s_ko_btns > 0.5f ? UI_KO_BTNS : 0) : 0),          /* v62: the Tiny Stomp */
     };
@@ -3741,6 +3745,7 @@ int main(void)
     pp_init();                                             /* build 122: the Preset page's groups */
     ui_set_preset_page(preset_page, 5);                     /* v59 (build 124: + Add a Pedal; 125: Calibrate, ..) */
     ui_set_press_hook(xk_press);                            /* build 123 (#66): Add Control: the control pressed */
+    ui_set_default_hook(ctl_default);                       /* build 156: a double press: the control's default */
     if (tiny) ui_set_menu(menu_page);                       /* v62: knob only (prefs_apply: the icon, a hold) */
     ui_set_info(info_line);
     prefs_apply();

@@ -137,7 +137,7 @@ static int8_t sstk_g[6], sstk_s[6], sstk_t[6];  /* build 104: the groups above t
 static int sdep;
 static int pick_ret;                     /* (the picker's: below) */
 static int (*INFO)(int i, char *label, char *value);
-static struct ui_prefs PF = {0, 0, 1, 1, 0, 30, 1, 1, 0, 0, 1, {0, 1}, 0, 0, 0, 0, 0, 0, 0, 0, {0, 0}, {0, 0}, {0, 0}, 0, 0, 0, 0, 0};
+static struct ui_prefs PF = {0, 0, 1, 1, 0, 30, 1, 1, 0, 0, 1, {0, 1}, 0, 0, 0, 0, 0, 0, 0, 0, {0, 0}, {0, 0}, {0, 0}, 0, 0, 0, 0, 0, 0};
 /* #79: the Performance Home shows (Home, mode 0); Home's last stop (HOME / Back go no further) */
 static int ph(void) { return PF.perf && !cv && !sv && page < 0; }
 static int at_last(void) { return !PF.perf || (!cv && !sv); }
@@ -2741,6 +2741,8 @@ UI_COLD void ui_settings_at(const struct ui_param *p, int pre, int row)
 }
 static int (*press_hook)(void);
 void ui_set_press_hook(int (*h)(void)) { press_hook = h; }
+static int (*default_hook)(const volatile float *v, float *def);   /* build 156 (edit_input) */
+void ui_set_default_hook(int (*h)(const volatile float *v, float *def)) { default_hook = h; }
 int ui_settings_editing(void) { return mode == MODE_SETTINGS && sedit; }
 static void run_action(const struct ui_param *p)
 {
@@ -2920,6 +2922,12 @@ static void home_input(int turn, int press)
     }
 }
 
+/* build 156: a double press on a dial or slider: its default. The first press starts editing (dp_sel, dp_tick); a
+ * second one soon after, no turn between, sets the default and is done (Settings: Double Press Resets) */
+static uint32_t ui_ticks, dp_tick;                        /* (ui_refresh calls: 50 ms each) */
+static int dp_sel = -9, dp_page = -9;
+#define DP_TICKS 8                                         /* (400 ms) */
+
 /* a block page's row being edited: turn = the value, press = done */
 static void edit_input(int turn, int press)
 {
@@ -2935,8 +2943,19 @@ static void edit_input(int turn, int press)
         if (v < p->min) v = p->min;
         if (v > p->max) v = p->max;
         *p->v = v;
+        dp_sel = -9;
     }
-    if (press) editing = 0;
+    if (press) {
+        float d;
+        if (PF.dbl_def && default_hook && dp_sel == sel && dp_page == page && ui_ticks - dp_tick <= DP_TICKS
+            && default_hook(p->v, &d)) {
+            if (d < p->min) d = p->min;
+            if (d > p->max) d = p->max;
+            *p->v = d;
+        }
+        dp_sel = -9;
+        editing = 0;
+    }
 }
 
 /* a block page: turn = the row, press = act on it. 1: drawn already (it went Home) */
@@ -2973,7 +2992,7 @@ static int page_input(int turn, int press)
         else if (PRM(page)[pi].readonly) { }
         else if (PRM(page)[pi].fmt == UI_ONOFF) flip(PRM(page)[pi].v);
         else if (PRM(page)[pi].fmt == UI_LIST && !PF.list_hold) { pick_open(&PRM(page)[pi], mode); need_full = 1; }   /* v43 */
-        else editing = 1;
+        else { editing = 1; dp_sel = sel; dp_page = page; dp_tick = ui_ticks; }   /* (build 156: a double press) */
     }
     return 0;
 }
@@ -3341,6 +3360,7 @@ static int changed(uint32_t *seen, uint32_t h) { if (h == *seen) return 0; *seen
 void ui_refresh(void)
 {
     if (suspended) return;
+    ui_ticks++;
     if (ph_pend >= 0 && --ph_wait <= 0) ph_load();         /* #79: the knob rested */
     page_clamp();                                          /* (a type change from a preset / scene / CC) */
     if (msg_ticks && --msg_ticks == 0) {                   /* the message is over */
