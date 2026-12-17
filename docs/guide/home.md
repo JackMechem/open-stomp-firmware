@@ -14,7 +14,8 @@ From top to bottom:
 - **The preset**: its number, then its name as large as it fits (an orange **\*** after it with unsaved changes).
 - **The scene** in use, and the preset's own volume when it isn't 0 dB.
 - **The chain strip**: one square per block, in signal order, in the block's colour while it is on and dark with an
-  outline while it is off. A Split shows as two rows that part and meet again.
+  outline while it is off. A Split shows as two rows that part and meet again; while the Split is off, its rows are
+  dark and the line goes straight past them.
 
   ![A Split chain on the strip](images/home-performance-split.png)
 - **Footswitch bar**: as on the chain view below.
@@ -32,10 +33,11 @@ the Tiny Stomp); turning right moves it down to the chain strip. Press to open w
 
 ![The knob on the chain strip](images/home-performance-chain.png)
 
-HOME hides the outline again, and so does loading another preset (with the knob, a footswitch or MIDI).
+HOME hides the outline again, and so does loading another preset (with the knob, a footswitch or MIDI). With the
+outline hidden, HOME opens the chain view, so HOME switches between the two.
 
 **Back from the chain view**: HOME goes back one step: from a block's page to the chain view, from the chain view to
-the Performance Home, which is the last stop. On the Tiny Stomp the chain view's top-left button is **Back** (in place
+the Performance Home. On the Tiny Stomp the chain view's top-left button is **Back** (in place
 of the menu), and holding the knob also goes back.
 
 To have the chain as Home, as before, set **Settings > Appearance > Home Screen** to **Chain**.

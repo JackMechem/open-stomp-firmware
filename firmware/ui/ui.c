@@ -999,17 +999,17 @@ UI_COLD static void ph_seg(int x0, int y0, int x1, int y1, uint16_t c)   /* a li
     if (!n) { lcd_fill(x0, y0, 2, 2, c); return; }
     for (int i = 0; i <= n; i++) lcd_fill(x0 + dx * i / n, y0 + dy * i / n, 2, 2, c);
 }
-UI_COLD static void ph_sq(int b, int x, int y, int z)
+UI_COLD static void ph_sq(int b, int x, int y, int z, int dead)    /* dead: in a Split that's off (its rows wait) */
 {
-    if (is_on(b) && !placeholder(b)) rbox(x, y, z, z, z / 4, bcol(b), PANEL);
+    if (is_on(b) && !placeholder(b) && !dead) rbox(x, y, z, z, z / 4, bcol(b), PANEL);
     else rframe(x, y, z, z, z / 4, 1, OFF, BG, PANEL);
 }
-UI_COLD static void ph_row(int l, int k0, int k1, int x, int ym, int z, int g, uint16_t lc)   /* lane l's blocks k0..k1-1 */
+UI_COLD static void ph_row(int l, int k0, int k1, int x, int ym, int z, int g, uint16_t lc, int dead)   /* lane l's blocks k0..k1-1 */
 {
     for (int k = k0; k < k1; k++) {
         int b = lat(l, k);
         if (b < 0) continue;
-        ph_sq(b, x, ym - z / 2, z);
+        ph_sq(b, x, ym - z / 2, z, dead);
         if (k + 1 < k1) lcd_fill(x + z + 1, ym - 1, g - 2, 2, lc);
         x += z + g;
     }
@@ -1031,19 +1031,22 @@ UI_COLD static void ph_strip(void)
     while (units * z + gaps * g + fork > W && g > 4) g--;  /* too many: closer, then smaller */
     while (units * z + gaps * g + fork > W && z > 6) z--;
     int x = x0 + (W - (units * z + gaps * g + fork)) / 2;
-    ph_row(0, 0, pre, x, ym, z, g, lc);
+    ph_row(0, 0, pre, x, ym, z, g, lc, 0);
     if (sp < 0) return;
+    int off = !is_on(sp);                                  /* the Split off: the rows wait, the signal goes straight by */
+    uint16_t rc = off ? mix(OFF, PANEL, 8) : lc;
     x += pre ? pre * (z + g) - g : 0;                      /* (the last block's right edge) */
     int xs = x + (pre ? 4 : 0), xr = xs + 8, xe = xr + lanes * (z + g) - g, xm = xe + 8;   /* split, rows, merge */
     if (pre) lcd_fill(x + 1, ym - 1, xs - x, 2, lc);
     for (int l = 1; l <= 2; l++) {                         /* each row: out of the split, its blocks, into the merge */
         int yy = l == 1 ? ym - 3 - z / 2 : ym + 3 + z / 2, n = l == 1 ? a : bb, xx = n ? xr + n * (z + g) - g : xr;
-        ph_seg(xs, ym - 1, xr - 1, yy - 1, lc);
-        ph_row(l, 0, n, xr, yy, z, g, lc);
-        if (xx < xe) lcd_fill(xx + (n ? 1 : -1), yy - 1, xe - xx - (n ? 1 : -1), 2, lc);
-        ph_seg(xe, yy - 1, xm, ym - 1, lc);
+        ph_seg(xs, ym - 1, xr - 1, yy - 1, rc);
+        ph_row(l, 0, n, xr, yy, z, g, rc, off);
+        if (xx < xe) lcd_fill(xx + (n ? 1 : -1), yy - 1, xe - xx - (n ? 1 : -1), 2, rc);
+        ph_seg(xe, yy - 1, xm, ym - 1, rc);
     }
-    if (post) { lcd_fill(xm + 1, ym - 1, 4, 2, lc); ph_row(0, pre + 1, n0, xm + 5, ym, z, g, lc); }
+    if (off) lcd_fill(xs, ym - 1, xm - xs + 2, 2, lc);
+    if (post) { lcd_fill(xm + 1, ym - 1, 4, 2, lc); ph_row(0, pre + 1, n0, xm + 5, ym, z, g, lc, 0); }
 }
 static uint32_t ph_strip_hash(void)
 {
@@ -3021,6 +3024,8 @@ void ui_home_button(void)
     else if (mode) mode = 0;
     else if (page < 0 && sv) { sv = 0; if (SP() >= 0) sel = SP(); on_preset = 0; }   /* build 83: the Split view: Home */
     else if (page < 0 && on_preset == 3) on_preset = ph() ? 0 : 2;   /* (picking a scene: done) */
+    else if (ph() && !on_preset) cv = 1;                   /* #79: the Performance Home, the knob hidden: the chain view
+                                                              (HOME toggles the two) */
     else if (page < 0 && PF.perf) { cv = 0; on_preset = 0; }   /* #79: the chain view: the Performance Home; there: the
                                                               knob hides */
     if (page >= 0 && page < NI) { sel = page; on_preset = 0; sv = lane(page) > 0 || (page == SP() && sv); }

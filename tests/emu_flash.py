@@ -1967,8 +1967,11 @@ if "command" in sym and "accept_upload" in sym:
     wf_("s_home", 0.0); wf_("s_tile_names", 0.0); call("prefs_apply")
     pfb = bytes(mu.mem_read(sym["PF"] + 44, 2))
     cmd("preset 9"); call("preset_settled"); call("preset_step", 1); e1 = rd(sym["preset_cur"])   # (the next one, as a footswitch)
-    cmd("preset 9"); call("preset_settled"); call("ui_home_button"); call("ui_home_button"); call("ui_refresh")
-    q0 = ustr(); c0 = rd(sym["preset_cur"])
+    cmd("preset 9"); call("preset_settled")
+    for _ in range(3):                                     # (HOME on the hidden Performance Home opens the chain view)
+        call("ui_home_button")
+        if ustr() == "perf": break
+    call("ui_refresh"); q0 = ustr(); c0 = rd(sym["preset_cur"])
     call("ui_input", 1, 0, 0); c1 = rd(sym["preset_cur"]); q1 = ustr()
     call("ui_input", -1, 0, 0); c2 = rd(sym["preset_cur"])
     call("ui_input", 0, 1, 0); q2 = ustr(); call("ui_input", -1, 0, 0); q3 = ustr(); call("ui_input", -1, 0, 0); q4 = ustr()
@@ -1978,15 +1981,19 @@ if "command" in sym and "accept_upload" in sym:
     call("ui_input", 0, 1, 0); q8 = ustr(); call("ui_home_button"); q9 = ustr()
     call("ui_home_button"); q10 = ustr(); call("ui_input", 0, 0, 1); q11 = ustr(); c11 = rd(sym["preset_cur"])
     call("ui_select", 2); q12 = ustr(); call("ui_input", 0, 0, 1); q13 = ustr()
+    call("ui_home_button"); q14 = ustr(); call("ui_home_button"); q15 = ustr()
+    call("ui_input", 0, 1, 0); call("ui_home_button"); q16 = ustr()
     check("app (#79): the Performance Home: the default (PF perf 1, names 0); hidden, a turn loads the next preset and "
           "back; a press: the name; left: the scenes, the gear (with a Preset page); right: the chain strip (stops there); another preset hides the "
           "knob; the strip opens the chain view; a block page's HOME goes back to it, HOME again to the Performance "
-          "Home; Back there changes nothing; a block selected (ui_select): the chain view, Back: the Performance Home",
+          "Home; Back there changes nothing; a block selected (ui_select): the chain view, Back: the Performance Home; there, the knob hidden, HOME toggles the chain view "
+          "and the Performance Home; the knob shown, HOME hides it",
           pfb == bytes([1, 0]) and q0 == "perf" and c1 == e1 != c0 and q1 == "perf" and c2 == c0 and q2 == "perf:preset"
           and q3 == "perf:scenes" and q4 in ("perf:gear", "perf:scenes") and q5 == "perf:chain" and q6 == "perf" and q7.startswith("home:")
           and q8.endswith(":0") and not q8.startswith("home") and q9 == q7 and q10 == "perf" and q11 == "perf"
-          and c11 == rd(sym["preset_cur"]) and q12 == "home:2" and q13 == "perf",
-          f"{pfb} {q0} {c0} {e1} {c1} {q1} {c2} {q2} {q3} {q4} {q5} {q6} {q7} {q8} {q9} {q10} {q11} {q12} {q13}")
+          and c11 == rd(sym["preset_cur"]) and q12 == "home:2" and q13 == "perf"
+          and q14.startswith("home:") and q15 == "perf" and q16 == "perf",
+          f"{pfb} {q0} {c0} {e1} {c1} {q1} {c2} {q2} {q3} {q4} {q5} {q6} {q7} {q8} {q9} {q10} {q11} {q12} {q13} {q14} {q15} {q16}")
     wf_("s_home", 1.0); wf_("s_tile_names", 1.0); call("prefs_apply")
     # v43c: on Home a preset or scene change leaves the bar alone (the name / boxes show it); on a block page a message
     for _ in range(4):

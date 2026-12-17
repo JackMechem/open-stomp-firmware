@@ -589,6 +589,8 @@ int main(int argc, char **argv)
                                                                            shot(dir, "pha-chain-view-6");
         static const int8_t sq[] = {0, 1, 2, 3, 18, 6, 5, 14, 7}, sr[] = {0, 0, 0, 0, 0, 1, 1, 2, 0};
         split_chain(sq, sr, 9); ui_home_button(); ui_home_button(); ui_refresh(); shot(dir, "phb-perf-split");
+        fsplit_on = 0; ui_refresh();                                       shot(dir, "phb2-perf-split-off");
+        fsplit_on = 1;
         static const int8_t sq2[] = {18, 6, 14, 5, 2, 3}, sr2[] = {0, 1, 1, 1, 0, 0};
         split_chain(sq2, sr2, 6); ui_home_button(); ui_home_button(); ui_refresh(); shot(dir, "phc-perf-split-first");
         static const int8_t q16[] = {0, 1, 8, 9, 2, 3, 4, 10, 11, 13, 6, 14, 15, 7, 16, 5};
