@@ -12,7 +12,7 @@ New features come out first in betas: pre-releases like `1.1.0-beta.1`, for tryi
 
 ### Added
 
-- **The Performance Home** (#79, build 145): Home now shows the preset's number and its name as large as it fits, the scene, and
+- **The Performance Home** (#79, build 148): Home now shows the preset's number and its name as large as it fits, the scene, and
   the chain as a strip of small squares (in the block's colour while on, dark while off; a Split as two rows, dark with the signal going straight by while
   the Split is off). The
   knob starts hidden: turning it steps through the presets and loads the one it stops on (after about 0.3 s; Settings >
@@ -21,7 +21,7 @@ New features come out first in betas: pre-releases like `1.1.0-beta.1`, for tryi
   step; on the Performance Home with the knob hidden it opens the chain view, so HOME switches between the two;
   loading another preset hides the knob again. On the Tiny Stomp the chain
   view's top-left button is Back. **Settings > Appearance > Home Screen: Chain** keeps the chain as Home (as before).
-- **Block icons** (#79, build 145): the chain's tiles show each block's icon in place of its name, a copy's number (Delay 2) in a
+- **Block icons** (#79, build 148): the chain's tiles show each block's icon in place of its name, a copy's number (Delay 2) in a
   small badge. **Settings > Appearance > Tile Labels: Names** shows the names (as before).
 
 - **Looper** (build 140):
