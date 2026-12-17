@@ -1601,6 +1601,7 @@ static volatile float s_show_scn = 0;
 /* #79: Home: 0 the Performance Home (the preset big, the chain as a strip: its button opens the chain view), 1 the
  * chain (as before); the chain's tiles: 0 the blocks' icons, 1 their names (as before) */
 static volatile float s_home = 0, s_tile_names = 0, s_turn_load = 0;   /* (#79) */
+static volatile float s_dials = 0, s_dial_pos = 0;         /* build 154: block pages: dials (0) / sliders; dials top / bottom */
 /* Audio */
 static volatile float s_in_trim = 0, s_ovl = 1, s_monitor = 1, s_ovl_warn = 1;
 static volatile float s_out_stereo = 1;                    /* build 77: Settings > Audio > Output: 0 Mono, 1 Stereo
@@ -1662,6 +1663,8 @@ LABELS(lab_ko_fs, "As on Home", "Left: back, right: Home", "Left: back, right: p
 LABELS(lab_show_scn, "Always", "When the preset has them")
 LABELS(lab_home, "Performance", "Chain")
 LABELS(lab_tile_lab, "Icons", "Names")
+LABELS(lab_dials, "Dials", "Sliders")
+LABELS(lab_dial_pos, "Top", "Bottom")
 LABELS(lab_lcd_whole, "Faster", "Whole frames")
 LABELS(lab_loop_keep, "On its page only", "Until switched off")   /* v52b */
 LABELS(lab_dr_via, "Drums", "Blocks only")
@@ -2111,6 +2114,7 @@ static const struct ui_param g_look[] = {
     LST("Edited Mark", &s_edited_word, 1, lab_edited), LST("Chain Tiles Show", &s_tiles, 2, lab_tiles),
     LST("Scenes on Home", &s_show_scn, 1, lab_show_scn), SW("Level Meters", &s_meters),
     LST("Home Screen", &s_home, 1, lab_home), LST("Tile Labels", &s_tile_names, 1, lab_tile_lab),   /* #79 */
+    LST("Block Controls", &s_dials, 1, lab_dials), LST("Dial Position", &s_dial_pos, 1, lab_dial_pos),   /* build 154 */
     HEAD("Top Bar"), SW("DSP Load", &s_dsp), LST("Battery", &s_battery, 3, lab_battery), SW("Footswitch Bar", &s_bar),
     HEAD("Messages"), LST("Message Time", &s_msg, 3, lab_msg),
 };
@@ -2118,6 +2122,7 @@ static const char *const h_look[] = {
     0, "Colour theme. Previews as you turn.", "The preset name on Home.", "How an edited preset is marked.",
     "What the chain tiles show.", "The scene boxes by the preset name.", "Level meters on Home, pages, the Mixer.",
     "The preset big, or the chain.", "Blocks on the chain as icons or names.",
+    "A block's sliding controls as dials, or sliders.", "The dials above the other rows, or at the bottom.",
     0, "The DSP load at the top.", "The battery at the top.", "Home's footswitch bar.",
     0, "How long messages stay.",
 };
@@ -2443,6 +2448,7 @@ static const struct { const char *key; volatile float *v; float lo, hi; } skeys[
     {"home_view", &s_home, 0, 1}, {"tile_names", &s_tile_names, 0, 1},   /* #79 */
     {"turn_load", &s_turn_load, 0, 1},                                   /* #79 */
     {"knob_btns", &s_ko_btns, 0, 1},                                     /* build 152: the Tiny's Settings / Save icons */
+    {"block_dials", &s_dials, 0, 1}, {"dial_pos", &s_dial_pos, 0, 1},    /* build 154 */
 };
 
 /* theme colours: RGB888 <-> the panel's RGB565 */
@@ -2573,6 +2579,7 @@ __attribute__((noipa)) static void prefs_apply(void)       /* every main-loop pa
         .fs_mode = (uint8_t)(sidx(&s_fs_mode) + 1), .list_hold = s_list_hold > 0.5f, .fs_tag_bg = fs_tag_rgb(),
         .edited_word = s_edited_word > 0.5f,
         .perf = s_home < 0.5f, .names = s_tile_names > 0.5f, .load_each = s_turn_load > 0.5f,   /* #79 */
+        .dials = s_dials < 0.5f, .dial_pos = s_dial_pos > 0.5f,                                 /* build 154 */
         .knob_only = (uint8_t)(tiny ? UI_KO_ON | (sidx(&s_ko_menu) != 2 ? UI_KO_ICON : 0) | (sidx(&s_ko_menu) != 1 ? UI_KO_HOLD : 0)
                                       | (s_ko_btns > 0.5f ? UI_KO_BTNS : 0) : 0),          /* v62: the Tiny Stomp */
     };

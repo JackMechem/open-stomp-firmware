@@ -27,6 +27,11 @@ Build 159: the 1.1.2 betas, as a stable release. Use it with Open Stomp Manager 
   view's top-left button is Back. **Settings > Appearance > Home Screen: Chain** keeps the chain as Home (as before).
 - **Block icons** (#79, build 148): the chain's tiles show each block's icon in place of its name, a copy's number (Delay 2) in a
   small badge. **Settings > Appearance > Tile Labels: Names** shows the names (as before).
+- **Dials on block pages** (build 154): a block's controls you turn (gain, tone, mix, time...) are a line of dials,
+  as in Open Stomp Manager, fixed under the block's card; the other rows (type, model, switches) scroll below them. The
+  knob goes along the dials, then down the rows; a press edits a dial. The dials shrink to fit one line (the EQs:
+  a line under them shows the one the knob is on). **Settings > Appearance > Dial Position: Bottom** puts them at the
+  bottom of the screen; **Block Controls: Sliders** keeps the rows with sliders (as before).
 - **Settings and Save on the Tiny Stomp's Home** (builds 152, 153): the Performance Home shows a wrench and a floppy disk top
   left, on the row with the gear and the scenes. They do what SYS and SAVE do on the other pedals: the wrench opens
   Settings, the floppy disk the save list. **Settings > Knob and Buttons > Settings + Save Icons: Off** hides them.

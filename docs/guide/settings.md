@@ -222,6 +222,9 @@ What the pedal does when a preset needs more of the processor than there is. All
 - **Home Screen** [Performance]: the preset's name big with the chain as a strip of squares, which opens the chain
   (see [The Home screen](home.md)); or **Chain** (as before): the chain is Home.
 - **Tile Labels** [Icons]: the chain's blocks show icons (a copy's number in a small badge); or **Names** (as before).
+- **Block Controls** [Dials]: a block page's controls you turn show as a line of dials, the other rows scrolling
+  under them (see [A block's page](home.md#a-block-s-page)); or **Sliders** (as before): every control a row.
+- **Dial Position** [Top]: the dials under the block's card, or at the **Bottom** of the screen.
 
 **Top Bar**
 

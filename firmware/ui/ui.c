@@ -137,7 +137,7 @@ static int8_t sstk_g[6], sstk_s[6], sstk_t[6];  /* build 104: the groups above t
 static int sdep;
 static int pick_ret;                     /* (the picker's: below) */
 static int (*INFO)(int i, char *label, char *value);
-static struct ui_prefs PF = {0, 0, 1, 1, 0, 30, 1, 1, 0, 0, 1, {0, 1}, 0, 0, 0, 0, 0, 0, 0, 0, {0, 0}, {0, 0}, {0, 0}, 0, 0, 0};
+static struct ui_prefs PF = {0, 0, 1, 1, 0, 30, 1, 1, 0, 0, 1, {0, 1}, 0, 0, 0, 0, 0, 0, 0, 0, {0, 0}, {0, 0}, {0, 0}, 0, 0, 0, 0, 0};
 /* #79: the Performance Home shows (Home, mode 0); Home's last stop (HOME / Back go no further) */
 static int ph(void) { return PF.perf && !cv && !sv && page < 0; }
 static int at_last(void) { return !PF.perf || (!cv && !sv); }
@@ -1489,8 +1489,24 @@ static int has_on(int b) { return B[b].on != 0; }
 static int has_rm(int b) { return CH.free && CH.remove && b < NI && in_chain(b); }   /* v58: "Remove from chain" */
 static int rows(int b) { return (has_on(b) ? 1 : 0) + NP(b) + has_rm(b); }
 static int has_panel(int b) { return has_curve(b) || B[b].panel; }   /* (v52: the Looper / Drums status panel too) */
-static int row_y0(void) { return has_panel(page) ? CURVE_Y + CURVE_H + 4 : ROW_Y; }   /* below the panel: 3 rows */
-static int vis_rows(void) { return has_panel(page) ? 3 : VIS_ROWS; }
+/* build 154: the block pages' dials (Settings > Appearance > Block Controls: Dials): the sliding controls as a strip
+ * of dials in one line, fixed at the top (under the card and any panel) or the bottom of the screen; the other rows
+ * (lists, switches, Remove) scroll in the space left. DL: the page's layout, from dl_update (draw_all, ui_refresh,
+ * page_input). Knob order: Back, the card, then the dials left to right and the rows (top), or the rows, the dials. */
+static struct {
+    int8_t on, pg, nd, nl, narrow, bottom;   /* on: this page shows dials; nd dials, nl rows (Remove counted); narrow:
+                                                1 the dials only (a line under them for one), 2 each its name and
+                                                value at its right (a panel above: lower), 0 under it */
+    int16_t sy, sh, x0, cell, R, ry0, nvis;  /* the strip's top and height, its first cell and their width, the dial's
+                                                radius; the rows' top and how many show */
+    int8_t di[PRM_MAX + 1], li[PRM_MAX + 1];  /* by parameter (then Remove): its dial (-1: a row), its row (-1: a dial) */
+} DL = {0, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, {0}, {0}};
+static int dl_last = -1;                      /* (narrow: the dial the line under them shows when the knob is away) */
+UI_COLD static int dl_on(void) { return DL.on && DL.pg == page; }
+UI_COLD static int row_y0(void) { return dl_on() ? DL.ry0 : has_panel(page) ? CURVE_Y + CURVE_H + 4 : ROW_Y; }   /* below the panel: 3 rows */
+UI_COLD static int vis_rows(void) { return dl_on() ? DL.nvis : has_panel(page) ? 3 : VIS_ROWS; }
+UI_COLD static int dl_dial(int pi) { return dl_on() && pi >= 0 && pi <= PRM_MAX && DL.di[pi] >= 0; }   /* parameter pi is a dial */
+UI_COLD static int dl_li(int pi) { return dl_on() && pi >= 0 && pi <= PRM_MAX ? DL.li[pi] : pi; }      /* its place among the rows */
 
 /* ---- v52: the Looper and Drums pages' panels (in the curve's place) ------------------------------------------ */
 static const char *const loop_st[6] = {"Empty", "Recording", "Playing", "Overdubbing", "Stopped", "Armed"};
@@ -1610,7 +1626,7 @@ static void card_title(int b, char *o)                     /* the card's big lin
     *o = 0;
     if (NP(b) && PRM(b)[0].fmt == UI_LIST) { char v[36]; fmt_value(v, &PRM(b)[0], *PRM(b)[0].v); fit(o, v, F_BODY, card_tw(b, KO(UI_KO_ON) ? 160 : 200)); }
 }
-static void draw_card(void)
+UI_COLD static void draw_card(void)
 {
     int b = page, s = sel == 0 && has_on(b) && !editing, o = KO(UI_KO_ON) ? BACK_W + 6 : 0;   /* v62b: Back, left */
     lcd_fill(0, CARD_Y, LCD_W, CARD_H + 2, BG);
@@ -1641,7 +1657,7 @@ static void draw_card(void)
         text(x + (w - lcd_text_width(l, F_SMALL)) / 2, y + 2, l, on ? BG : TEXT, on ? bcol(b) : OFF, F_SMALL);
     }
 }
-static uint32_t card_hash(void)
+UI_COLD static uint32_t card_hash(void)
 {
     char t[36];
     card_title(page, t);
@@ -1656,7 +1672,7 @@ static int row_mtr(int pi)
 #define RM_X 112
 #define RM_W 116
 static uint32_t h_mrow[32];
-static void row_meter(int r)
+UI_COLD static void row_meter(int r)
 {
     int pi = row_param(page, r), vis = pi - rtop, m = row_mtr(pi);
     if (m < 0 || vis < 0 || vis >= vis_rows()) return;
@@ -1664,9 +1680,11 @@ static void row_meter(int r)
     meter(RM_X, y + 16, RM_W, 3, 0, m, sel == r ? SEL : BG, 0);
     h_mrow[r & 31] = mtr1_hash(m, RM_W);
 }
-static void draw_prow(int r)                               /* a control row (r: page row, >= 1 with on/off) */
+UI_COLD static void draw_dial(int r, int pi);
+UI_COLD static void draw_prow(int r)                               /* a control row (r: page row, >= 1 with on/off) */
 {
-    int b = page, pi = row_param(b, r), vis = pi - rtop;
+    int b = page, pi = row_param(b, r), vis = dl_li(pi) - rtop;
+    if (pi >= 0 && pi < NP(b) && dl_dial(pi)) { draw_dial(r, pi); return; }   /* build 154 */
     if (pi < 0 || vis < 0 || vis >= vis_rows() || pi >= NP(b) + has_rm(b)) return;
     int y = row_y0() + vis * ROW_H, s = sel == r, ed = s && editing;
     uint16_t bg = s ? SEL : BG;
@@ -1700,17 +1718,18 @@ static void draw_prow(int r)                               /* a control row (r: 
     text_right(308, y + 3, buf, ed ? ACCENT : TEXT, bg, F_BODY);
     if (my) row_meter(r);
 }
-static uint32_t prow_hash(int r)
+UI_COLD static uint32_t prow_hash(int r)
 {
-    int pi = row_param(page, r);
+    int pi = row_param(page, r), li = dl_li(pi);
     if (pi < 0 || pi > NP(page)) return 0;
-    if (pi == NP(page)) return hu(hu(H0, 0x52u | (uint32_t)(sel == r) << 8), (uint32_t)(pi - rtop));   /* (Remove) */
+    if (pi == NP(page)) return hu(hu(H0, 0x52u | (uint32_t)(sel == r) << 8), (uint32_t)(li - rtop));   /* (Remove) */
     const struct ui_param *p = &PRM(page)[pi];
-    return hu(hu(hf(hs(H0, p->name), *p->v), (uint32_t)(sel == r) | (uint32_t)editing << 1), (uint32_t)(pi - rtop));
+    if (dl_dial(pi)) li = 0x1000 + DL.di[pi];              /* (build 154: a dial: its place in the strip) */
+    return hu(hu(hf(hs(H0, p->name), *p->v), (uint32_t)(sel == r) | (uint32_t)editing << 1), (uint32_t)(li - rtop));
 }
-static void page_scrollbar(void)
+UI_COLD static void page_scrollbar(void)
 {
-    int vr = vis_rows(), y0 = row_y0(), n = NP(page), h = vr * ROW_H - 2;
+    int vr = vis_rows(), y0 = row_y0(), n = dl_on() ? DL.nl : NP(page), h = vr * ROW_H - 2;
     lcd_fill(LCD_W - 3, y0, 3, h, BG);
     if (n <= vr) return;
     int th = h * vr / n, ty = y0 + (h - th) * rtop / (n - vr);
@@ -1719,6 +1738,171 @@ static void page_scrollbar(void)
 
 /* ---- lists: presets (SYS: load) and SAVE ------------------------------------------------------------ */
 #define LO() (KO(UI_KO_ON) ? -1 : 0)                      /* v62b: the first knob stop: Back (knob only) or row 0 */
+
+/* ---- build 154: the dials (see DL above) ------------------------------------------------------------------------- */
+UI_COLD static int is_dialf(int fmt) { return fmt != UI_LIST && fmt != UI_ONOFF && fmt != UI_ACTION && fmt != UI_HEAD && fmt != UI_GO; }
+UI_COLD static void dl_update(void)
+{
+    if (DL.pg != page) dl_last = -1;
+    DL.on = 0; DL.pg = (int8_t)page;
+    if (page < 0 || mode) return;
+    int n = NP(page), rm = has_rm(page), nd = 0, nl = 0;
+    const struct ui_param *p = PRM(page);
+    int mixer = M && M->rows && PRM0(page) == M->rows;    /* (the Mixer keeps its rows: a meter under each) */
+    if (n + rm > PRM_MAX + 1) return;
+    for (int i = 0; i < n + rm; i++) {
+        int d = PF.dials && !mixer && i < n && is_dialf(p[i].fmt);
+        DL.di[i] = (int8_t)(d ? nd++ : -1);
+        DL.li[i] = (int8_t)(d ? -1 : nl++);
+    }
+    if (!nd) return;
+    DL.nd = (int8_t)nd; DL.nl = (int8_t)nl; DL.bottom = (int8_t)(PF.dial_pos != 0);
+    int top = has_panel(page) ? CURVE_Y + CURVE_H + 4 : ROW_Y, cell = (LCD_W - 20) / nd;
+    int nar = cell < 46 ? 1 : has_panel(page) ? (cell >= 96 ? 2 : 1) : 0;   /* (a panel: little room left) */
+    int R = nar == 1 ? (cell - 3) / 2 : nar ? 12 : cell / 2 - 5, mr = nar ? 12 : 15;
+    if (R > mr) R = mr;
+    if (R < 5) R = 5;
+    DL.cell = (int16_t)cell; DL.R = (int16_t)R; DL.narrow = (int8_t)nar;
+    DL.sh = (int16_t)(nar == 2 ? 42 : nar ? 2 * R + 27 : 2 * R + 44);
+    if (nar == 1 && dl_last < 0) for (int i = 0; i < n && dl_last < 0; i++) if (DL.di[i] >= 0) dl_last = i;
+    DL.x0 = (int16_t)(10 + (LCD_W - 20 - cell * nd) / 2);
+    if (DL.bottom) { DL.sy = (int16_t)(LCD_H - DL.sh - 2); DL.ry0 = (int16_t)top; DL.nvis = (int16_t)((DL.sy - top) / ROW_H); }
+    else { DL.sy = (int16_t)(top - 2); DL.ry0 = (int16_t)(DL.sy + DL.sh + 3); DL.nvis = (int16_t)((LCD_H - DL.ry0 + 2) / ROW_H); }
+    if (DL.nvis < 1) DL.nvis = 1;
+    DL.on = 1;
+}
+/* the knob's next stop on a page with dials: Back, the card, then the dials and the rows (top) or the rows, the dials */
+UI_COLD static int dl_step(int s, int turn)
+{
+    int8_t o[PRM_MAX + 4];
+    int n = 0, h = has_on(page), np = NP(page) + has_rm(page);
+    if (LO() < 0) o[n++] = -1;
+    if (h) o[n++] = 0;
+    for (int g = 0; g < 2; g++)
+        for (int i = 0; i < np && i <= PRM_MAX; i++)
+            if ((DL.di[i] >= 0) == (g == DL.bottom)) o[n++] = (int8_t)(i + h);
+    int k = 0;
+    while (k < n - 1 && o[k] != s) k++;
+    k += turn;
+    return o[k < 0 ? 0 : k >= n ? n - 1 : k];
+}
+UI_COLD static float sqrt_(float x)                                /* (no libm: a guess from the bits, two Newton steps) */
+{
+    if (x <= 0) return 0;
+    union { float f; uint32_t i; } u = {x};
+    u.i = 0x1fbd1df5u + (u.i >> 1);
+    float r = u.f;
+    r = 0.5f * (r + x / r);
+    return 0.5f * (r + x / r);
+}
+UI_COLD static float atan2_(float y, float x)                      /* (about 1e-5 rad) */
+{
+    float ax = x < 0 ? -x : x, ay = y < 0 ? -y : y, mx = ax > ay ? ax : ay, mn = ax > ay ? ay : ax;
+    if (mx == 0) return 0;
+    float a = mn / mx, q = a * a, r = ((-0.0464964749f * q + 0.15931422f) * q - 0.327622764f) * q * a + a;
+    if (ay > ax) r = 1.57079637f - r;
+    if (x < 0) r = 3.14159274f - r;
+    return y < 0 ? -r : r;
+}
+UI_COLD static float sin_(float a)                                 /* (about 1e-3) */
+{
+    while (a > 3.14159274f) a -= 6.28318548f;
+    while (a < -3.14159274f) a += 6.28318548f;
+    float y = 1.27323954f * a - 0.405284735f * a * (a < 0 ? -a : a);
+    return 0.225f * (y * (y < 0 ? -y : y) - y) + y;
+}
+UI_COLD static int cov16(float c) { return c <= 0 ? 0 : c >= 1 ? 16 : (int)(c * 16.0f + 0.5f); }
+/* a dial, as the Manager's: a ring (270 degrees, open at the bottom) lit from f0 (its start, or the middle of a control
+ * either side of 0: pan, a boost / cut) to f in colour arc, a face and a pointer; anti-aliased, on bg */
+UI_COLD static void dial(int cx, int cy, int R, float f, float f0, uint16_t arc, uint16_t bg)
+{
+    float lo = f < f0 ? f : f0, hi = f < f0 ? f0 : f;
+    float t = R >= 10 ? 3.0f : 2.0f, ri = (float)R - t, rb = ri - (R >= 10 ? 2.5f : 1.5f), hw = R >= 10 ? 0.9f : 0.6f;
+    float a = 2.35619449f + f * 4.71238898f, px = sin_(a + 1.57079637f), py = sin_(a);   /* (y down: clockwise) */
+    uint16_t face = mix(bg, TEXT, 2);
+    for (int y = -R - 1; y <= R + 1; y++)
+        for (int x = -R - 1; x <= R + 1; x++) {
+            float fx = (float)x, fy = (float)y, r = sqrt_(fx * fx + fy * fy);
+            if (r > (float)R + 0.6f) continue;
+            uint16_t c = bg;
+            int k = cov16(rb + 0.5f - r);                  /* the face */
+            if (k) c = mix(c, face, k);
+            float pr = fx * px + fy * py, pp = fx * py - fy * px;   /* the pointer: along, across */
+            if (pp < 0) pp = -pp;
+            if (pr > rb * 0.15f && pr < rb - 0.3f && (k = cov16(hw + 0.5f - pp))) c = mix(c, TEXT, k);
+            float d = r - ri < (float)R - r ? r - ri : (float)R - r;   /* the ring */
+            if ((k = cov16(d + 0.5f))) {
+                float u = atan2_(fy, fx) - 2.35619449f;
+                if (u < 0) u += 6.28318548f;
+                u *= 0.212206591f;                         /* (/ 270 degrees) */
+                if (u <= 1.0f) c = mix(c, u >= lo && u <= hi && hi > lo ? arc : TRACK, k);
+            }
+            lcd_fill(cx + x, cy + y, 1, 1, c);
+        }
+}
+UI_COLD static void draw_dial(int r, int pi)
+{
+    const struct ui_param *p = &PRM(page)[pi];
+    int x = DL.x0 + DL.di[pi] * DL.cell, w = DL.cell, R = DL.R, s = sel == r, ed = s && editing, nar = DL.narrow;
+    int y = DL.sy + 2, h = nar == 1 ? 2 * R + 6 : DL.sh - 4;
+    uint16_t bg = ed ? SEL : PANEL, vc = ed ? ACCENT : p->readonly ? DIM : TEXT;
+    if (s) dl_last = pi;
+    lcd_fill(x, y, w, h, PANEL);
+    if (s) rframe(x + 1, y, w - 2, h, w > 30 ? 7 : 4, 2, ACCENT, bg, PANEL);
+    float f0 = p->min < 0 && p->max > 0 && !is_log(p->fmt) ? frac(p, 0) : 0.0f;   /* (either side of 0: from the middle) */
+    dial(nar == 2 ? x + 8 + R : x + w / 2, nar == 2 ? y + h / 2 : y + 3 + R, R, frac(p, *p->v), f0, ed ? ACCENT : p->readonly ? DIM : bcol(page), bg);
+    if (nar == 1) return;
+    char v[36], t[36];
+    fmt_value(v, p, *p->v);
+    if (nar == 2) {                                        /* (beside it: the name, the value) */
+        int tx = x + 2 * R + 16, tw = x + w - 6 - tx;
+        fit(t, p->name, F_SMALL, tw);
+        text(tx, y + 2, t, DIM, bg, F_SMALL);
+        fit(t, v, F_SMALL, tw);
+        text(tx, y + 19, t, vc, bg, F_SMALL);
+        return;
+    }
+    if (lcd_text_width(v, F_SMALL) > w - 6) for (char *c = v; *c; c++) if (*c == ' ' && c != v) { *c = 0; break; }   /* (no room: no unit) */
+    fit(t, v, F_SMALL, w - 6);
+    text(x + (w - lcd_text_width(t, F_SMALL)) / 2, y + 2 * R + 6, t, vc, bg, F_SMALL);
+    fit(t, p->name, F_SMALL, w - 6);
+    text(x + (w - lcd_text_width(t, F_SMALL)) / 2, y + 2 * R + 21, t, DIM, bg, F_SMALL);
+}
+/* narrow: the line under the dials: the name and value of the one the knob is on */
+static uint32_t h_dro;
+UI_COLD static int dro_pi(void)                           /* the dial the line shows: the knob's, else the last (-1) */
+{
+    int pi = row_param(page, sel);
+    if (sel >= 0 && dl_dial(pi) && pi < NP(page)) return pi;
+    return dl_dial(dl_last) && dl_last < NP(page) ? dl_last : -1;
+}
+UI_COLD static uint32_t dro_hash(void)
+{
+    int pi = dro_pi();
+    if (pi < 0) return 1;
+    const struct ui_param *p = &PRM(page)[pi];
+    return hu(hf(hs(H0, p->name), *p->v), (uint32_t)editing | (uint32_t)(row_param(page, sel) == pi) << 1);
+}
+UI_COLD static void dl_readout(void)
+{
+    int y = DL.sy + 2 * DL.R + 9, pi = dro_pi();
+    lcd_fill(10, y, LCD_W - 20, 17, PANEL);
+    h_dro = dro_hash();
+    if (pi < 0) return;
+    const struct ui_param *p = &PRM(page)[pi];
+    int on = row_param(page, sel) == pi;
+    char v[36], t[36];
+    fmt_value(v, p, *p->v);
+    int vw = lcd_text_width(v, F_SMALL);
+    fit(t, p->name, F_SMALL, LCD_W - 44 - vw);
+    text(16, y, t, DIM, PANEL, F_SMALL);
+    text_right(LCD_W - 16, y, v, on && editing ? ACCENT : on ? TEXT : DIM, PANEL, F_SMALL);
+}
+UI_COLD static void dl_strip(void)                         /* the strip's panel (draw_all; the dials: draw_prow) */
+{
+    rbox(6, DL.sy, LCD_W - 12, DL.sh, 8, PANEL, BG);
+    if (DL.narrow == 1) dl_readout();
+}
 static int back_on(void)                                   /* the knob is on Back */
 {
     if (mode == MODE_SETTINGS) return ssel < 0;
@@ -2302,11 +2486,17 @@ static void draw_all(void)
         else { fix_sel(); draw_pname(); h_name = pname_hash(); draw_tiles(1); draw_links(); h_ntiles = layout_sig(); }
         draw_bar(); h_bar = bar_hash();
     } else {
-        if (sel < (has_on(page) ? 1 : 0) + rtop) rtop = sel - (has_on(page) ? 1 : 0);
+        dl_update();                                       /* (build 154: the dials) */
+        int pi = row_param(page, sel), li = dl_li(pi);
+        if (pi < 0) rtop = 0;                              /* (the card, Back: the rows from the top) */
+        else if (li >= 0) {                                /* (a row: shown; a dial: they stay) */
+            if (li < rtop) rtop = li;
+            if (li >= rtop + vis_rows()) rtop = li - vis_rows() + 1;
+        }
         if (rtop < 0) rtop = 0;
-        if (row_param(page, sel) >= rtop + vis_rows()) rtop = row_param(page, sel) - vis_rows() + 1;
         draw_card(); h_row[0] = card_hash();
         if (has_panel(page)) { draw_panel(); h_curve = panel_hash(); }
+        if (dl_on()) dl_strip();
         for (int r = has_on(page) ? 1 : 0; r < rows(page); r++) { draw_prow(r); h_row[r & 31] = prow_hash(r); }
         page_scrollbar();
     }
@@ -2753,11 +2943,15 @@ static void edit_input(int turn, int press)
 static int page_input(int turn, int press)
 {
     if (turn) {
-        sel += turn;
-        if (sel < LO()) sel = LO();
-        if (sel >= rows(page)) sel = rows(page) - 1;
-        int pi = row_param(page, sel);
-        if (pi >= 0 && (pi < rtop || pi >= rtop + vis_rows())) need_full = 1;   /* scrolls */
+        dl_update();
+        if (dl_on()) sel = dl_step(sel, turn);             /* build 154: the dials, then the rows (or the rows first) */
+        else {
+            sel += turn;
+            if (sel < LO()) sel = LO();
+            if (sel >= rows(page)) sel = rows(page) - 1;
+        }
+        int pi = row_param(page, sel), li = dl_li(pi);
+        if (li >= 0 && (li < rtop || li >= rtop + vis_rows())) need_full = 1;   /* scrolls */
     }
     if (press && sel < 0) { go_home(); press = 0; }   /* v62b: Back */
     if (press) {
@@ -3185,6 +3379,7 @@ void ui_refresh(void)
         if (changed(&h_bar, bar_hash())) draw_bar();
         return;
     }
+    dl_update();                                           /* (build 154) */
     if (changed(&h_row[0], card_hash())) draw_card();
     else if (card_mtr(page) && card_mhash(page) != h_mcard) card_meters(page);   /* build 92: just the meters */
     if (has_panel(page) && changed(&h_curve, panel_hash())) draw_panel();
@@ -3195,6 +3390,7 @@ void ui_refresh(void)
             if (m >= 0 && mtr1_hash(m, RM_W) != h_mrow[r & 31]) row_meter(r);
         }
     }
+    if (dl_on() && DL.narrow == 1 && changed(&h_dro, dro_hash())) dl_readout();   /* build 154 */
     static const struct ui_param *shown_list;
     static int shown_n = -1;
     if (PRM0(page) != shown_list || NP(page) != shown_n) {  /* other controls now (e.g. the OD/FX type; build 83: Path) */

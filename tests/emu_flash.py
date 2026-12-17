@@ -622,10 +622,10 @@ if "command" in sym and "accept_upload" in sym:
     # ui_prefs (list_hold at byte 18).
     # (#79: and Home as before: the chain, its tiles' names; the Performance Home is tested on its own, 8p)
     for k_, v_ in (("s_fs_mode", 2.0), ("s_both_tap", 1.0), ("s_both_hold", 2.0), ("s_fs_l", 0.0), ("s_fs_r", 1.0),
-                   ("s_home", 1.0), ("s_tile_names", 1.0)):
+                   ("s_home", 1.0), ("s_tile_names", 1.0), ("s_dials", 1.0)):   # (build 154: sliders; the dials: 8q)
         mu.mem_write(sym[k_], struct.pack("<f", v_))
     PF_LIST_HOLD = 18
-    assert next(x["st_size"] for x in elf.get_section_by_name(".symtab").iter_symbols() if x.name == "PF") == 48                # (#79: perf, names at 44; build 117: fs_txt, fs_st; v57: + fs_tag_bg at 20; v60g: edited_word at 22; build 104: set_list; build 115: fs_blk)
+    assert next(x["st_size"] for x in elf.get_section_by_name(".symtab").iter_symbols() if x.name == "PF") == 52                # (build 154: dials, dial_pos at 48; #79: perf, names at 44; build 117: fs_txt, fs_st; v57: + fs_tag_bg at 20; v60g: edited_word at 22; build 104: set_list; build 115: fs_blk)
     mu.mem_write(sym["PF"] + PF_LIST_HOLD, b"\x01")
     call("bind_init"); call("settings_defaults")          # (v56: as main: the buttons first)
     call("scenes_reset")                                  # (as main does: four copies of the defaults)
@@ -2020,6 +2020,45 @@ if "command" in sym and "accept_upload" in sym:
           and t3.startswith("save:") and t4 == "perf:save" and t5.startswith("settings") and t6 == "perf:settings"
           and t7 == "perf:preset" and t8 in ("perf:gear", "perf:scenes") and t9 == "perf",
           f"{t0} {t1} {t2} {t2b} {t3} {t4} {t5} {t6} {t7} {t8} {t9}")
+    # 8q. build 154: block pages' dials (Settings > Appearance > Block Controls: Dials, the default; Dial Position):
+    # the sliding controls in one line of dials, fixed at the top (or bottom); the knob: the card, the dials, then the
+    # rows (bottom: the rows first); a press on a dial edits it; Sliders: the page as before. DL: ui.c's layout.
+    def labels_(b_):                                       # every knob stop of block b_'s page, in order (its label)
+        call("ui_block_button", b_, 0); call("ui_input", -40, 0, 0)
+        out_ = []
+        for _ in range(16):
+            mu.mem_write(BUF + 8, b"\0" * 48)
+            call("ui_selected", BUF, BUF + 8)
+            l_ = bytes(mu.mem_read(BUF + 8, 48)).split(b"\0")[0].decode() or ustr()
+            if not out_ or out_[-1] != l_: out_.append(l_)
+            call("ui_input", 1, 0, 0)
+        call("ui_home_button")
+        return out_
+    def dl_():                                             # DL: on, nd, nl, narrow, bottom; sy, sh, cell, ry0, nvis
+        r_ = bytes(mu.mem_read(sym["DL"], 20))
+        return struct.unpack("<bbbbbbhhhhhhh", r_[:6] + r_[6:20])
+    def fits_(b_):                                         # the page's layout on the screen: the strip and the rows apart
+        call("ui_block_button", b_, 0); call("ui_refresh"); d_ = dl_(); call("ui_home_button")
+        on_, _, nd_, nl_, _, bot_, sy_, sh_, _, cell_, _, ry0_, nv_ = d_
+        rows_end = ry0_ + nv_ * 29 - 2
+        return on_ == 1 and nv_ >= 1 and sy_ + sh_ <= 240 and cell_ * nd_ <= 300 and (rows_end <= sy_ if bot_ else rows_end <= 240 and ry0_ >= sy_ + sh_)
+    wf_("s_dials", 0.0); wf_("s_dial_pos", 0.0); call("prefs_apply")
+    da = labels_(2); dfit = [fits_(b_) for b_ in range(8)]
+    call("ui_block_button", 2, 0); call("ui_input", 1, 0, 0); call("ui_input", 0, 1, 0)   # (the first dial: edit it)
+    call("ui_selected", BUF, BUF + 8); va_ = rd(BUF); v0_ = rf(va_); call("ui_input", 2, 0, 0); v1_ = rf(va_)
+    call("ui_input", 0, 1, 0); de = ustr(); call("ui_input", 1, 0, 0); de2 = ustr(); mu.mem_write(va_, struct.pack("<f", v0_)); call("ui_home_button")
+    wf_("s_dial_pos", 1.0); call("prefs_apply"); db_ = labels_(2); bfit = [fits_(b_) for b_ in range(8)]
+    wf_("s_dials", 1.0); wf_("s_dial_pos", 0.0); call("prefs_apply"); ds = labels_(2)
+    call("ui_block_button", 2, 0); call("ui_refresh"); doff = dl_()[0]; call("ui_home_button")
+    dials_ = ["Amp: Input", "Amp: Output"]
+    check("app (build 154): block pages' dials: the knob goes to the card, the dials (Input, Output), then the rows; "
+          "Dial Position Bottom: the rows, then the dials; a press edits a dial (a turn moves its value; a press: done, "
+          "the knob moves on); the strip and the rows fit every block's page, top and bottom; Sliders: as before (no "
+          "dials, the rows in their order)",
+          da[0] == "Amp" and da[1:3] == dials_ and len(da) > 3 and db_[0] == "Amp" and db_[-2:] == dials_
+          and sorted(da) == sorted(db_) == sorted(ds) and ds != da and v1_ != v0_ and de == "Amp:" + str(int(de[4:]))
+          and de2 != de and all(dfit) and all(bfit) and doff == 0,
+          f"{da} {db_} {ds} {v0_} {v1_} {de} {de2} {dfit} {bfit} {doff}")
     wf_("s_home", 1.0); wf_("s_tile_names", 1.0); call("prefs_apply")
     # v43c: on Home a preset or scene change leaves the bar alone (the name / boxes show it); on a block page a message
     for _ in range(4):

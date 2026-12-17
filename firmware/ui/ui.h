@@ -223,6 +223,9 @@ struct ui_prefs {
     uint8_t names;            /* #79: the chain view's tiles show the blocks' names (as before); 0: their icons */
     uint8_t load_each;        /* #79: turning the hidden knob on the Performance Home loads every preset it passes; 0:
                                  it shows them and loads the one it rests on (PH_REST ui_refresh calls later) */
+    uint8_t dials;            /* build 154: block pages show their sliding controls as dials, in one line; 0: sliders
+                                 (as before) */
+    uint8_t dial_pos;         /* build 154: 1: the dials at the bottom of the page; 0: at the top */
 };
 #define UI_KO_ON    1         /* holding the knob is Back (Name page: Store / Delete letter / Back); hints say so */
 #define UI_KO_ICON  2         /* Home: the menu icon (left of the gear) */
