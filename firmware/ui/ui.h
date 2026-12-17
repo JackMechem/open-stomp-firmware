@@ -221,6 +221,8 @@ struct ui_prefs {
     uint8_t perf;             /* #79: Home is the Performance Home (the preset big, the chain as a strip that opens the
                                  chain view); 0: the chain view is Home (as before) */
     uint8_t names;            /* #79: the chain view's tiles show the blocks' names (as before); 0: their icons */
+    uint8_t load_each;        /* #79: turning the hidden knob on the Performance Home loads every preset it passes; 0:
+                                 it shows them and loads the one it rests on (PH_REST ui_refresh calls later) */
 };
 #define UI_KO_ON    1         /* holding the knob is Back (Name page: Store / Delete letter / Back); hints say so */
 #define UI_KO_ICON  2         /* Home: the menu icon (left of the gear) */

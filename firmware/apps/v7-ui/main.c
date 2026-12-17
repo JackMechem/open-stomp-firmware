@@ -1599,7 +1599,7 @@ static volatile float s_list_hold = 0;
 static volatile float s_show_scn = 0;
 /* #79: Home: 0 the Performance Home (the preset big, the chain as a strip: its button opens the chain view), 1 the
  * chain (as before); the chain's tiles: 0 the blocks' icons, 1 their names (as before) */
-static volatile float s_home = 0, s_tile_names = 0;
+static volatile float s_home = 0, s_tile_names = 0, s_turn_load = 0;   /* (#79) */
 /* Audio */
 static volatile float s_in_trim = 0, s_ovl = 1, s_monitor = 1, s_ovl_warn = 1;
 static volatile float s_out_stereo = 1;                    /* build 77: Settings > Audio > Output: 0 Mono, 1 Stereo
@@ -1633,6 +1633,7 @@ LABELS(lab_dir, "Normal", "Reversed")
 LABELS(lab_accel, "Off", "Normal", "High")
 LABELS(lab_hold, "Off", "0.3 s", "0.5 s", "0.8 s", "1.2 s")
 LABELS(lab_list_load, "On press", "As you turn")
+LABELS(lab_turn_load, "Where You Stop", "Each One")   /* #79 */
 LABELS(lab_module, "Open the page", "Switch on/off")
 LABELS(lab_boot, "Last used", "First saved", "None")
 LABELS(lab_rec, "Processed", "Dry (DI)", "Both (L/R)")
@@ -2016,7 +2017,7 @@ static const char *const h_fsl[] = {
 };
 static const struct ui_param g_kb[] = {
     HEAD("Knob"), LST("Direction", &s_knob_rev, 1, lab_dir), LST("Fast Turning", &s_accel, 2, lab_accel),
-    LST("Hold to Move a Block", &s_hold, 4, lab_hold),
+    LST("Hold to Move a Block", &s_hold, 4, lab_hold), LST("Turning on Home Loads", &s_turn_load, 1, lab_turn_load),
     HEAD("Lists"), LST("Preset List Loads", &s_list_load, 1, lab_list_load), LST("List Settings", &s_list_hold, 1, lab_list_rows),
     HEAD("Buttons"), LST("Block Buttons", &s_module, 1, lab_module), GO("Button Shortcuts", GR_BTN, 0),
     ACT("Reset the Buttons", act_bind_reset),
@@ -2025,6 +2026,7 @@ static const struct ui_param g_kb[] = {
 };
 static const char *const h_kb[] = {
     0, "Which way turning goes.", "Fast turns while editing go further.", "Hold the knob on a block to move it.",
+    "The preset you stop on, or each one you pass.",
     0, "Turning the preset list loads at once, or not.", "A press opens the list, or edits in place.",
     0, "A block button opens its page, or switches it.", "Button assignments for pages and actions.",
     "The buttons as they came.",
@@ -2033,13 +2035,14 @@ static const char *const h_kb[] = {
 };
 static const struct ui_param g_kb_tiny[] = {   /* the Tiny Stomp: no buttons; its menu instead */
     HEAD("Knob"), LST("Direction", &s_knob_rev, 1, lab_dir), LST("Fast Turning", &s_accel, 2, lab_accel),
-    LST("Hold to Move a Block", &s_hold, 4, lab_hold),
+    LST("Hold to Move a Block", &s_hold, 4, lab_hold), LST("Turning on Home Loads", &s_turn_load, 1, lab_turn_load),
     HEAD("Lists"), LST("Preset List Loads", &s_list_load, 1, lab_list_load), LST("List Settings", &s_list_hold, 1, lab_list_rows),
     HEAD("Menu"), LST("Open the Menu", &s_ko_menu, 2, lab_ko_menu), SW("Double Press Opens It", &s_ko_dbl),
     LST("Footswitches in Menus", &s_ko_fs, 2, lab_ko_fs),
 };
 static const char *const h_kb_tiny[] = {
     0, "Which way turning goes.", "Fast turns while editing go further.", "Hold the knob on a block to move it.",
+    "The preset you stop on, or each one you pass.",
     0, "Turning the preset list loads at once, or not.", "A press opens the list, or edits in place.",
     0, "The menu icon on Home, a hold on Home, or both.", "Press the knob twice fast on Home.",
     "What the footswitches do in menus.",
@@ -2436,6 +2439,7 @@ static const struct { const char *key; volatile float *v; float lo, hi; } skeys[
     {"loop_stop", &s_loop_stop, 0, 2}, {"loop_sync", &s_loop_sync, 0, 1}, {"loop_auto", &s_loop_auto, 0, 1},   /* build 140 */
     {"loop_decay", &s_loop_decay, 0, 4}, {"loop_undo", &s_loop_undo, 0, 1},
     {"home_view", &s_home, 0, 1}, {"tile_names", &s_tile_names, 0, 1},   /* #79 */
+    {"turn_load", &s_turn_load, 0, 1},                                   /* #79 */
 };
 
 /* theme colours: RGB888 <-> the panel's RGB565 */
@@ -2565,7 +2569,7 @@ __attribute__((noipa)) static void prefs_apply(void)       /* every main-loop pa
                            || scenes_in_preset() ? scene_cur + 1 : 0),
         .fs_mode = (uint8_t)(sidx(&s_fs_mode) + 1), .list_hold = s_list_hold > 0.5f, .fs_tag_bg = fs_tag_rgb(),
         .edited_word = s_edited_word > 0.5f,
-        .perf = s_home < 0.5f, .names = s_tile_names > 0.5f,   /* #79 */
+        .perf = s_home < 0.5f, .names = s_tile_names > 0.5f, .load_each = s_turn_load > 0.5f,   /* #79 */
         .knob_only = (uint8_t)(tiny ? UI_KO_ON | (sidx(&s_ko_menu) != 2 ? UI_KO_ICON : 0) | (sidx(&s_ko_menu) != 1 ? UI_KO_HOLD : 0)
                                     : 0),          /* v62: the Tiny Stomp */
     };

@@ -15,7 +15,8 @@ New features come out first in betas: pre-releases like `1.1.0-beta.1`, for tryi
 - **The Performance Home** (#79, build 145): Home now shows the preset's number and its name as large as it fits, the scene, and
   the chain as a strip of small squares (in the block's colour while on, dark while off; a Split as two rows, dark with the signal going straight by while
   the Split is off). The
-  knob starts hidden: turning it loads the next or previous preset. A press shows it on the name; turning left moves
+  knob starts hidden: turning it steps through the presets and loads the one it stops on (after about 0.3 s; Settings >
+  Knob and Buttons > Turning on Home Loads: Each One loads every one it passes). A press shows it on the name; turning left moves
   it to the scenes and the gear, right to the chain strip, which opens the chain view (the Home before). HOME goes back one
   step; on the Performance Home with the knob hidden it opens the chain view, so HOME switches between the two;
   loading another preset hides the knob again. On the Tiny Stomp the chain

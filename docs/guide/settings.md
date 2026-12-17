@@ -92,6 +92,8 @@ light is yellow.
 - **Direction** [Normal]: Normal, Reversed.
 - **Fast Turning** [Normal]: Off, Normal, High.
 - **Hold to Move a Block** [0.5 s]: Off, 0.3 / 0.5 / 0.8 / 1.2 s.
+- **Turning on Home Loads** [Where You Stop]: on the Performance Home, turning the hidden knob loads the preset it
+  stops on (after about 0.3 s), or **Each One** it passes.
 
 **Lists**
 

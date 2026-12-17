@@ -20,7 +20,9 @@ From top to bottom:
   ![A Split chain on the strip](images/home-performance-split.png)
 - **Footswitch bar**: as on the chain view below.
 
-**The knob** starts hidden: turning it loads the next or previous preset, as the footswitches do. Press it to show
+**The knob** starts hidden: turning it steps through the presets, showing each one, and loads the one you stop on
+(after about 0.3 s, or at once if you press); **Settings > Knob and Buttons > Turning on Home Loads: Each One** loads
+every preset you pass instead. Press it to show
 the outline, on the preset name first. Turning left moves it up to the scene boxes, then the gear (then the menu on
 the Tiny Stomp); turning right moves it down to the chain strip. Press to open what is outlined:
 

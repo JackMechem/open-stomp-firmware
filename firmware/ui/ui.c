@@ -79,7 +79,11 @@ static int NI;                  /* v58: all the blocks (the eight and the copies
 #define SEL_BACK (UI_MAXB + 4)
 #define SV_MAX  4               /* (blocks in a row: main.c ROW_MAX) */
 static int sv;                  /* build 83: Home shows the Split view (its two rows) */
-static int cv;                   /* #79: the chain view shows (the Performance Home's strip was pressed) */
+static int cv;
+/* #79: the hidden knob's turns on the Performance Home: the preset shown, not loaded yet (-1: none), and the
+ * ui_refresh calls (50 ms each) left until it loads: it loads once the knob rests (PH_REST), not every one it passes */
+#define PH_REST 6
+static int ph_pend = -1, ph_wait;                   /* #79: the chain view shows (the Performance Home's strip was pressed) */
 static int add_where;           /* v59b: the Add list was opened from the "+" before (0) or after (1) the chain */
 static struct ui_chain CH;
 static int page = -1;           /* -1 = home, else block index (NB: the Settings page, xret: its group) */
@@ -131,7 +135,7 @@ static int8_t sstk_g[6], sstk_s[6], sstk_t[6];  /* build 104: the groups above t
 static int sdep;
 static int pick_ret;                     /* (the picker's: below) */
 static int (*INFO)(int i, char *label, char *value);
-static struct ui_prefs PF = {0, 0, 1, 1, 0, 30, 1, 1, 0, 0, 1, {0, 1}, 0, 0, 0, 0, 0, 0, 0, 0, {0, 0}, {0, 0}, {0, 0}, 0, 0};
+static struct ui_prefs PF = {0, 0, 1, 1, 0, 30, 1, 1, 0, 0, 1, {0, 1}, 0, 0, 0, 0, 0, 0, 0, 0, {0, 0}, {0, 0}, {0, 0}, 0, 0, 0};
 /* #79: the Performance Home shows (Home, mode 0); Home's last stop (HOME / Back go no further) */
 static int ph(void) { return PF.perf && !cv && !sv && page < 0; }
 static int at_last(void) { return !PF.perf || (!cv && !sv); }
@@ -962,9 +966,9 @@ UI_COLD static const struct lcd_font *ph_font(const char *nm, int w)
 UI_COLD static void ph_top(void)                                   /* everything above the strip */
 {
     lcd_fill(0, ST_H, LCD_W, PH_STRIP_Y - ST_H, BG);
-    int cur = P ? P->current() : -1;
+    int cur = ph_pend >= 0 ? ph_pend : P ? P->current() : -1;   /* (turning: the one it'll load) */
     const char *nm = cur >= 0 ? P->name(cur) : 0;
-    int star = nm && P->edited() && !PF.edited_word;
+    int star = nm && ph_pend < 0 && P->edited() && !PF.edited_word;
     if (!nm) nm = "No preset";
     if (PG) {
         int gx = LCD_W - 12 - GEAR_S - (PF.scene ? SCN_W : 0), gs = on_preset == 4;
@@ -985,13 +989,14 @@ UI_COLD static void ph_top(void)                                   /* everything
     char vl[16], *o = t;                                   /* the scene; the preset's level (not 0 dB) */
     pvol_label(vl);
     *o = 0;
-    if (PF.scene) { o = put(t, "Scene "); *o++ = (char)('0' + PF.scene); *o = 0; }
+    if (ph_pend >= 0) *vl = 0;                             /* (not loaded yet: neither) */
+    else if (PF.scene) { o = put(t, "Scene "); *o++ = (char)('0' + PF.scene); *o = 0; }
     int lw = lcd_text_width(t, F_BODY) + (*vl ? lcd_text_width(vl, F_BODY) + (*t ? 16 : 0) : 0), lx = (LCD_W - lw) / 2;
     if (*t) lx = text(lx, PH_SCN_Y, t, DIM, BG, F_BODY);
     if (*t && *vl) { rbox(lx + 6, PH_SCN_Y + F_BODY->base - 7, 4, 4, 2, DIM, BG); lx += 16; }
     if (*vl) text(lx, PH_SCN_Y, vl, DIM, BG, F_BODY);
 }
-static uint32_t ph_top_hash(void) { return hu(pname_hash(), 0x7E00u | (uint32_t)PF.name_size); }
+static uint32_t ph_top_hash(void) { return hu(pname_hash(), 0x7E00u | (uint32_t)PF.name_size | (uint32_t)(ph_pend + 1) << 16); }
 /* the strip: lane 0's blocks in order; at the Split, row A above and row B below, parting and meeting again */
 UI_COLD static void ph_seg(int x0, int y0, int x1, int y1, uint16_t c)   /* a line 2 px wide */
 {
@@ -1060,6 +1065,7 @@ static void ph_track(void)                                 /* another preset: th
     int cur = P ? P->current() : -1;
     if (cur == ph_cur) return;
     ph_cur = cur;
+    ph_pend = -1;                                          /* (a footswitch, MIDI: that one, not the knob's) */
     if (ph() && mode == 0 && on_preset != 3 && on_preset) { on_preset = 0; need_full = 1; }
 }
 /* ---- response curves (EQ): the page's panel and the Home tile's small one ---------------------------------- */
@@ -2626,15 +2632,25 @@ static void split_view_input(int turn, int press, int back)
 
 /* #79: the Performance Home: the knob hidden (0): turning loads the next / previous preset, a press shows it on the
  * name; shown: turning moves it along (the menu 5, the gear 4, the scenes 2,) the name 1, the strip 6 */
+UI_COLD static void ph_load(void)                          /* the preset the knob rests on: load it */
+{
+    int c = ph_pend;
+    ph_pend = -1;
+    if (c >= 0 && P && c != P->current() && P->load(c) == 0) ph_cur = c;   /* (the knob stays hidden) */
+}
 UI_COLD static void ph_input(int turn, int press, int back)
 {
+    if ((press || back) && ph_pend >= 0) ph_load();       /* (turned, then pressed: that one, now) */
     if (back) { on_preset = 0; return; }
     if (!on_preset) {
         if (press) on_preset = 1;
         else if (turn && P) {
-            int c = P->current(), d = turn > 0 ? 1 : -1;
+            int c = ph_pend >= 0 ? ph_pend : P->current(), d = turn > 0 ? 1 : -1;
             for (int k = turn * d; k > 0; k--) { int i = step_from(c, d); if (i < 0) break; c = i; }
-            if (c >= 0 && c != P->current() && P->load(c) == 0) ph_cur = c;   /* (the knob stays hidden) */
+            if (c < 0) return;
+            if (PF.load_each) { if (c != P->current() && P->load(c) == 0) ph_cur = c; }   /* (as before) */
+            else if (c == P->current()) ph_pend = -1;      /* (back where it was) */
+            else { ph_pend = c; ph_wait = PH_REST; }       /* shown now, loaded when the knob rests */
         }
         return;
     }
@@ -3112,6 +3128,7 @@ static int changed(uint32_t *seen, uint32_t h) { if (h == *seen) return 0; *seen
 void ui_refresh(void)
 {
     if (suspended) return;
+    if (ph_pend >= 0 && --ph_wait <= 0) ph_load();         /* #79: the knob rested */
     page_clamp();                                          /* (a type change from a preset / scene / CC) */
     if (msg_ticks && --msg_ticks == 0) {                   /* the message is over */
         if (page < 0 && (mode == 0 || mode == MODE_MOVE)) { draw_bar(); h_bar = bar_hash(); }
