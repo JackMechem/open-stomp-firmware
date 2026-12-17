@@ -2003,6 +2003,23 @@ if "command" in sym and "accept_upload" in sym:
           and c11 == rd(sym["preset_cur"]) and q12 == "home:2" and q13 == "perf"
           and q14.startswith("home:") and q15 == "perf" and q16 == "perf" and q17.startswith("home:") and q18 == q17 and q19 == "perf",
           f"{pfb} {q0} {c0} {e1} {c1w} {c1x} {c1} {q1} {c2w} {c2} {q2} {q3} {q4} {q5} {q6} {q7} {q8} {q9} {q10} {q11} {q11b} {q11c} {q12} {q13} {q14} {q15} {q16} {q17} {q18} {q19}")
+    # build 152: the Tiny Stomp's Performance Home: Settings (the wrench, SYS) and Save (the floppy, SAVE) top left,
+    # knob stops between the menu icon and the gear; Settings > Knob > Settings + Save Icons off: gone (the old way)
+    tn0 = rd(sym["tiny"]); wr(sym["tiny"], 1); call("prefs_apply"); call("ui_set_menu", sym["menu_page"])
+    call("ui_input", 0, 1, 0); call("ui_input", -30, 0, 0); t0 = ustr()
+    call("ui_input", 1, 0, 0); t1 = ustr(); call("ui_input", 1, 0, 0); t2 = ustr(); call("ui_input", 1, 0, 0); t2b = ustr()
+    call("ui_input", -1, 0, 0); call("ui_input", 0, 1, 0); t3 = ustr(); call("ui_home_button"); t4 = ustr()
+    call("ui_input", -1, 0, 0); call("ui_input", 0, 1, 0); t5 = ustr(); call("ui_sys_button"); t6 = ustr()
+    wf_("s_ko_btns", 0.0); call("prefs_apply"); t7 = ustr(); call("ui_input", -30, 0, 0); call("ui_input", 1, 0, 0); t8 = ustr()
+    wf_("s_ko_btns", 1.0); wr(sym["tiny"], tn0); call("prefs_apply"); call("ui_set_menu", 0)
+    call("ui_input", 0, 0, 1); t9 = ustr()
+    check("app (build 152): the Tiny Stomp's Performance Home: from the menu icon the knob goes to Settings, Save, then "
+          "the gear; Save opens the save list, Settings opens Settings (HOME / SYS back: the knob still on it); "
+          "Settings + Save Icons off: not there (the menu icon, then the gear)",
+          t0 == "perf:menu" and t1 == "perf:settings" and t2 == "perf:save" and t2b in ("perf:gear", "perf:scenes")
+          and t3.startswith("save:") and t4 == "perf:save" and t5.startswith("settings") and t6 == "perf:settings"
+          and t7 == "perf:preset" and t8 in ("perf:gear", "perf:scenes") and t9 == "perf",
+          f"{t0} {t1} {t2} {t2b} {t3} {t4} {t5} {t6} {t7} {t8} {t9}")
     wf_("s_home", 1.0); wf_("s_tile_names", 1.0); call("prefs_apply")
     # v43c: on Home a preset or scene change leaves the bar alone (the name / boxes show it); on a block page a message
     for _ in range(4):

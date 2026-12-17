@@ -106,7 +106,8 @@ static const struct ui_presets *P;
 static int mode;
 static int lsel, ltop;
 static int on_preset = 1;        /* Home: 1 the preset name is selected (press: preset list), 2 the scenes (v43), 3 picking
-                                    a scene with the knob, 4 the Preset page's gear (v59), 5 the menu icon (v62); 0 a block */
+                                    a scene with the knob, 4 the Preset page's gear (v59), 5 the menu icon (v62), 6 the
+                                    strip (#79), 7 Settings, 8 Save (the Tiny's Performance Home, UI_KO_BTNS); 0 a block */
 static int scene_sel;            /* (picking: the scene asked for, 0..3) */
 static volatile float *POS;      /* chain positions by block (NULL: blocks.h order) */
 static char nbuf[NAME_LEN + 1];  /* Name page: the name, space padded */
@@ -130,6 +131,7 @@ static int ph_cur = -2;          /* (the preset it last showed: another, the kno
 #define PH_STRIP_W (LCD_W - 2 * PH_STRIP_X)
 #define KO(bit) (PF.knob_only & (bit))           /* v62: knob only (the Tiny Stomp) */
 #define MICON() (MG && KO(UI_KO_ICON))           /* Home shows the menu icon */
+#define HBTNS() (KO(UI_KO_BTNS) != 0)            /* the Performance Home shows Settings and Save, top left */
 static int NG, sgrp = -1, ssel, stop, sedit;   /* sgrp -1: the group list; stop: the first row shown */
 static int8_t sstk_g[6], sstk_s[6], sstk_t[6];  /* build 104: the groups above this one (HOME goes back to their row) */
 static int sdep;
@@ -737,7 +739,7 @@ static int fs_text(int s, char *num, char *name, int *on)
     return 0;
 }
 static int any_preset(void) { if (P) for (int i = 0; i < P->count; i++) if (P->name(i)) return 1; return 0; }
-static int bar_hint(void) { return KO(UI_KO_ON) && !mode && page < 0 && (on_preset == 4 || (on_preset == 5 && at_last())) ? on_preset : 0; }
+static int bar_hint(void) { return KO(UI_KO_ON) && !mode && page < 0 && (on_preset == 4 || on_preset >= 7 || (on_preset == 5 && at_last())) ? on_preset : 0; }
 static void draw_bar(void)
 {
     lcd_fill(0, BAR_Y, LCD_W, BAR_H + 4, BG);
@@ -747,7 +749,8 @@ static void draw_bar(void)
     if (msg_ticks) { char t[48]; fit(t, msg, F_BODY, LCD_W - 28); text(14, BAR_Y + 2, t, ACCENT, PANEL, F_BODY); return; }
     if (hint) {
         char t[48];
-        fit(t, hint == 5 ? "Settings, Tuner, Looper, Drums" : "This preset: save, chain", F_BODY, LCD_W - 28);
+        fit(t, hint == 5 ? "Settings, Tuner, Looper, Drums" : hint == 7 ? "Settings" : hint == 8 ? "Save preset"
+               : "This preset: save, chain", F_BODY, LCD_W - 28);
         text(14, BAR_Y + 2, t, TEXT, PANEL, F_BODY);
         return;
     }
@@ -825,6 +828,8 @@ static uint32_t bar_hash(void)
 }
 
 /* ---- Home ------------------------------------------------------------------------------------------ */
+#include "blkicons.h"                                      /* (the blocks' icons; the Tiny's Settings / Save) */
+UI_COLD static void icon(int x, int y, const uint8_t *ic, uint16_t c, uint16_t bg);
 /* v59: the Preset page's gear, 20 x 20, anti-aliased (4 x 4 samples a pixel): 8 teeth, a body, a hole */
 #define GEAR_S 20
 UI_COLD static void gear(int x, int y, uint16_t c, uint16_t bg)
@@ -976,6 +981,12 @@ UI_COLD static void ph_top(void)                                   /* everything
         gear(gx, PH_TOP_Y, gs ? ACCENT : DIM, BG);
     }
     if (PF.scene) draw_scenes();
+    if (HBTNS())                                           /* the Tiny Stomp: SYS and SAVE, top left (18 px icons) */
+        for (int k = 0; k < 2; k++) {
+            int x = 10 + k * 30, s = on_preset == 7 + k;   /* (left edge as the menu icon above) */
+            if (s) ph_outline(x - 5, PH_TOP_Y - 2, 28, GEAR_S + 4, 6);
+            icon(x, PH_TOP_Y + 1, k ? bi_save : bi_wrench, s ? ACCENT : DIM, BG);
+        }
     char t[40];
     if (cur >= 0) { two(t, cur + 1); text((LCD_W - lcd_text_width(t, F_TITLE)) / 2, PH_NUM_Y, t, ACCENT, BG, F_TITLE); }
     int sw = star ? lcd_text_width("*", F_HUGE) + 2 : 0, w = LCD_W - 24 - sw;
@@ -1351,8 +1362,6 @@ static void draw_add_tile(int which)                      /* v59b: small: "+" be
 }
 static int tile_mtr(int b) { return M && b < NI && !placeholder(b); }
 /* #79: a block's icon (the chain view's tiles, unless prefs.names), the number of a copy ("Delay 2") in a badge */
-#include "blkicons.h"
-UI_COLD static void icon(int x, int y, const uint8_t *ic, uint16_t c, uint16_t bg);
 static const uint8_t *bicon(int b)
 {
     int i = B[b].icon ? B[b].icon : kindof(b) < 8 ? kindof(b) + 1 : 0;
@@ -2661,9 +2670,10 @@ UI_COLD static void ph_input(int turn, int press, int back)
         return;
     }
     if (turn) {
-        int st[5], n = 0, k = 0;
+        int st[7], n = 0, k = 0;
         if (MICON()) st[n++] = 5;                      /* (as on the screen, up from the name: the scenes, the gear,
-                                                          the menu; down: the chain) */
+                                                          Save, Settings, the menu; down: the chain) */
+        if (HBTNS()) { st[n++] = 7; st[n++] = 8; }
         if (PG) st[n++] = 4;
         if (PF.scene) st[n++] = 2;
         st[n++] = 1;
@@ -2676,6 +2686,8 @@ UI_COLD static void ph_input(int turn, int press, int back)
         if (on_preset == 1) { if (P) list_open(MODE_LOAD); }
         else if (on_preset == 4) pp_open();
         else if (on_preset == 5) menu_open();
+        else if (on_preset == 7) { if (G && NG) settings_open(); else message("Settings: not available", ""); }   /* (SYS) */
+        else if (on_preset == 8) { if (P) list_open(MODE_SAVE); }                                                 /* (SAVE) */
         else if (on_preset == 2) { on_preset = 3; scene_sel = PF.scene ? PF.scene - 1 : 0; }
         else if (on_preset == 6) { cv = 1; on_preset = 0; }   /* the chain view (the tile selected last time) */
         need_full = 1;
@@ -3086,6 +3098,7 @@ void ui_set_prefs(const struct ui_prefs *p)
     if (!PF.scene && (on_preset == 2 || on_preset == 3)) on_preset = 1;        /* (the scenes went away) */
     if (!MICON() && on_preset == 5) on_preset = 1;                             /* (v62: the menu icon went away) */
     if (!PF.perf && on_preset == 6) on_preset = 1;                             /* (#79: the Performance Home went away) */
+    if ((!PF.perf || !HBTNS()) && on_preset >= 7) on_preset = 1;              /* (its Settings / Save icons went away) */
 }
 int ui_step_preset(int dir) { return step_preset(dir); }
 void ui_power(const struct ui_power *p) { pw = *p; }
@@ -3233,8 +3246,9 @@ UI_COLD const char *ui_state(void)
         return s;
     }
     if (ph()) {                                            /* #79 */
-        static const char *const pn[7] = {"perf", "perf:preset", "perf:scenes", "perf:scenes:pick", "perf:gear", "perf:menu", "perf:chain"};
-        put(o, pn[on_preset >= 0 && on_preset < 7 ? on_preset : 0]);
+        static const char *const pn[9] = {"perf", "perf:preset", "perf:scenes", "perf:scenes:pick", "perf:gear", "perf:menu", "perf:chain",
+                                          "perf:settings", "perf:save"};
+        put(o, pn[on_preset >= 0 && on_preset < 9 ? on_preset : 0]);
         return s;
     }
     if (page < 0) {

@@ -1569,6 +1569,7 @@ static const char *theme_label(int i) { return i >= 0 && i < UI_THEMES ? ui_them
  * menu: 0 the icon on Home and a hold on Home, 1 the icon only, 2 a hold only (always one of them: Settings is in it).
  * Footswitches in menus (away from Home): 0 as on Home, 1 left Back / right Home, 2 left Back / right a knob press. */
 static volatile float s_ko_menu = 0, s_ko_fs = 0, s_ko_dbl = 1;   /* (build 111: a double press on Home: the menu) */
+static volatile float s_ko_btns = 1;                       /* build 152: the Performance Home's Settings / Save icons */
 /* Display */
 static volatile float s_name_size = 0, s_tiles = 0, s_bar = 1, s_dsp = 1, s_battery = 0, s_msg = 1;
 static volatile float s_edited_word = 0;                   /* v60g: Display > Edited mark */
@@ -2038,14 +2039,14 @@ static const struct ui_param g_kb_tiny[] = {   /* the Tiny Stomp: no buttons; it
     LST("Hold to Move a Block", &s_hold, 4, lab_hold), LST("Turning on Home Loads", &s_turn_load, 1, lab_turn_load),
     HEAD("Lists"), LST("Preset List Loads", &s_list_load, 1, lab_list_load), LST("List Settings", &s_list_hold, 1, lab_list_rows),
     HEAD("Menu"), LST("Open the Menu", &s_ko_menu, 2, lab_ko_menu), SW("Double Press Opens It", &s_ko_dbl),
-    LST("Footswitches in Menus", &s_ko_fs, 2, lab_ko_fs),
+    LST("Footswitches in Menus", &s_ko_fs, 2, lab_ko_fs), SW("Settings + Save Icons", &s_ko_btns),
 };
 static const char *const h_kb_tiny[] = {
     0, "Which way turning goes.", "Fast turns while editing go further.", "Hold the knob on a block to move it.",
     "The preset you stop on, or each one you pass.",
     0, "Turning the preset list loads at once, or not.", "A press opens the list, or edits in place.",
     0, "The menu icon on Home, a hold on Home, or both.", "Press the knob twice fast on Home.",
-    "What the footswitches do in menus.",
+    "What the footswitches do in menus.", "Top left on the Performance Home.",
 };
 static const char *const h_btn[] = {   /* (one line for every shortcut row: the headings get it too, unseen) */
     "Press, then press the button or pair for it.", "Press, then press the button or pair for it.",
@@ -2441,6 +2442,7 @@ static const struct { const char *key; volatile float *v; float lo, hi; } skeys[
     {"loop_decay", &s_loop_decay, 0, 4}, {"loop_undo", &s_loop_undo, 0, 1},
     {"home_view", &s_home, 0, 1}, {"tile_names", &s_tile_names, 0, 1},   /* #79 */
     {"turn_load", &s_turn_load, 0, 1},                                   /* #79 */
+    {"knob_btns", &s_ko_btns, 0, 1},                                     /* build 152: the Tiny's Settings / Save icons */
 };
 
 /* theme colours: RGB888 <-> the panel's RGB565 */
@@ -2572,7 +2574,7 @@ __attribute__((noipa)) static void prefs_apply(void)       /* every main-loop pa
         .edited_word = s_edited_word > 0.5f,
         .perf = s_home < 0.5f, .names = s_tile_names > 0.5f, .load_each = s_turn_load > 0.5f,   /* #79 */
         .knob_only = (uint8_t)(tiny ? UI_KO_ON | (sidx(&s_ko_menu) != 2 ? UI_KO_ICON : 0) | (sidx(&s_ko_menu) != 1 ? UI_KO_HOLD : 0)
-                                    : 0),          /* v62: the Tiny Stomp */
+                                      | (s_ko_btns > 0.5f ? UI_KO_BTNS : 0) : 0),          /* v62: the Tiny Stomp */
     };
     for (int s = 0; s < 2; s++) p.fs_txt[s] = fsm_bar(s, fs_job(s) == FS_PP, &p.fs_st[s]);   /* build 117 (#57) */
     ui_set_prefs(&p);

@@ -227,6 +227,7 @@ struct ui_prefs {
 #define UI_KO_ON    1         /* holding the knob is Back (Name page: Store / Delete letter / Back); hints say so */
 #define UI_KO_ICON  2         /* Home: the menu icon (left of the gear) */
 #define UI_KO_HOLD  4         /* Home: a hold opens the menu (on a block tile it still moves the block) */
+#define UI_KO_BTNS  8         /* the Performance Home: Settings (SYS) and Save (SAVE) icons, top left */
 /* v43: Home's scene boxes are a stop for the edit knob (after the preset name): press, then turn = scene, press or
  * HOME = done. go(c) switches to scene c (0..3). */
 void ui_set_scene_go(void (*go)(int c));
