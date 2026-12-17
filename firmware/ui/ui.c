@@ -749,8 +749,8 @@ static void draw_bar(void)
     if (msg_ticks) { char t[48]; fit(t, msg, F_BODY, LCD_W - 28); text(14, BAR_Y + 2, t, ACCENT, PANEL, F_BODY); return; }
     if (hint) {
         char t[48];
-        fit(t, hint == 5 ? "Settings, Tuner, Looper, Drums" : hint == 7 ? "Settings" : hint == 8 ? "Save preset"
-               : "This preset: save, chain", F_BODY, LCD_W - 28);
+        fit(t, hint == 5 ? "Settings, Tuner, Looper, Drums" : hint == 7 ? "Global Settings" : hint == 8 ? "Save Preset"
+               : "Preset Settings", F_BODY, LCD_W - 28);
         text(14, BAR_Y + 2, t, TEXT, PANEL, F_BODY);
         return;
     }

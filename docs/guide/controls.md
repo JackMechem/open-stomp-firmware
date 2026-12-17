@@ -35,7 +35,7 @@ buttons do is on the screen instead:
   from the preset name, the knob goes to the scenes, the gear, Save, Settings, then the menu icon.
 - **Saving.** The gear right of the preset name also opens the Preset page; its **Save / rename** opens the save list.
   (With the menu icon or the gear selected, the footswitch bar says what they hold: **Settings, Tuner, Looper,
-  Drums** and **This preset: save, chain**.) On
+  Drums** and **Preset Settings**.) On
   the Name page, hold the knob for **Store the preset**, **Delete letter** and **Back to the list**.
 - **Blocks on and off.** Open the block's page and press its top card, or use a footswitch in Stomp mode.
 - **Updating the firmware.** Update mode is the same as on the other pedals: hold both footswitches while plugging in
