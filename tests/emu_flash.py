@@ -902,7 +902,7 @@ if "command" in sym and "accept_upload" in sym:
           sb == "settings:7.8" and b1 == 1 - b0 and b2 == b0 and a1 == 0.0 and a2 == 1.0, f"{sb} {b0} {b1} {b2} {a1} {a2}")
     # the global EQ: a page opened from Settings (its On / Off in the card), HOME comes back to the list
     gq, gqon = sym["geq"], sym["geq_on"]
-    call("ui_sys_button"); call("ui_input", 2, 0, 0); call("ui_input", 0, 1, 0); call("ui_input", 3, 0, 0)   # Sound > Global EQ
+    call("ui_sys_button"); call("ui_input", 2, 0, 0); call("ui_input", 0, 1, 0); call("ui_input", 4, 0, 0)   # Sound > Global EQ (build 157: Flat Input above it)
     call("ui_input", 0, 1, 0); g0 = ustr()
     call("ui_input", 0, 1, 0); gon = fl(gqon)                            # the card: on
     call("ui_input", 8, 0, 0); call("ui_input", 0, 1, 0); ge = ustr()                     # Mid: +3 dB (3 detents,
@@ -910,7 +910,7 @@ if "command" in sym and "accept_upload" in sym:
     call("ui_input", 0, 1, 0); call("ui_input", 0, 0, 1); gb = ustr(); gmid = fl(gq + 6 * 4)
     call("ui_input", 0, 0, 1); call("ui_input", 0, 0, 1); gc = ustr()
     check("app: Settings > Sound > Global EQ opens its page; the card switches it on; Mid edits geq[6]; HOME back to its row",
-          g0 == "Global EQ:0" and gon == 1.0 and ge == "Global EQ:8:edit" and gmid == 3.0 and gb == "settings:2.5"
+          g0 == "Global EQ:0" and gon == 1.0 and ge == "Global EQ:8:edit" and gmid == 3.0 and gb == "settings:2.6"
           and gc == "home:preset", f"{g0} {gon} {ge} {gmid} {gb} {gc}")
     # the G-EQ button: opens the global EQ page from Home, again switches it off, HOME back Home
     call("ui_page_button", sym["geq_block"]); b0 = ustr(); on0 = fl(gqon)
@@ -1165,6 +1165,39 @@ if "command" in sym and "accept_upload" in sym:
     fill = lambda a, v: mu.mem_write(a, struct.pack("<32f", *([v] * 32)))
     rd32 = lambda a: struct.unpack("<32f", bytes(mu.mem_read(a, 128)))
     fill(IN, 0.25); fill(sym["rec_tap"], 0.1); fill(sym["usb_l"], 0.0); fill(sym["usb_r"], 0.0)
+    # build 157: Flat Input (the input's treble lift taken out) is the first thing proc does. Dry (Record) is its
+    # output. On: it matches the filter worked out here, sample by sample (a step, then the highest frequency); off:
+    # the input as it arrives. The routing tests below run with it off (their constant input exactly as it arrives).
+    def flat_ref(xs, z=0.0):
+        b0, b1, a1 = 0.442759003, -0.284311511, -0.841552508
+        ys = []
+        for x in xs:
+            y = b0 * x + z; z = b1 * x - a1 * y; ys.append(y)
+        return ys
+    wf(sym["s_in_flat"], 1.0); wf(sym["in_flat"], 1.0); wf(sym["in_flat_w"], 1.0); wf(sym["in_flat_z"], 0.0)
+    wr(sym["rec_src"], 1); wf(sym["in_gain"], 1.0); wf(sym["rec_gain"], 1.0)
+    alt = [0.25 if i % 2 == 0 else -0.25 for i in range(32)]
+    xs = [0.25] * 32 * 8 + alt * 8
+    got = []
+    for k in range(16):
+        mu.mem_write(IN, struct.pack("<32f", *xs[32 * k:32 * k + 32])); call("proc_fn", IN, OL, OR, 32)
+        got += rd32(sym["rec_l"])
+    ref = flat_ref(xs)
+    fl_err = max(abs(g_ - r_) for g_, r_ in zip(got, ref))
+    fl_dc, fl_ny = got[32 * 8 - 1], max(abs(v) for v in got[-32:])
+    wf(sym["in_flat"], 0.0)
+    mu.mem_write(IN, struct.pack("<32f", *alt)); call("proc_fn", IN, OL, OR, 32); fl_glide = rd32(sym["rec_l"])
+    fl_w1 = fl(sym["in_flat_w"])
+    for _ in range(15): call("proc_fn", IN, OL, OR, 32)                # (10 ms: 480 samples)
+    fl_off = rd32(sym["rec_l"])
+    check("app (build 157): Flat Input: the filter as worked out (a step, then the highest frequency), unity in the "
+          "bass, -8 dB at the top; off glides over 10 ms (no jump), then the input as it arrives",
+          fl_err < 1e-5 and abs(fl_dc - 0.25) < 1e-4 and abs(fl_ny - 0.25 * 0.39482) < 1e-3
+          and abs(fl_w1 - (1 - 32 / 480)) < 1e-6 and abs(abs(fl_glide[0]) - fl_ny) < 0.01
+          and fl_off == tuple(alt) and fl(sym["in_flat_w"]) == 0.0,
+          f"{fl_err} {fl_dc} {fl_ny} {fl_w1} {fl_glide[0]} {fl_off[:2]}")
+    wf(sym["s_in_flat"], 0.0); wf(sym["in_flat"], 0.0); wf(sym["in_flat_w"], 0.0); wf(sym["in_flat_z"], 0.0)
+    fill(IN, 0.25)
     def run(src, ig, rg, mon):
         fill(OL, 0.5); fill(OR, 0.0)
         wr(sym["rec_src"], src); wf(sym["in_gain"], ig); wf(sym["rec_gain"], rg); wf(sym["monitor"], mon)

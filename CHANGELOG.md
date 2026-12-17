@@ -206,6 +206,11 @@ Build 159: the 1.1.2 betas, as a stable release. Use it with Open Stomp Manager 
 
 ### Fixed
 
+- **The clean input was too bright** (build 157): the pedal's input circuit lifts the treble by about 8 dB (rising
+  from about 1.3 kHz to 3.4 kHz), and the stock firmware takes that lift back out; Open Stomp didn't, so its clean
+  signal, the USB dry recording and everything in the chain were brighter than on stock. The input now passes
+  through the matching correction first, measured on the Lite and the full Dual Stomp. **Settings > Sound > Flat
+  Input: Off** keeps the brighter sound of earlier builds.
 - **HOME on the Performance Home** (#79, build 150): missed from 1.1.2-beta.4, whose notes describe it. HOME now
   switches between the Performance Home and the chain view; with the outline on the name, it hides the outline first.
 - **Bluetooth status buffers too small.** The status line had grown past the buffers that track what was sent over

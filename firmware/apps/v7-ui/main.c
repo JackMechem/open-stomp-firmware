@@ -595,6 +595,8 @@ static float usb_level, bt_level;
 #define BT_GAIN 2.0f
 static volatile int bt_audio;                              /* v48c: Bluetooth audio mixed in (module ready, setting on) */
 static volatile float in_gain = 1, rec_gain = 1, play_gain = 1, monitor = 1;   /* Settings (prefs_apply) */
+static volatile float in_flat = 1;                       /* build 157: Flat Input (prefs_apply) */
+static float in_flat_buf[AUDIO_BLOCK_MAX], in_flat_z, in_flat_w = 1;
 static volatile int rec_src;
 static volatile int out_st;                                /* build 77: the output is stereo (prefs_apply) */
 static volatile float s_play_knob, s_wrap;
@@ -753,8 +755,28 @@ __attribute__((noipa)) static void ovl_guard(int cn)       /* (the audio interru
     prev = eff;
 }
 
+/* build 157: the input circuit lifts the treble (a first-order shelf, about 1.3 to 3.4 kHz, +8 dB, measured on the
+   Lite and the full Dual Stomp); stock takes it out. This is its inverse (unity in the bass), fitted to both
+   pedals' sweeps. Off: the input as it arrives (builds before 157); a switch glides over 10 ms. */
+static const float *flat_input(const float *in, int n)
+{
+    const float b0 = 0.442759003f, b1 = -0.284311511f, a1 = -0.841552508f;
+    float z = in_flat_z, w0 = in_flat_w, t = in_flat, d = t - w0, st = (float)n / 480.0f;
+    float w1 = d > st ? w0 + st : d < -st ? w0 - st : t, inv = 1.0f / (float)n;
+    in_flat_w = w1;
+    for (int i = 0; i < n; i++) {                          /* (runs either way: no click when it comes on) */
+        float x = in[i], y = b0 * x + z;
+        z = b1 * x - a1 * y;
+        float w = w0 + (w1 - w0) * (float)(i + 1) * inv;
+        in_flat_buf[i] = x + w * (y - x);
+    }
+    in_flat_z = z;
+    return w0 == 0.0f && w1 == 0.0f ? in : in_flat_buf;
+}
+
 static void proc(const float *in, float *out_l, float *out_r, int n)
 {
+    in = flat_input(in, n);
     int loop_pre = s_loop_pos > 0.5f, two = out_st;
     const float *dry = in;                                 /* the input as it arrives (USB: Record dry) */
     float x0 = s_tun, st = (float)n / (48000.0f * TUN_FADE_S), x1 = tun_req ? x0 + st : x0 - st;
@@ -1602,6 +1624,7 @@ static volatile float s_show_scn = 0;
  * chain (as before); the chain's tiles: 0 the blocks' icons, 1 their names (as before) */
 static volatile float s_home = 0, s_tile_names = 0, s_turn_load = 0;   /* (#79) */
 static volatile float s_dbl_def = 1;                       /* build 156: a double press on a dial / slider: its default */
+static volatile float s_in_flat = 1;                       /* build 157: the input's treble lift taken out (as stock) */
 static volatile float s_dials = 0, s_dial_pos = 0;         /* build 154: block pages: dials (0) / sliders; dials top / bottom */
 /* Audio */
 static volatile float s_in_trim = 0, s_ovl = 1, s_monitor = 1, s_ovl_warn = 1;
@@ -2085,7 +2108,7 @@ static const struct ui_param g_btno[] = {
 };
 static const struct ui_param g_sound[] = {
     HEAD("Input and Output"), {"Input Trim", &s_in_trim, -12, 12, 1, UI_DB, 0, 0}, LST("Output", &s_out_stereo, 1, lab_out),
-    SW("Pedal Sound to Outputs", &s_monitor),
+    SW("Pedal Sound to Outputs", &s_monitor), SW("Flat Input", &s_in_flat),                     /* build 157 */
     HEAD("Global EQ"), GO("Global EQ", GR_GEQ, lab_geq),
     HEAD("Defaults"), LST("New Amp Engine", &s_def_amp, 1, amp_def_label), LST("New Cab Length", &s_def_cab, CAB_LENS - 1, cab_len_label),
     HEAD("Presets and Chains"), LST("Tails Across Presets", &s_tails, 2, lab_tails), SW("Wah in Fixed Chains", &s_wah_fixed),
@@ -2093,6 +2116,7 @@ static const struct ui_param g_sound[] = {
 };
 static const char *const h_sound[] = {
     0, "The input's level, before everything.", "Mono, or stereo out of both outputs.", "Off: only USB gets the sound.",
+    "Removes the input's treble lift, as stock. Off: brighter.",
     0, "The output EQ for all presets.",
     0, "What a new Amp starts with.", "What a new Cab starts with.",
     0, "Delay and reverb tails on a preset change.", "Fixed chains get a Wah block.",
@@ -2453,6 +2477,7 @@ static const struct { const char *key; volatile float *v; float lo, hi; } skeys[
     {"knob_btns", &s_ko_btns, 0, 1},                                     /* build 152: the Tiny's Settings / Save icons */
     {"block_dials", &s_dials, 0, 1}, {"dial_pos", &s_dial_pos, 0, 1},    /* build 154 */
     {"dbl_default", &s_dbl_def, 0, 1},                                   /* build 156 */
+    {"in_flat", &s_in_flat, 0, 1},                                       /* build 157 */
 };
 
 /* theme colours: RGB888 <-> the panel's RGB565 */
@@ -2625,6 +2650,7 @@ __attribute__((noipa)) static void prefs_apply(void)       /* every main-loop pa
     rec_src = sidx(&s_rec_src);
     out_st = s_out_stereo > 0.5f;
     monitor = s_monitor > 0.5f ? 1.0f : 0.0f;
+    in_flat = s_in_flat > 0.5f ? 1.0f : 0.0f;
     play_gain = s_play;
     gtr_gain = s_mix_gtr <= -39.5f ? 0.0f : db_gain(s_mix_gtr);   /* build 92 (#19): the Mixer's Guitar (-40: Off) */
 }

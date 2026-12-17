@@ -134,6 +134,8 @@ All of this is in [Remapping the buttons](controls.md#remapping-the-buttons).
 - **Pedal Sound to Outputs** [On]: off when you monitor through a computer. Off mutes the pedal's own sound (the
   chain and the looper) on the outputs; the drums, USB playback and Bluetooth audio still play, and USB recording
   goes on.
+- **Flat Input** [On]: removes the treble lift the pedal's input circuit adds (about 8 dB above 3 kHz), as the stock
+  firmware does, so a clean guitar sounds as it does on stock. Off keeps the brighter sound of builds before 157.
 
 **Global EQ**
 
