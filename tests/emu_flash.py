@@ -902,7 +902,7 @@ if "command" in sym and "accept_upload" in sym:
           sb == "settings:7.8" and b1 == 1 - b0 and b2 == b0 and a1 == 0.0 and a2 == 1.0, f"{sb} {b0} {b1} {b2} {a1} {a2}")
     # the global EQ: a page opened from Settings (its On / Off in the card), HOME comes back to the list
     gq, gqon = sym["geq"], sym["geq_on"]
-    call("ui_sys_button"); call("ui_input", 2, 0, 0); call("ui_input", 0, 1, 0); call("ui_input", 4, 0, 0)   # Sound > Global EQ (build 157: Flat Input above it)
+    call("ui_sys_button"); call("ui_input", 2, 0, 0); call("ui_input", 0, 1, 0); call("ui_input", 4, 0, 0)   # Sound > Global EQ (build 157: Input De-emphasis above it)
     call("ui_input", 0, 1, 0); g0 = ustr()
     call("ui_input", 0, 1, 0); gon = fl(gqon)                            # the card: on
     call("ui_input", 8, 0, 0); call("ui_input", 0, 1, 0); ge = ustr()                     # Mid: +3 dB (3 detents,
@@ -1165,7 +1165,7 @@ if "command" in sym and "accept_upload" in sym:
     fill = lambda a, v: mu.mem_write(a, struct.pack("<32f", *([v] * 32)))
     rd32 = lambda a: struct.unpack("<32f", bytes(mu.mem_read(a, 128)))
     fill(IN, 0.25); fill(sym["rec_tap"], 0.1); fill(sym["usb_l"], 0.0); fill(sym["usb_r"], 0.0)
-    # build 157: Flat Input (the input's treble lift taken out) is the first thing proc does. Dry (Record) is its
+    # build 157: Input De-emphasis (the input's treble lift taken out) is the first thing proc does. Dry (Record) is its
     # output. On: it matches the filter worked out here, sample by sample (a step, then the highest frequency); off:
     # the input as it arrives. The routing tests below run with it off (their constant input exactly as it arrives).
     def flat_ref(xs, z=0.0):
@@ -1190,7 +1190,7 @@ if "command" in sym and "accept_upload" in sym:
     fl_w1 = fl(sym["in_flat_w"])
     for _ in range(15): call("proc_fn", IN, OL, OR, 32)                # (10 ms: 480 samples)
     fl_off = rd32(sym["rec_l"])
-    check("app (build 157): Flat Input: the filter as worked out (a step, then the highest frequency), unity in the "
+    check("app (build 157): Input De-emphasis: the filter as worked out (a step, then the highest frequency), unity in the "
           "bass, -8 dB at the top; off glides over 10 ms (no jump), then the input as it arrives",
           fl_err < 1e-5 and abs(fl_dc - 0.25) < 1e-4 and abs(fl_ny - 0.25 * 0.39482) < 1e-3
           and abs(fl_w1 - (1 - 32 / 480)) < 1e-6 and abs(abs(fl_glide[0]) - fl_ny) < 0.01

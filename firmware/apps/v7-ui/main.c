@@ -595,7 +595,7 @@ static float usb_level, bt_level;
 #define BT_GAIN 2.0f
 static volatile int bt_audio;                              /* v48c: Bluetooth audio mixed in (module ready, setting on) */
 static volatile float in_gain = 1, rec_gain = 1, play_gain = 1, monitor = 1;   /* Settings (prefs_apply) */
-static volatile float in_flat = 1;                       /* build 157: Flat Input (prefs_apply) */
+static volatile float in_flat = 1;                       /* build 157: Input De-emphasis (prefs_apply) */
 static float in_flat_buf[AUDIO_BLOCK_MAX], in_flat_z, in_flat_w = 1;
 static volatile int rec_src;
 static volatile int out_st;                                /* build 77: the output is stereo (prefs_apply) */
@@ -2108,7 +2108,7 @@ static const struct ui_param g_btno[] = {
 };
 static const struct ui_param g_sound[] = {
     HEAD("Input and Output"), {"Input Trim", &s_in_trim, -12, 12, 1, UI_DB, 0, 0}, LST("Output", &s_out_stereo, 1, lab_out),
-    SW("Pedal Sound to Outputs", &s_monitor), SW("Flat Input", &s_in_flat),                     /* build 157 */
+    SW("Pedal Sound to Outputs", &s_monitor), SW("Input De-emphasis", &s_in_flat),              /* build 157 (named 158) */
     HEAD("Global EQ"), GO("Global EQ", GR_GEQ, lab_geq),
     HEAD("Defaults"), LST("New Amp Engine", &s_def_amp, 1, amp_def_label), LST("New Cab Length", &s_def_cab, CAB_LENS - 1, cab_len_label),
     HEAD("Presets and Chains"), LST("Tails Across Presets", &s_tails, 2, lab_tails), SW("Wah in Fixed Chains", &s_wah_fixed),
