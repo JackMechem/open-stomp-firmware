@@ -573,10 +573,10 @@ int main(int argc, char **argv)
         p_load(3); ui_home_button(); ui_home_button(); ui_refresh();       shot(dir, "ph1-perf");
         ui_input(1, 0, 0); ui_refresh();                                   shot(dir, "ph2-perf-turned");
         ui_input(-1, 0, 0); ui_input(0, 1, 0);                             shot(dir, "ph3-perf-name");
-        ui_input(1, 0, 0);                                                 shot(dir, "ph4-perf-gear");
+        ui_input(-2, 0, 0);                                                shot(dir, "ph4-perf-gear");
         ui_input(1, 0, 0);                                                 shot(dir, "ph5-perf-scenes");
         ui_input(0, 1, 0);                                                 shot(dir, "ph5b-perf-scenes-pick");
-        ui_input(0, 1, 0); ui_input(1, 0, 0);                              shot(dir, "ph6-perf-chain");
+        ui_input(0, 1, 0); ui_input(2, 0, 0);                              shot(dir, "ph6-perf-chain");
         ui_input(0, 1, 0);                                                 shot(dir, "ph7-chain-view");
         ui_input(0, 1, 0);                                                 shot(dir, "ph7b-page-from-chain-view");
         ui_home_button();                                                  shot(dir, "ph7c-home-chain-view");
@@ -594,7 +594,7 @@ int main(int argc, char **argv)
         static const int8_t q16[] = {0, 1, 8, 9, 2, 3, 4, 10, 11, 13, 6, 14, 15, 7, 16, 5};
         free_chain(q16, 16); prefs(); ui_home_button(); ui_home_button();
         pko = UI_KO_ON | UI_KO_ICON | UI_KO_HOLD; prefs(); ui_set_menu(kmenu); ui_refresh(); shot(dir, "phd-tiny-16");
-        ui_input(0, 1, 0); ui_input(-1, 0, 0);                             shot(dir, "phe-tiny-menu");
+        ui_input(0, 1, 0); ui_input(-9, 0, 0);                             shot(dir, "phe-tiny-menu");
         ui_input(9, 0, 0); ui_input(0, 1, 0);                              shot(dir, "phf-tiny-chain-view");
         ui_input(-30, 0, 0);                                               shot(dir, "phg-tiny-back-selected");
         ui_input(0, 1, 0);                                                 shot(dir, "phg2-tiny-back-perf");

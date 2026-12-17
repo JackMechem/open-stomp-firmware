@@ -945,7 +945,7 @@ static uint32_t pname_hash(void)
 }
 /* ---- #79: the Performance Home: the preset's number, its name big, the scene; the chain as a strip of squares (one
  * button: the chain view, the Home before #79). The knob starts hidden: turning changes presets; a press shows it on
- * the name, then turning moves it: (the menu,) the name, the gear, the scenes, the strip. -------------------------- */
+ * the name; turning left moves it to the scenes, the gear (the menu), right to the strip. -------------------------- */
 UI_COLD static void ph_outline(int x, int y, int w, int h, int r)  /* the knob's outline, 2 px, around what it's on */
 {
     if (x < 2) { w -= 2 - x; x = 2; }
@@ -2622,7 +2622,7 @@ static void split_view_input(int turn, int press, int back)
 }
 
 /* #79: the Performance Home: the knob hidden (0): turning loads the next / previous preset, a press shows it on the
- * name; shown: turning moves it along (the menu 5,) the name 1, (the gear 4, the scenes 2,) the strip 6 */
+ * name; shown: turning moves it along (the menu 5, the gear 4, the scenes 2,) the name 1, the strip 6 */
 UI_COLD static void ph_input(int turn, int press, int back)
 {
     if (back) { on_preset = 0; return; }
@@ -2637,10 +2637,11 @@ UI_COLD static void ph_input(int turn, int press, int back)
     }
     if (turn) {
         int st[5], n = 0, k = 0;
-        if (MICON()) st[n++] = 5;
-        st[n++] = 1;
+        if (MICON()) st[n++] = 5;                      /* (as on the screen, up from the name: the scenes, the gear,
+                                                          the menu; down: the chain) */
         if (PG) st[n++] = 4;
         if (PF.scene) st[n++] = 2;
+        st[n++] = 1;
         st[n++] = 6;
         while (k < n - 1 && st[k] != on_preset) k++;
         k += turn;

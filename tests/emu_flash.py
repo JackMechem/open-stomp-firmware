@@ -1971,7 +1971,7 @@ if "command" in sym and "accept_upload" in sym:
     q0 = ustr(); c0 = rd(sym["preset_cur"])
     call("ui_input", 1, 0, 0); c1 = rd(sym["preset_cur"]); q1 = ustr()
     call("ui_input", -1, 0, 0); c2 = rd(sym["preset_cur"])
-    call("ui_input", 0, 1, 0); q2 = ustr(); call("ui_input", 1, 0, 0); q3 = ustr(); call("ui_input", 1, 0, 0); q4 = ustr()
+    call("ui_input", 0, 1, 0); q2 = ustr(); call("ui_input", -1, 0, 0); q3 = ustr(); call("ui_input", -1, 0, 0); q4 = ustr()
     call("ui_input", 9, 0, 0); q5 = ustr()
     cmd("preset 10"); call("preset_settled"); call("ui_refresh"); q6 = ustr()
     call("ui_input", 0, 1, 0); call("ui_input", 9, 0, 0); call("ui_input", 0, 1, 0); q7 = ustr()
@@ -1979,11 +1979,11 @@ if "command" in sym and "accept_upload" in sym:
     call("ui_home_button"); q10 = ustr(); call("ui_input", 0, 0, 1); q11 = ustr(); c11 = rd(sym["preset_cur"])
     call("ui_select", 2); q12 = ustr(); call("ui_input", 0, 0, 1); q13 = ustr()
     check("app (#79): the Performance Home: the default (PF perf 1, names 0); hidden, a turn loads the next preset and "
-          "back; a press: the name, then the gear (with a Preset page), the scenes, the chain strip (stops there); another preset hides the "
+          "back; a press: the name; left: the scenes, the gear (with a Preset page); right: the chain strip (stops there); another preset hides the "
           "knob; the strip opens the chain view; a block page's HOME goes back to it, HOME again to the Performance "
           "Home; Back there changes nothing; a block selected (ui_select): the chain view, Back: the Performance Home",
           pfb == bytes([1, 0]) and q0 == "perf" and c1 == e1 != c0 and q1 == "perf" and c2 == c0 and q2 == "perf:preset"
-          and (q3, q4) in (("perf:gear", "perf:scenes"), ("perf:scenes", "perf:chain")) and q5 == "perf:chain" and q6 == "perf" and q7.startswith("home:")
+          and q3 == "perf:scenes" and q4 in ("perf:gear", "perf:scenes") and q5 == "perf:chain" and q6 == "perf" and q7.startswith("home:")
           and q8.endswith(":0") and not q8.startswith("home") and q9 == q7 and q10 == "perf" and q11 == "perf"
           and c11 == rd(sym["preset_cur"]) and q12 == "home:2" and q13 == "perf",
           f"{pfb} {q0} {c0} {e1} {c1} {q1} {c2} {q2} {q3} {q4} {q5} {q6} {q7} {q8} {q9} {q10} {q11} {q12} {q13}")

@@ -20,8 +20,8 @@ From top to bottom:
 - **Footswitch bar**: as on the chain view below.
 
 **The knob** starts hidden: turning it loads the next or previous preset, as the footswitches do. Press it to show
-the outline, on the preset name first; then turning moves it: (the menu on the Tiny Stomp,) the preset name, the gear,
-the scene boxes, the chain strip. Press to open what is outlined:
+the outline, on the preset name first. Turning left moves it up to the scene boxes, then the gear (then the menu on
+the Tiny Stomp); turning right moves it down to the chain strip. Press to open what is outlined:
 
 | Outlined | Press |
 |---|---|
