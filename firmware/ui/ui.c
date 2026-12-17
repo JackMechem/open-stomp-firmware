@@ -1495,8 +1495,8 @@ static int has_panel(int b) { return has_curve(b) || B[b].panel; }   /* (v52: th
  * page_input). Knob order: Back, the card, then the dials left to right and the rows (top), or the rows, the dials. */
 static struct {
     int8_t on, pg, nd, nl, narrow, bottom;   /* on: this page shows dials; nd dials, nl rows (Remove counted); narrow:
-                                                1 the dials only (a line under them for one), 2 each its name and
-                                                value at its right (a panel above: lower), 0 under it */
+                                                1 the dials only, 2 each its name and value at its right (a panel
+                                                above: lower), 0 under it; 0 and 1: a line under them for one */
     int16_t sy, sh, x0, cell, R, ry0, nvis;  /* the strip's top and height, its first cell and their width, the dial's
                                                 radius; the rows' top and how many show */
     int8_t di[PRM_MAX + 1], li[PRM_MAX + 1];  /* by parameter (then Remove): its dial (-1: a row), its row (-1: a dial) */
@@ -1744,7 +1744,7 @@ UI_COLD static int is_dialf(int fmt) { return fmt != UI_LIST && fmt != UI_ONOFF 
 UI_COLD static void dl_update(void)
 {
     if (DL.pg != page) dl_last = -1;
-    DL.on = 0; DL.pg = (int8_t)page;
+    DL.on = 0; DL.nd = 0; DL.pg = (int8_t)page;
     if (page < 0 || mode) return;
     int n = NP(page), rm = has_rm(page), nd = 0, nl = 0;
     const struct ui_param *p = PRM(page);
@@ -1758,13 +1758,13 @@ UI_COLD static void dl_update(void)
     if (!nd) return;
     DL.nd = (int8_t)nd; DL.nl = (int8_t)nl; DL.bottom = (int8_t)(PF.dial_pos != 0);
     int top = has_panel(page) ? CURVE_Y + CURVE_H + 4 : ROW_Y, cell = (LCD_W - 20) / nd;
-    int nar = cell < 46 ? 1 : has_panel(page) ? (cell >= 96 ? 2 : 1) : 0;   /* (a panel: little room left) */
-    int R = nar == 1 ? (cell - 3) / 2 : nar ? 12 : cell / 2 - 5, mr = nar ? 12 : 15;
+    if (cell < 46) return;                                 /* (build 155: too many to fit (the EQs): sliders) */
+    int nar = has_panel(page) ? (cell >= 96 ? 2 : 1) : 0;  /* (a panel: little room left) */
+    int R = nar ? 12 : cell / 2 - 5, mr = nar ? 12 : 13;
     if (R > mr) R = mr;
-    if (R < 5) R = 5;
     DL.cell = (int16_t)cell; DL.R = (int16_t)R; DL.narrow = (int8_t)nar;
-    DL.sh = (int16_t)(nar == 2 ? 42 : nar ? 2 * R + 27 : 2 * R + 44);
-    if (nar == 1 && dl_last < 0) for (int i = 0; i < n && dl_last < 0; i++) if (DL.di[i] >= 0) dl_last = i;
+    DL.sh = (int16_t)(nar == 2 ? 42 : nar ? 2 * R + 27 : 2 * R + 60);   /* (build 155: the line under them, all) */
+    if (nar != 2 && dl_last < 0) for (int i = 0; i < n && dl_last < 0; i++) if (DL.di[i] >= 0) dl_last = i;
     DL.x0 = (int16_t)(10 + (LCD_W - 20 - cell * nd) / 2);
     if (DL.bottom) { DL.sy = (int16_t)(LCD_H - DL.sh - 2); DL.ry0 = (int16_t)top; DL.nvis = (int16_t)((DL.sy - top) / ROW_H); }
     else { DL.sy = (int16_t)(top - 2); DL.ry0 = (int16_t)(DL.sy + DL.sh + 3); DL.nvis = (int16_t)((LCD_H - DL.ry0 + 2) / ROW_H); }
@@ -1844,7 +1844,7 @@ UI_COLD static void draw_dial(int r, int pi)
 {
     const struct ui_param *p = &PRM(page)[pi];
     int x = DL.x0 + DL.di[pi] * DL.cell, w = DL.cell, R = DL.R, s = sel == r, ed = s && editing, nar = DL.narrow;
-    int y = DL.sy + 2, h = nar == 1 ? 2 * R + 6 : DL.sh - 4;
+    int y = DL.sy + 2, h = nar == 1 ? 2 * R + 6 : nar ? DL.sh - 4 : 2 * R + 40;   /* (wide: the line under them apart) */
     uint16_t bg = ed ? SEL : PANEL, vc = ed ? ACCENT : p->readonly ? DIM : TEXT;
     if (s) dl_last = pi;
     lcd_fill(x, y, w, h, PANEL);
@@ -1868,7 +1868,7 @@ UI_COLD static void draw_dial(int r, int pi)
     fit(t, p->name, F_SMALL, w - 6);
     text(x + (w - lcd_text_width(t, F_SMALL)) / 2, y + 2 * R + 21, t, DIM, bg, F_SMALL);
 }
-/* narrow: the line under the dials: the name and value of the one the knob is on */
+/* the line under the dials (build 155: all but the side layout): the full name and value of the one the knob is on */
 static uint32_t h_dro;
 UI_COLD static int dro_pi(void)                           /* the dial the line shows: the knob's, else the last (-1) */
 {
@@ -1885,7 +1885,7 @@ UI_COLD static uint32_t dro_hash(void)
 }
 UI_COLD static void dl_readout(void)
 {
-    int y = DL.sy + 2 * DL.R + 9, pi = dro_pi();
+    int y = DL.sy + DL.sh - 18, pi = dro_pi();
     lcd_fill(10, y, LCD_W - 20, 17, PANEL);
     h_dro = dro_hash();
     if (pi < 0) return;
@@ -1901,7 +1901,7 @@ UI_COLD static void dl_readout(void)
 UI_COLD static void dl_strip(void)                         /* the strip's panel (draw_all; the dials: draw_prow) */
 {
     rbox(6, DL.sy, LCD_W - 12, DL.sh, 8, PANEL, BG);
-    if (DL.narrow == 1) dl_readout();
+    if (DL.narrow != 2) dl_readout();
 }
 static int back_on(void)                                   /* the knob is on Back */
 {
@@ -3390,7 +3390,7 @@ void ui_refresh(void)
             if (m >= 0 && mtr1_hash(m, RM_W) != h_mrow[r & 31]) row_meter(r);
         }
     }
-    if (dl_on() && DL.narrow == 1 && changed(&h_dro, dro_hash())) dl_readout();   /* build 154 */
+    if (dl_on() && DL.narrow != 2 && changed(&h_dro, dro_hash())) dl_readout();   /* build 154 */
     static const struct ui_param *shown_list;
     static int shown_n = -1;
     if (PRM0(page) != shown_list || NP(page) != shown_n) {  /* other controls now (e.g. the OD/FX type; build 83: Path) */

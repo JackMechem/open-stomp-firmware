@@ -2041,6 +2041,7 @@ if "command" in sym and "accept_upload" in sym:
         call("ui_block_button", b_, 0); call("ui_refresh"); d_ = dl_(); call("ui_home_button")
         on_, _, nd_, nl_, _, bot_, sy_, sh_, _, cell_, _, ry0_, nv_ = d_
         rows_end = ry0_ + nv_ * 29 - 2
+        if not on_: return "s" if nd_ == 0 or 300 // nd_ < 46 else False   # (build 155: too many (the EQs): sliders)
         return on_ == 1 and nv_ >= 1 and sy_ + sh_ <= 240 and cell_ * nd_ <= 300 and (rows_end <= sy_ if bot_ else rows_end <= 240 and ry0_ >= sy_ + sh_)
     wf_("s_dials", 0.0); wf_("s_dial_pos", 0.0); call("prefs_apply")
     da = labels_(2); dfit = [fits_(b_) for b_ in range(8)]
@@ -2053,11 +2054,11 @@ if "command" in sym and "accept_upload" in sym:
     dials_ = ["Amp: Input", "Amp: Output"]
     check("app (build 154): block pages' dials: the knob goes to the card, the dials (Input, Output), then the rows; "
           "Dial Position Bottom: the rows, then the dials; a press edits a dial (a turn moves its value; a press: done, "
-          "the knob moves on); the strip and the rows fit every block's page, top and bottom; Sliders: as before (no "
+          "the knob moves on); the strip and the rows fit every block's page, top and bottom (build 155: too many to fit, the EQs: sliders); Sliders: as before (no "
           "dials, the rows in their order)",
           da[0] == "Amp" and da[1:3] == dials_ and len(da) > 3 and db_[0] == "Amp" and db_[-2:] == dials_
           and sorted(da) == sorted(db_) == sorted(ds) and ds != da and v1_ != v0_ and de == "Amp:" + str(int(de[4:]))
-          and de2 != de and all(dfit) and all(bfit) and doff == 0,
+          and de2 != de and all(dfit) and all(bfit) and doff == 0 and dfit.count(True) >= 4 and "s" in dfit,
           f"{da} {db_} {ds} {v0_} {v1_} {de} {de2} {dfit} {bfit} {doff}")
     wf_("s_home", 1.0); wf_("s_tile_names", 1.0); call("prefs_apply")
     # v43c: on Home a preset or scene change leaves the bar alone (the name / boxes show it); on a block page a message

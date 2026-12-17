@@ -113,9 +113,9 @@ to switch the block on or off. Below are its controls:
 - **Dials**: the controls you turn (gain, tone, mix, time...) sit in one line of dials under the card, each with its
   value and name. Turning the knob from the card goes along the dials first, then down the rows. Press a dial to edit
   it, turn to change it, press again when done. Fast turns move further (**Fast Turning** in Settings > Knob and
-  Buttons). A control either side of zero (pan, a boost or cut) lights its ring from the middle. When a block has
-  many (the EQs), the dials get smaller to fit, and the line under them shows the name and value of the one the knob
-  is on.
+  Buttons). A control either side of zero (pan, a boost or cut) lights its ring from the middle. The line under the
+  dials shows the full name and value of the one the knob is on (or was last on). A block with too many to fit in
+  one line (the EQs) keeps its sliders.
 - The dials stay in place; the rows below them scroll. **Settings > Appearance > Dial Position: Bottom** puts the
   dials at the bottom of the screen (the knob then goes down the rows first), and **Block Controls: Sliders** shows
   every control as a row with a slider, as before.
@@ -124,7 +124,7 @@ to switch the block on or off. Below are its controls:
 
 ![The OD/FX page](images/odfx-page.png) ![Editing the drive](images/odfx-editing.png)
 
-![The Amp page, its dials at the bottom](images/amp-page-dials-bottom.png) ![The Parametric EQ, the knob on a dial](images/eq-parametric-dial.png) ![Block Controls: Sliders](images/amp-page-sliders.png)
+![The Amp page, its dials at the bottom](images/amp-page-dials-bottom.png) ![Block Controls: Sliders](images/amp-page-sliders.png)
 
 HOME goes back to Home. Each type keeps its own settings: switching Mod from Chorus to Phaser and back returns your
 Chorus settings. Type changes and block switching fade smoothly, without clicks. When you switch Delay or Reverb off,

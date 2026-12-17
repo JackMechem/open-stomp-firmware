@@ -29,8 +29,9 @@ Build 159: the 1.1.2 betas, as a stable release. Use it with Open Stomp Manager 
   small badge. **Settings > Appearance > Tile Labels: Names** shows the names (as before).
 - **Dials on block pages** (build 154): a block's controls you turn (gain, tone, mix, time...) are a line of dials,
   as in Open Stomp Manager, fixed under the block's card; the other rows (type, model, switches) scroll below them. The
-  knob goes along the dials, then down the rows; a press edits a dial. The dials shrink to fit one line (the EQs:
-  a line under them shows the one the knob is on). **Settings > Appearance > Dial Position: Bottom** puts them at the
+  knob goes along the dials, then down the rows; a press edits a dial. A line under them shows the full name and
+  value of the one the knob is on (build 155). Blocks with too many to fit in one line (the EQs) keep their sliders
+  (build 155). **Settings > Appearance > Dial Position: Bottom** puts them at the
   bottom of the screen; **Block Controls: Sliders** keeps the rows with sliders (as before).
 - **Settings and Save on the Tiny Stomp's Home** (builds 152, 153): the Performance Home shows a wrench and a floppy disk top
   left, on the row with the gear and the scenes. They do what SYS and SAVE do on the other pedals: the wrench opens

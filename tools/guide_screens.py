@@ -425,7 +425,6 @@ def screens(elf, nam):
     dset("s_dials", 1); page(AMP); shot("amp-page-sliders"); dset("s_dials", 0)
     page(CAB); shot("cab-page")
     page(EQ); shot("eq-parametric")
-    p.ui(turn=5); shot("eq-parametric-dial")               # (build 154: the knob on a dial: its name and value under them)
     page(MOD); shot("mod-detune")
     page(DELAY); shot("delay-tape")
     load(7)
