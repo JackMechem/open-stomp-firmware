@@ -115,6 +115,17 @@ class Pedal:
         r = mu.reg_read(UC_ARM_REG_R0)
         return r - (1 << 32) if r & 0x80000000 else r
 
+    def state(self):                                        # ui_state(): "perf", "home:2", ...
+        return bytes(self.mu.mem_read(self.call("ui_state"), 24)).split(b"\0")[0].decode()
+
+    def perf(self):                                         # #79: the Performance Home, the knob hidden (HOME goes
+        for _ in range(6):                                  # back a step, and toggles it with the chain view: build 145)
+            if self.state() == "perf":
+                break
+            self.call("ui_home_button")
+        assert self.state() == "perf", self.state()
+        self.tick()
+
     def call(self, name, *args):
         assert len(args) <= 4, name
         if name not in self.sym:
@@ -369,9 +380,8 @@ def screens(elf, nam):
         p.tick()
         out[name] = p.png()
 
-    def perf():                                             # #79: the Performance Home, the knob hidden
-        p.call("ui_home_button"); p.call("ui_home_button")
-        p.tick()
+    def perf():
+        p.perf()
 
     def home():                                             # the chain view: its strip pressed (as a player opens it)
         perf()
@@ -547,7 +557,7 @@ def screens(elf, nam):
     # the Tiny Stomp: its menu instead of the buttons
     t = Pedal(elf, nam, tiny=True)
     presets(t)
-    t.cmd("preset 4"); t.call("ui_home_button"); t.call("ui_home_button"); t.ui(press=1); t.ui(turn=-30)
+    t.cmd("preset 4"); t.perf(); t.ui(press=1); t.ui(turn=-30)
     t.tick(); out["tiny-home"] = t.png()
     t.ui(press=1)
     t.tick(); out["tiny-menu"] = t.png()
