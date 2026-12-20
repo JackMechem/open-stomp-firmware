@@ -3956,8 +3956,8 @@ if "command" in sym and "accept_upload" in sym:
           and en3[2] == [(crc7, 3.0)] and ok_def == 1 and def_ == 0.0 and en4[2] == [] and abs(nd4 - file7) < 1e-4,
           f"{nd3} {crc2_} {nz2b} {ops_a} {len(ops_b)} {en3} {m3a_!r} {ok_def} {def_} {en4} {nd4}")
     # USB: set, back to 0; stopped: a model change, 30 s without playing, 'stop'; refused: no Amp 3, the Amp off
-    u1_ = reply("normalize 1 -2.5"); en5, nz5 = entries(), fl(NZ)
-    u2_ = reply("normalize 1 +0"); en6 = entries()
+    u1_ = reply("normalize 1 -2.5"); nd5 = nd_(); en5a = entries(); later(1100); call("lv_poll"); en5, nz5 = entries(), fl(NZ)
+    u2_ = reply("normalize 1 +0"); later(1100); call("lv_poll"); en6 = entries()
     reply("normalize 1 learn"); wr(sym["amp_crc"], crc7 ^ 1); call("lv_poll"); s1_, m2_ = eng_(), um()
     wr(sym["amp_crc"], crc7)
     reply("normalize 1 learn"); later(31000); call("lv_poll"); s2_, m3_ = eng_(), um()
@@ -3967,10 +3967,10 @@ if "command" in sym and "accept_upload" in sym:
     mu.mem_write(BUF, b"\0" * 64); call("nz_status", BUF); stl2_ = bytes(mu.mem_read(BUF, 64)).split(b"\0")[0].decode()
     e3_ = reply("normalize 3 learn")
     wf(sym["amp_on"], 0.0); e4_ = reply("normalize 1 learn"); wf(sym["amp_on"], 1.0)
-    check("app (build 163): 'normalize 1 -2.5' sets it (saved), '+0' drops it; Learn Normalize stops when the model "
+    check("app (build 163): 'normalize 1 -2.5' sets it (used at once, saved once it rests 1 s, as the knob), '+0' drops it; Learn Normalize stops when the model "
           "changes, after 30 s without playing and on 'stop' (the DSP no longer measures); Amp 3 and an Amp that is "
           "off are refused; the status line's nz= nz_learn= (for the Manager)",
-          u1_ == "ok normalize" and en5[2] == [(crc7, -2.5)] and nz5 == -2.5 and u2_ == "ok normalize" and en6[2] == []
+          u1_ == "ok normalize" and abs(nd5 - (file7 - 2.5)) < 1e-4 and en5a[2] == [] and en5[2] == [(crc7, -2.5)] and nz5 == -2.5 and u2_ == "ok normalize" and en6[2] == []
           and s1_ == 0xFF and m2_ == "Learn Normalize stopped: the model changed" and s2_ == 0xFF
           and m3_ == "Learn Normalize stopped: nothing played" and s3_ == "ok normalize stopped" and s4_ == 0xFF
           and on_ == 0 and e3_.startswith("err normalize") and e4_ == "err normalize Turn the Amp on first"
@@ -3979,7 +3979,7 @@ if "command" in sym and "accept_upload" in sym:
     # Settings > Sound > Normalize Level: changed, it waits for the setting to rest 1 s, then every model's Normalize
     # moves by the change (one landing on 0 dB: dropped) and the table keeps the level; a learn aims 1 dB louder per dB
     other_ = crc7 ^ 0x55
-    reply("normalize 1 1.5"); from unicorn.arm_const import UC_ARM_REG_S0
+    reply("normalize 1 1.5"); later(1100); call("lv_poll"); from unicorn.arm_const import UC_ARM_REG_S0
     def lvl_put_(c_, d_):                             # (a float argument: in s0, hard-float)
         mu.reg_write(UC_ARM_REG_S0, struct.unpack("<I", struct.pack("<f", d_))[0]); return call("lvl_put", c_)
     lvl_put_(other_, -1.0); en6b = entries()

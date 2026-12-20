@@ -625,7 +625,7 @@ UI_COLD static void command(const char *c)
     }
     /* #98 Normalize (levels.h): normalize: each Amp's ("amp1 file=+8.4 normalize=+1.5 learning=- crc=..."; learning: its
      * percent while Learn Normalize runs); normalize 1|2 learn|stop|<dB>: start Learn Normalize on that Amp, stop it,
-     * or set its model's Normalize (-24..24; 0: the file's level) */
+     * or set its model's Normalize (-24..24; 0: the file's level; used at once, saved once it rests 1 s, as the knob) */
     if ((r = word(c, "normalize"))) {
         float fa = 0, db = 0;
         if (parse_float(r, &fa)) {
@@ -642,8 +642,10 @@ UI_COLD static void command(const char *c)
                 goto done;
             }
             if (!parse_float(q + (*q == '+'), &db)) { o = put(o, "err normalize [1|2 learn|stop|<dB>]"); goto done; }
-            int x = nz_set(e, db);
-            o = x == -1 ? put(o, "err normalize No model loaded") : x ? put(o, "err normalize couldn't save") : put(o, "ok normalize");
+            if (!amp_crc[e]) { o = put(o, "err normalize No model loaded"); goto done; }
+            amp_nz[e] = nz_clamp(db);                      /* (lv_poll: as turned on the pedal) */
+            lv_poll();
+            o = put(o, "ok normalize");
             goto done;
         }
         for (int e = 0; e < 2; e++) {
