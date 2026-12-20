@@ -217,13 +217,16 @@ That loudness is measured on NAM's test signal, not on your instrument, so some 
 louder than others (clean, bass-heavy captures tend to be quiet, line-out captures loud). **Normalize** corrects that
 for a model. Turn it by ear, or press **Learn Normalize** and play as you normally do: the pedal measures how loud the
 model plays compared with what goes into it (as a loudness meter hears it; pauses don't count) until it has 8 seconds
-of playing, then sets Normalize from that (**Normalize learned: +2 dB**). You can still turn it afterwards. If learned
+of playing, then sets Normalize from that (**Normalize learned: +2 dB**). You can still turn it afterwards; a second
+after you stop, it is saved to the model (**Normalize saved to the model**). If learned
 models all play too soft or too loud for you, change **Settings > Sound > Normalize Level**: every normalized model
 moves together. Normalize
 belongs to the model, not the preset: every preset and both Amps that play it use it, it stays when the slot is
 renamed, and presets and scenes don't change it (use Output for a preset's own level). At 0 dB the model plays at the
 file's level, as before. Learning stops by itself if the model changes or nothing is played for 30 seconds. The tone
 doesn't change: the level is set after the model, as Output is.
+
+![The Amp page, the knob on Normalize: the line under the dials says it is saved to the model](images/amp-normalize.png)
 
 **Changing the model** loads it from flash, and the sound is muted for a moment while it does. Switching between
 presets or scenes that use the same model doesn't reload it. When you change Model, the pedal keeps the same variant

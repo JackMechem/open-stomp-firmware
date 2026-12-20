@@ -3946,14 +3946,15 @@ if "command" in sym and "accept_upload" in sym:
     wf(NZ, 3.0); call("lv_poll")
     nd3, nz2b, ops_a = nd_(), fl(NZ + 4), list(st["ops"])
     later(1100); call("lv_poll")
-    ops_b, en3 = list(st["ops"]), entries()
+    ops_b, en3, m3a_ = list(st["ops"]), entries(), um()
     ok_def = call("ctl_default", NZ, BUF); def_ = fl(BUF)
     wf(NZ, 0.0); call("lv_poll"); later(1100); call("lv_poll"); en4, nd4 = entries(), nd_()
     check("app (build 163): Normalize turned to +3 dB: the level match follows at once (the second Amp too, same model), "
-          "saved 1 s after it rests; a double press's default is 0 dB; 0 dB drops the entry",
+          "saved 1 s after it rests (a message says: to the model); a double press's default is 0 dB; 0 dB drops the entry",
           abs(nd3 - (file7 + 3.0)) < 1e-4 and (crc2_ != crc7 or abs(nz2b - 3.0) < 1e-6) and not ops_a and ops_b
+          and m3a_ == "Normalize saved to the model (all presets)"
           and en3[2] == [(crc7, 3.0)] and ok_def == 1 and def_ == 0.0 and en4[2] == [] and abs(nd4 - file7) < 1e-4,
-          f"{nd3} {crc2_} {nz2b} {ops_a} {len(ops_b)} {en3} {ok_def} {def_} {en4} {nd4}")
+          f"{nd3} {crc2_} {nz2b} {ops_a} {len(ops_b)} {en3} {m3a_!r} {ok_def} {def_} {en4} {nd4}")
     # USB: set, back to 0; stopped: a model change, 30 s without playing, 'stop'; refused: no Amp 3, the Amp off
     u1_ = reply("normalize 1 -2.5"); en5, nz5 = entries(), fl(NZ)
     u2_ = reply("normalize 1 +0"); en6 = entries()

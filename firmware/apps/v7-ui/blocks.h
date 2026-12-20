@@ -92,7 +92,7 @@ static const struct ui_param *pk_rows(const struct picker *pk, struct ui_param *
  * two more), e: the Amp */
 UI_COLD static const struct ui_param *lv_rows(struct ui_param *r, uint8_t *n, int e)
 {
-    r[(*n)++] = (struct ui_param){"Normalize", &amp_nz[e], -NZ_MAX, NZ_MAX, 0.5f, UI_DBH, 0, 0};
+    r[(*n)++] = (struct ui_param){"Normalize", &amp_nz[e], -NZ_MAX, NZ_MAX, 0.5f, UI_DBH, UI_MODEL, 0};
     r[(*n)++] = (struct ui_param){"Learn Normalize", &lv_scope[e], 0, 0, 0, UI_ACTION, 0, act_learn};
     return r;
 }

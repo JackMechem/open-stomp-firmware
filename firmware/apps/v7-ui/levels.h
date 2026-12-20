@@ -123,10 +123,12 @@ UI_COLD static void amp_level_apply(int e)
     amp_nz[e] = nz_seen[e] = nz;
     *(e ? &amp2_norm_db : &amp_norm_db) = amp_file_db[e] + nz;
 }
-UI_COLD static void nz_flush(int e)                                /* a pending change saved now */
+UI_COLD static void nz_flush(int e)                                /* a pending change saved now (and said so) */
 {
     if (!nz_crc[e]) return;
+    float was = lvl_find(nz_crc[e]);
     if (lvl_put(nz_crc[e], nz_seen[e])) ui_message("Normalize: couldn't save it", "");
+    else if (was != nz_seen[e]) ui_message("Normalize saved to the model", " (all presets)");
     nz_crc[e] = 0;
 }
 /* pk_update: Amp e loaded a model (crc 0: none) whose file says loudness */
