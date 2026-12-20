@@ -12,11 +12,12 @@ New features come out first in betas: pre-releases like `1.1.0-beta.1`, for tryi
 
 ### Added
 
-- **Learn Level** (build 163): a button on the Amp page (and the second Amp's). Press it and play for 8 seconds: the
-  pedal measures how loud the model plays with your playing and sets its level from that, so models whose stored
-  loudness is off (clean, bass-heavy captures often play 3–4 dB quiet, line-out captures up to 6 dB loud) match the
-  others. The learned level belongs to the model: every preset and both Amps use it. **Reset Level** goes back to the
-  file's level. Models without a learned level play as before. USB: `amplearn`. ([#98](https://github.com/JackMechem/open-stomp-firmware/issues/98))
+- **Normalize** (build 163): each NAM model's level, on the Amp page (and the second Amp's), -24 to +24 dB from the
+  level stored in its file. **Learn Normalize** sets it from your playing: press it and play for 8 seconds, and the
+  pedal measures how loud the model plays and levels it, so models whose stored loudness is off (clean, bass-heavy
+  captures often play 3–4 dB quiet, line-out captures up to 6 dB loud) match the others. Turn it to adjust by ear; a
+  double press goes back to 0 dB. It belongs to the model, not the preset: every preset and both Amps that play it use
+  it. At 0 dB models play as before. USB: `normalize`. ([#98](https://github.com/JackMechem/open-stomp-firmware/issues/98))
 
 ### Fixed
 

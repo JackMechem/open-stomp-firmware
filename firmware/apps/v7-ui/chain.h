@@ -212,6 +212,7 @@ __attribute__((noipa)) static void x_init(void)            /* at start-up, befor
  * the module's; a copy's: its type's (as x_defaults, x_init); a preset key: its start-up value. 0: none */
 __attribute__((noipa)) static int ctl_default(const volatile float *v, float *o)
 {
+    if (v == &amp_nz[0] || v == &amp_nz[1]) { *o = 0.0f; return 1; }   /* (#98: Normalize: the file's level) */
     for (int i = 0; i < TV_N; i++) {
         const struct fxreg *g = fxreg_find(tv_kind[i], tv_val(i));
         if (!g || g->where != FXR_INSTALLED || tv_val(i) < (int32_t)OSFX_NUM_BASE) continue;
@@ -435,7 +436,7 @@ __attribute__((noipa)) static void chain_poll(void)
 }
 
 /* USB: chain [free|fixed|clear|empty] [names]: read or set the order (the names: chain_name, in order) */
-static char *chain_usb(char *o, const char *q)
+UI_COLD static char *chain_usb(char *o, const char *q)    /* (only the USB command line calls it: in flash, as it) */
 {
     while (*q == ' ') q++;
     if (word(q, "free") || word(q, "fixed")) {         /* v58: convert (as Settings > Chain) */

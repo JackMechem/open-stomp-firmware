@@ -580,7 +580,7 @@ static volatile float *const ITCM_RO base_on[DSP_BLOCKS] = {   /* (ovl_guard: th
 #define FX_TYPE_VIEWS                                      /* v77: the effect blocks' Type rows (fxtypes.h) */
 static const struct ui_param *od_variant(uint8_t *n), *mod_variant(uint8_t *n), *dly_variant(uint8_t *n),
                              *rev_variant(uint8_t *n);
-#include "levels.h"                                        /* #98: Learn Level (the Amps' level match) */
+#include "levels.h"                                        /* #98: Normalize (each NAM model's level) */
 #include "blocks.h"
 
 /* DSP interrupt, one block: the chain to both sides; USB: the chain before the master level goes to the computer
@@ -3228,7 +3228,7 @@ __attribute__((noipa)) static void pk_update(struct picker *pk)   /* (noipa: tes
         if (pk->loaded >= 0) {                            /* last one deleted: pass through */
             audio_dsp_pause(1);
             if (nam) nam_unload_at(en); else ir_unload_at(en);
-            if (nam) amp_crc[en] = 0;                     /* (#98: nothing to learn) */
+            if (nam) { nz_flush(en); amp_crc[en] = 0; }   /* (#98: a turned Normalize saved; nothing to learn) */
             pk->loaded = -1; pk->err = 0; pk->name[0] = 0;
             if (!preset_hold) audio_dsp_pause(0);
         }
@@ -3846,7 +3846,7 @@ int main(void)
         pk_update(&pk_nam2);
         pk_update(&pk_ir2);
         amp_sync();                                        /* v73: the Engine and Length (presets, scenes, USB, UI) */
-        lv_poll();                                         /* #98: Learn Level */
+        lv_poll();                                         /* #98: Normalize */
         if (preset_hold) { preset_hold = 0; audio_dsp_pause(0); }   /* v76: a preset load: the model / IR are in */
         cab_len_rows();
         tv_poll();                                         /* v77: the effect blocks' Type rows (fxtypes.h) */

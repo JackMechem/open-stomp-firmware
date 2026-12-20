@@ -1697,7 +1697,7 @@ UI_COLD static void draw_prow(int r)                               /* a control 
         return;
     }
     const struct ui_param *p = &PRM(b)[pi];
-    if (p->fmt == UI_ACTION) {                             /* #98: a button (Learn Level): its text at the right */
+    if (p->fmt == UI_ACTION) {                             /* #98: a button (Learn Normalize): its text at the right */
         char t[36];
         const char *l = rlab(p, 0);
         fit(t, l ? l : "", F_BODY, 170);

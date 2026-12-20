@@ -88,13 +88,12 @@ static const struct ui_param *pk_rows(const struct picker *pk, struct ui_param *
     *n = (uint8_t)k;
     return r;
 }
-/* #98: Learn Level after the Amp's controls, and Reset Level once its model has a learned level (levels.h). r: the
- * rows so far (room for two more), e: the Amp */
+/* #98: Normalize (its model's, levels.h) and Learn Normalize after the Amp's controls. r: the rows so far (room for
+ * two more), e: the Amp */
 UI_COLD static const struct ui_param *lv_rows(struct ui_param *r, uint8_t *n, int e)
 {
-    float db;
-    r[(*n)++] = (struct ui_param){"Learn Level", &lv_scope[e], 0, 0, 0, UI_ACTION, 0, act_learn};
-    if (amp_learned(e, &db)) r[(*n)++] = (struct ui_param){"Reset Level", &lv_scope[e], 0, 0, 0, UI_ACTION, 0, act_learn_reset};
+    r[(*n)++] = (struct ui_param){"Normalize", &amp_nz[e], -NZ_MAX, NZ_MAX, 0.5f, UI_DBH, 0, 0};
+    r[(*n)++] = (struct ui_param){"Learn Normalize", &lv_scope[e], 0, 0, 0, UI_ACTION, 0, act_learn};
     return r;
 }
 static const struct ui_param *amp_variant(uint8_t *n)

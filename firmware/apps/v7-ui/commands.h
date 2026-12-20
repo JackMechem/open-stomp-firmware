@@ -623,42 +623,37 @@ UI_COLD static void command(const char *c)
         o = put(o, "err crashtest hang|fault");
         goto done;
     }
-    /* #98 Learn Level (levels.h): amplearn: each Amp's level match ("amp1 file=+3.2 learned=+5.0 learning=40 crc=..."; learned=-:
-     * none, learning=-: not learning); amplearn 1|2 [stop|reset]: start Learn Level on that Amp, stop it, or back to
-     * the file's level */
-    if ((r = word(c, "amplearn"))) {
-        float fa = 0;
+    /* #98 Normalize (levels.h): normalize: each Amp's ("amp1 file=+8.4 normalize=+1.5 learning=- crc=..."; learning: its
+     * percent while Learn Normalize runs); normalize 1|2 learn|stop|<dB>: start Learn Normalize on that Amp, stop it,
+     * or set its model's Normalize (-24..24; 0: the file's level) */
+    if ((r = word(c, "normalize"))) {
+        float fa = 0, db = 0;
         if (parse_float(r, &fa)) {
             int e = (int)fa - 1;
-            if (e < 0 || e > 1) { o = put(o, "err amplearn [1|2 [stop|reset]]"); goto done; }
             const char *q = r;
             while (*q == ' ') q++;
             while (*q && *q != ' ') q++;
             while (*q == ' ') q++;
-            if (word(q, "stop")) { if (lv_eng == e) lv_stop(); o = put(o, "ok amplearn stopped"); goto done; }
-            if (word(q, "reset")) {
-                if (lv_eng == e) lv_stop();
-                int x = lvl_del(amp_crc[e]);
-                for (int k = 0; k < 2; k++) amp_level_apply(k);
-                o = put(o, x < 0 ? "err amplearn couldn't save" : "ok amplearn reset");
+            if (e < 0 || e > 1 || !*q) { o = put(o, "err normalize [1|2 learn|stop|<dB>]"); goto done; }
+            if (word(q, "stop")) { if (lv_eng == e) lv_stop(); o = put(o, "ok normalize stopped"); goto done; }
+            if (word(q, "learn")) {
+                const char *why = lv_start(e);
+                o = why ? put(put(o, "err normalize "), why) : put(o, "ok normalize learning");
                 goto done;
             }
-            const char *why = lv_start(e);
-            if (why) { o = put(put(o, "err amplearn "), why); goto done; }
-            o = put(o, "ok amplearn learning");
+            if (!parse_float(q + (*q == '+'), &db)) { o = put(o, "err normalize [1|2 learn|stop|<dB>]"); goto done; }
+            int x = nz_set(e, db);
+            o = x == -1 ? put(o, "err normalize No model loaded") : x ? put(o, "err normalize couldn't save") : put(o, "ok normalize");
             goto done;
         }
         for (int e = 0; e < 2; e++) {
-            float db, a, b;
             if (e) *o++ = ' ';
             o = put(fmt_u(put(o, "amp"), (uint32_t)e + 1), " file=");
             o = fmt_fix(o, (int32_t)(amp_file_db[e] * 10.0f + (amp_file_db[e] < 0 ? -0.5f : 0.5f)), 1);
-            o = put(o, " learned=");
-            if (amp_learned(e, &db)) o = fmt_fix(o, (int32_t)(db * 10.0f + (db < 0 ? -0.5f : 0.5f)), 1);
-            else *o++ = '-';
+            o = put(o, " normalize=");
+            o = fmt_fix(o, (int32_t)(amp_nz[e] * 10.0f + (amp_nz[e] < 0 ? -0.5f : 0.5f)), 1);
             o = put(o, " learning=");
-            if (lv_eng == e) { uint32_t n = dsp_amp_learn_read(e, &a, &b); o = fmt_u(o, n >= lv_goal() ? 100u : n / (lv_goal() / 100u)); }
-            else *o++ = '-';
+            if (lv_eng == e) o = fmt_u(o, lv_pct()); else *o++ = '-';
             o = fmt_u(put(o, " crc="), amp_crc[e]);
         }
         goto done;
@@ -673,7 +668,7 @@ UI_COLD static void command(const char *c)
         o = put(o, "params:");
         for (unsigned i = 0; i < NKEYS; i++) { ROOM(); *o++ = ' '; o = put(o, keys[i].key); }
         out_write(buf); o = buf;                           /* (the usage text below: the whole of buf) */
-        o = put(o, " <v> | chain [gate,drive,...] | ui cw|ccw|press|back|hold|sys|savebtn|geqbtn|fsl|fsr|fsboth|fshold [n] | upload <len> <crc32> | slots [ir] | save <1-100> | delete <1-100> [ir] | presets | preset N | preset_save N [name] | preset_name N name | preset_delete N | settings | charge_usb 0|1 | themes | theme <n> | theme_color <role> <RRGGBB> | theme_copy | theme_colors | perf | perf bench [n] | fb_mem 0-3 | dly_mem 0-3 | lcd_dma 0|1 | lcd_diff 0|1 | tuner on|off|toggle | block <name|1-8> on|off|toggle | fsmap [set l|r <key> <1st> <2nd> | clear l|r] | tap | events on|off | scene 1-4|next|prev | loop a|b|undo|redo|clear|half|rev|wave | loopread <sample> <count> | loopload <samples>|done | loopwrite <sample> <bytes> <crc32> | ble at <cmd>|log|raw|rate [bps]|blast <n> | version | fbsum | fb <band> <count> | flashread <offset> <length> | flashcrc <offset> <length> | crashtest hang|fault | restest [n] [nofix|read] | amplearn [1|2 [stop|reset]] | datawrite <offset> <len> <crc32>");
+        o = put(o, " <v> | chain [gate,drive,...] | ui cw|ccw|press|back|hold|sys|savebtn|geqbtn|fsl|fsr|fsboth|fshold [n] | upload <len> <crc32> | slots [ir] | save <1-100> | delete <1-100> [ir] | presets | preset N | preset_save N [name] | preset_name N name | preset_delete N | settings | charge_usb 0|1 | themes | theme <n> | theme_color <role> <RRGGBB> | theme_copy | theme_colors | perf | perf bench [n] | fb_mem 0-3 | dly_mem 0-3 | lcd_dma 0|1 | lcd_diff 0|1 | tuner on|off|toggle | block <name|1-8> on|off|toggle | fsmap [set l|r <key> <1st> <2nd> | clear l|r] | tap | events on|off | scene 1-4|next|prev | loop a|b|undo|redo|clear|half|rev|wave | loopread <sample> <count> | loopload <samples>|done | loopwrite <sample> <bytes> <crc32> | ble at <cmd>|log|raw|rate [bps]|blast <n> | version | fbsum | fb <band> <count> | flashread <offset> <length> | flashcrc <offset> <length> | crashtest hang|fault | restest [n] [nofix|read] | normalize [1|2 learn|stop|<dB>] | datawrite <offset> <len> <crc32>");
         goto done;
     }
     o = put(o, "? "); o = put(o, c);

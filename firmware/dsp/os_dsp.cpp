@@ -86,7 +86,7 @@ struct AmpS {
     volatile bool light_jump;             /* issue #49: the next change of Engine is a jump, not a crossfade */
 };
 AmpS amps[NAM_ENGINES];
-/* Learn Level (#98): while on, Amp e's input (after its Input gain) and output (before its Output gain), both
+/* Learn Normalize (#98): while on, Amp e's input (after its Input gain) and output (before its Output gain), both
  * K-weighted (ITU-R BS.1770, 48 kHz: a high shelf, then a high-pass), summed as energy over the blocks whose input is
  * above -50 dBFS (pauses don't count). The main loop starts it, reads it, stops it (dsp_amp_learn*). */
 struct Kw {
@@ -505,7 +505,7 @@ void amp_run(int e, float on, float in_db, float out_db, float light, const Ctx 
     if (ao0 > 1e-4f || ao1 > 1e-4f) {
         for (int i = 0; i < n; i++) ampbuf[i] = pre[i] * (ai0 + (ai1 - ai0) * (float)(i + 1) * inv);
         AmpLearn &L = learn[e];
-        const bool lrn = L.on && ao1 > 0.999f;               /* (#98: Learn Level, on the Amp fully in) */
+        const bool lrn = L.on && ao1 > 0.999f;               /* (#98: Learn Normalize, on the Amp fully in) */
         const float lein = lrn ? kw_energy(L.ki, ampbuf, n) : 0.0f;
         const bool lig = l0 > 0.0f || l1 > 0.0f, nat = l0 < 1.0f || l1 < 1.0f;
         if (lig) {
