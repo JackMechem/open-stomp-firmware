@@ -26,6 +26,12 @@ New features come out first in betas: pre-releases like `1.1.0-beta.1`, for tryi
   more than 30 dB below the -18 dB target stayed up to several dB too quiet. The sum now goes to +40 dB.
   ([#98](https://github.com/JackMechem/open-stomp-firmware/issues/98))
 
+### Betas
+
+- **1.2.2-beta.1** (build 168): Normalize, each NAM model's level, set by hand or learned from your playing, with
+  Settings > Sound > Normalize Level; quiet models are no longer capped. Use it with Open Stomp Manager 0.13.2-beta.1,
+  which shows Normalize on the Amp block.
+
 ## [1.2.1] - 2026-12-17
 
 Build 161: 1.2.1-beta.1 as a stable release. Use it with Open Stomp Manager 0.13.1 (it doesn't show the new
