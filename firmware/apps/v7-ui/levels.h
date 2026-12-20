@@ -247,3 +247,20 @@ UI_COLD static const char *act_learn(int run)
     const char *why = lv_start(e);
     return why ? why : "Play normally for 8 seconds";
 }
+/* The status line's " nz=<Amp 1>,<Amp 2> nz_learn=<Amp>:<percent>" (Normalize in dB to the tenth; '-': not learning),
+ * for the Manager */
+static char *fmt_fix(char *o, int32_t v, int frac);         /* (main.c) */
+UI_COLD static char *nz_status(char *o)
+{
+    o = put(o, " nz=");
+    for (int e = 0; e < 2; e++) {
+        if (e) *o++ = ',';
+        float v = amp_nz[e];
+        o = fmt_fix(o, (int32_t)(v * 10.0f + (v < 0 ? -0.5f : 0.5f)), 1);
+    }
+    o = put(o, " nz_learn=");
+    if (lv_eng < 0) return put(o, "-");
+    o = fmt_u(o, (uint32_t)lv_eng + 1);
+    *o++ = ':';
+    return fmt_u(o, lv_pct());
+}

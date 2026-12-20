@@ -3961,17 +3961,21 @@ if "command" in sym and "accept_upload" in sym:
     reply("normalize 1 learn"); wr(sym["amp_crc"], crc7 ^ 1); call("lv_poll"); s1_, m2_ = eng_(), um()
     wr(sym["amp_crc"], crc7)
     reply("normalize 1 learn"); later(31000); call("lv_poll"); s2_, m3_ = eng_(), um()
-    reply("normalize 1 learn"); s3_ = reply("normalize 1 stop"); s4_ = eng_(); on_ = bytes(mu.mem_read(LRN, 1))[0]
+    reply("normalize 1 learn"); mu.mem_write(LRN + 44, struct.pack("<I", 4 * 48000))   # (half way)
+    mu.mem_write(BUF, b"\0" * 64); call("nz_status", BUF); stl_ = bytes(mu.mem_read(BUF, 64)).split(b"\0")[0].decode()
+    s3_ = reply("normalize 1 stop"); s4_ = eng_(); on_ = bytes(mu.mem_read(LRN, 1))[0]
+    mu.mem_write(BUF, b"\0" * 64); call("nz_status", BUF); stl2_ = bytes(mu.mem_read(BUF, 64)).split(b"\0")[0].decode()
     e3_ = reply("normalize 3 learn")
     wf(sym["amp_on"], 0.0); e4_ = reply("normalize 1 learn"); wf(sym["amp_on"], 1.0)
     check("app (build 163): 'normalize 1 -2.5' sets it (saved), '+0' drops it; Learn Normalize stops when the model "
           "changes, after 30 s without playing and on 'stop' (the DSP no longer measures); Amp 3 and an Amp that is "
-          "off are refused",
+          "off are refused; the status line's nz= nz_learn= (for the Manager)",
           u1_ == "ok normalize" and en5[2] == [(crc7, -2.5)] and nz5 == -2.5 and u2_ == "ok normalize" and en6[2] == []
           and s1_ == 0xFF and m2_ == "Learn Normalize stopped: the model changed" and s2_ == 0xFF
           and m3_ == "Learn Normalize stopped: nothing played" and s3_ == "ok normalize stopped" and s4_ == 0xFF
-          and on_ == 0 and e3_.startswith("err normalize") and e4_ == "err normalize Turn the Amp on first",
-          f"{u1_!r} {en5} {nz5} {u2_!r} {en6} {s1_} {m2_!r} {s2_} {m3_!r} {s3_!r} {s4_} {on_} {e3_!r} {e4_!r}")
+          and on_ == 0 and e3_.startswith("err normalize") and e4_ == "err normalize Turn the Amp on first"
+          and stl_ == " nz=0.0,0.0 nz_learn=1:50" and stl2_ == " nz=0.0,0.0 nz_learn=-",
+          f"{u1_!r} {en5} {nz5} {u2_!r} {en6} {s1_} {m2_!r} {s2_} {m3_!r} {s3_!r} {s4_} {on_} {e3_!r} {e4_!r} {stl_!r} {stl2_!r}")
     # Settings > Sound > Normalize Level: changed, it waits for the setting to rest 1 s, then every model's Normalize
     # moves by the change (one landing on 0 dB: dropped) and the table keeps the level; a learn aims 1 dB louder per dB
     other_ = crc7 ^ 0x55

@@ -4097,6 +4097,7 @@ int main(void)
                 *o = 0;
             }
             o = put(o, " ir_skip="); o = fmt_u(o, ir_skipped());   /* the IR's leading silence dropped (samples) */
+            o = nz_status(o);                              /* #98: nz= nz_learn= (levels.h) */
             o = put(o, "\r\n");
             if (usb_connected()) usb_write(b);
             if (ble_host()) ble_status(b, ms);              /* (build 131: it decides what goes, and when) */
