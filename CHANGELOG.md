@@ -17,7 +17,8 @@ New features come out first in betas: pre-releases like `1.1.0-beta.1`, for tryi
   pedal measures how loud the model plays and levels it, so models whose stored loudness is off (clean, bass-heavy
   captures often play 3–4 dB quiet, line-out captures up to 6 dB loud) match the others. Turn it to adjust by ear; a
   double press goes back to 0 dB. It belongs to the model, not the preset: every preset and both Amps that play it use
-  it. At 0 dB models play as before. USB: `normalize`. ([#98](https://github.com/JackMechem/open-stomp-firmware/issues/98))
+  it. At 0 dB models play as before. **Settings > Sound > Normalize Level** sets how loud learning makes them and moves
+  every normalized model together. USB: `normalize`. ([#98](https://github.com/JackMechem/open-stomp-firmware/issues/98))
 
 ### Fixed
 

@@ -2112,6 +2112,7 @@ static const struct ui_param g_sound[] = {
     SW("Pedal Sound to Outputs", &s_monitor), SW("Input De-emphasis", &s_in_flat),              /* build 157 (named 158) */
     HEAD("Global EQ"), GO("Global EQ", GR_GEQ, lab_geq),
     HEAD("Defaults"), LST("New Amp Engine", &s_def_amp, 1, amp_def_label), LST("New Cab Length", &s_def_cab, CAB_LENS - 1, cab_len_label),
+    HEAD("Amp Models"), {"Normalize Level", &s_nz_level, -12, 12, 0.5f, UI_DBH, 0, 0},   /* #98 (levels.h) */
     HEAD("Presets and Chains"), LST("Tails Across Presets", &s_tails, 2, lab_tails), SW("Wah in Fixed Chains", &s_wah_fixed),
     LST("Delays at a Load", &s_dly_keep, 1, lab_dly_keep),
 };
@@ -2120,6 +2121,7 @@ static const char *const h_sound[] = {
     "Removes the input's treble lift, as stock. Off: brighter.",
     0, "The output EQ for all presets.",
     0, "What a new Amp starts with.", "What a new Cab starts with.",
+    0, "How loud Normalize sets models. Moves every normalized model.",
     0, "Delay and reverb tails on a preset change.", "Fixed chains get a Wah block.",
     "Delays take the tempo, or keep their saved time.",
 };
@@ -2479,6 +2481,7 @@ static const struct { const char *key; volatile float *v; float lo, hi; } skeys[
     {"block_dials", &s_dials, 0, 1}, {"dial_pos", &s_dial_pos, 0, 1},    /* build 154 */
     {"dbl_default", &s_dbl_def, 0, 1},                                   /* build 156 */
     {"in_flat", &s_in_flat, 0, 1},                                       /* build 157 */
+    {"nz_level", &s_nz_level, -12, 12},                    /* build 163 (#98): Normalize Level (levels.h) */
 };
 
 /* theme colours: RGB888 <-> the panel's RGB565 */

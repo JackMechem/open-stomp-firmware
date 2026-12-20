@@ -3910,10 +3910,11 @@ if "command" in sym and "accept_upload" in sym:
         return [lstr(rd(a_ + 28 * i_)) for i_ in range(n_)]
     def played(g_db):                                 # 8 s counted, the model's gain g_db
         mu.mem_write(LRN + 36, struct.pack("<ffI", 1.0, 10 ** (g_db / 10), 8 * 48000))
-    def entries():
-        h_ = bytes(flash[LVL:LVL + 16])
+    def entries():                                    # magic, version, the entries (and the level they are at: lvl_at_())
+        h_ = bytes(flash[LVL:LVL + 20])
         n_ = struct.unpack("<I", h_[8:12])[0] if h_[:4] == b"OSLV" else 0
-        return h_[:4], struct.unpack("<I", h_[4:8])[0], [struct.unpack("<If", bytes(flash[LVL + 16 + 8 * i_:LVL + 24 + 8 * i_])) for i_ in range(min(n_, 8))]
+        return h_[:4], struct.unpack("<I", h_[4:8])[0], [struct.unpack("<If", bytes(flash[LVL + 20 + 8 * i_:LVL + 28 + 8 * i_])) for i_ in range(min(n_, 8))]
+    lvl_at_ = lambda: struct.unpack("<f", bytes(flash[LVL + 16:LVL + 20]))[0]
     later = lambda ms_: wr(sym["main_ms"], rd(sym["main_ms"]) + ms_)
     hk_lv = [stub("usb_write", grab_write)]
     wf(sym["amp_model"], 6.0); wf(sym["amp_on"], 1.0); call("pk_update", pk_nam)
@@ -3929,14 +3930,14 @@ if "command" in sym and "accept_upload" in sym:
     wr(pk_nam + 88, rd(pk_nam + 88) + 1); call("pk_update", pk_nam)   # (struct picker: slot_gen 88)
     nz2 = fl(NZ)
     check("app (build 163): Normalize: 0 dB (the file's level match) until set; Learn Normalize with 8 s of playing at "
-          "-6 dB gain sets the level match to 3.8 + 6 = 9.8 dB (Normalize = 9.8 - the file's), saved in its own sector, "
+          "-6 dB gain sets the level match to 5.8 + 6 = 11.8 dB (Normalize = 9.8 - the file's), saved in its own sector, "
           "kept after a restart; the Amp page's last rows: Normalize, Learn Normalize",
           lv0.startswith("amp1 file=%.1f normalize=0.0 learning=- crc=%d " % (file7, crc7)) and abs(nd0 - file7) < 1e-4
           and rw0[-2:] == ["Normalize", "Learn Normalize"]
-          and lv1 == "ok normalize learning" and e1_ == 0 and abs(nd1 - 9.8) < 1e-4 and abs(nz1 - (9.8 - file7)) < 1e-4
-          and "normalize=%.1f learning=-" % (9.8 - file7) in lv2 and m1_.startswith("Normalize learned: +")
+          and lv1 == "ok normalize learning" and e1_ == 0 and abs(nd1 - 11.8) < 1e-4 and abs(nz1 - (11.8 - file7)) < 1e-4
+          and "normalize=%.1f learning=-" % (11.8 - file7) in lv2 and m1_.startswith("Normalize learned: +")
           and ops_l and all(LVL <= a_ and a_ + n_ <= LVL + 0x1000 for _, a_, n_, _w in ops_l)
-          and en1[:2] == (b"OSLV", 2) and len(en1[2]) == 1 and en1[2][0][0] == crc7 and abs(en1[2][0][1] - nz1) < 1e-6
+          and en1[:2] == (b"OSLV", 3) and lvl_at_() == 0.0 and len(en1[2]) == 1 and en1[2][0][0] == crc7 and abs(en1[2][0][1] - nz1) < 1e-6
           and abs(nz2 - nz1) < 1e-6,
           f"{lv0!r} {nd0} {rw0} {lv1!r} {e1_} {nd1} {nz1} {lv2!r} {m1_!r} {ops_l[:2]} {en1} {nz2}")
     # turned on the pedal: used at once (both Amps, the second plays the same model), saved once it rests
@@ -3970,6 +3971,39 @@ if "command" in sym and "accept_upload" in sym:
           and m3_ == "Learn Normalize stopped: nothing played" and s3_ == "ok normalize stopped" and s4_ == 0xFF
           and on_ == 0 and e3_.startswith("err normalize") and e4_ == "err normalize Turn the Amp on first",
           f"{u1_!r} {en5} {nz5} {u2_!r} {en6} {s1_} {m2_!r} {s2_} {m3_!r} {s3_!r} {s4_} {on_} {e3_!r} {e4_!r}")
+    # Settings > Sound > Normalize Level: changed, it waits for the setting to rest 1 s, then every model's Normalize
+    # moves by the change (one landing on 0 dB: dropped) and the table keeps the level; a learn aims 1 dB louder per dB
+    other_ = crc7 ^ 0x55
+    reply("normalize 1 1.5"); from unicorn.arm_const import UC_ARM_REG_S0
+    def lvl_put_(c_, d_):                             # (a float argument: in s0, hard-float)
+        mu.reg_write(UC_ARM_REG_S0, struct.unpack("<I", struct.pack("<f", d_))[0]); return call("lvl_put", c_)
+    lvl_put_(other_, -1.0); en6b = entries()
+    SNZ = sym["s_nz_level"]
+    st["ops"].clear(); wf(SNZ, 1.0); call("lv_poll"); later(500); call("lv_poll"); ops_w = list(st["ops"])
+    later(600); call("lv_poll")
+    en7, at7, nz7, nd7 = entries(), lvl_at_(), fl(NZ), nd_()
+    reply("normalize 1 learn"); played(-6.0); call("lv_poll"); nz8 = fl(NZ)
+    wr(sym["lvl_n"], 0); call("lvl_init"); at8 = fl(sym["lvl_at"])
+    check("app (build 163): Normalize Level +1 dB: after it rests 1 s every model's Normalize moves 1 dB (+1.5 -> +2.5, "
+          "-1 -> 0: dropped), the level match follows at once, the table keeps the level; a learn then aims 1 dB louder",
+          en6b[2] == [(crc7, 1.5), (other_, -1.0)] and not ops_w and en7[2] == [(crc7, 2.5)] and at7 == 1.0 and nz7 == 2.5 and abs(nd7 - (file7 + 2.5)) < 1e-4
+          and abs(nz8 - (12.8 - file7)) < 1e-4 and at8 == 1.0,
+          f"{en6b} {ops_w[:1]} {en7} {at7} {nz7} {nd7} {nz8} {at8}")
+    # build 165's table (version 2: no level, entries at 16; its target 2 dB lower) is read as at -2 dB, so at Normalize
+    # Level 0 its models move up 2 dB once
+    old_ = bytearray(b"\xff" * 0x1000)
+    ent_ = struct.pack("<If", crc7, 1.5)
+    old_[:16] = b"OSLV" + struct.pack("<III", 2, 1, zlib.crc32(ent_) & 0xFFFFFFFF); old_[16:24] = ent_
+    flash[LVL:LVL + 0x1000] = old_
+    wf(SNZ, 0.0); wf(sym["nzl_seen"], 0.0)
+    wr(sym["lvl_n"], 0); call("lvl_init"); at9, n9 = fl(sym["lvl_at"]), rd(sym["lvl_n"])
+    call("lv_poll"); later(1100); call("lv_poll")
+    en10, nz10 = entries(), fl(NZ)
+    check("app (build 163): build 165's Normalize table (version 2) is read as at -2 dB: at Normalize Level 0 its models "
+          "move up 2 dB once (+1.5 -> +3.5), saved as version 3",
+          at9 == -2.0 and n9 == 1 and en10[:2] == (b"OSLV", 3) and en10[2] == [(crc7, 3.5)] and lvl_at_() == 0.0 and nz10 == 3.5,
+          f"{at9} {n9} {en10} {nz10}")
+    reply("normalize 1 0")
     for h in hk_lv:
         mu.hook_del(h)
     # build 139: 'upload .. keep' and 'save N keep' leave the Amp's pick alone; without keep they select, as before

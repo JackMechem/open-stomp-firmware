@@ -5,33 +5,40 @@
  * (dB, 0 unless set). The file's loudness is measured on NAM's test signal, and on bass playing it is 3-6 dB off for
  * many captures. Learn Normalize measures the model while you play (dsp_amp_learn: K-weighted energy into and out of
  * it, pauses left out) and sets Normalize so that the model's gain at your playing lands on LVL_TARGET_DB; turning the
- * Normalize control sets it by hand. It is kept per model (by its checksum: the slot header's payload CRC), so it
+ * Normalize control sets it by hand. Settings > Sound > Normalize Level (s_nz_level) moves the target: changed, every
+ * model's Normalize moves with it (the table keeps the level its entries are at). It is kept per model (by its checksum: the slot header's payload CRC), so it
  * follows the model into both Amps and every preset, survives a rename and is dropped with the model. Not a preset key:
  * presets, scenes and CCs don't change it.
  *
  * Storage, one 4 KB sector of the flash tail (LVL_OFF, after settings 2; flash.h), little-endian:
  *   0  "OSLV"   magic
- *   4  u32 version = 2 (1, build 163's test builds: the whole level match; not read)
+ *   4  u32 version = 3 (2, test build 165: no level, entries at 16, read as at -2 dB: its target was 2 dB lower;
+ *                         1, test build 164: the whole level match, not read)
  *   8  u32 n         entries (<= LVL_MAX)
- *   12 u32 crc32     of the n entries' bytes
- *   16 n x {u32 model_crc, f32 normalize_db} (the oldest first; 0 dB: no entry) */
+ *   12 u32 crc32     of the bytes from 16: the level and the n entries
+ *   16 f32 level     the Normalize Level the entries are at
+ *   20 n x {u32 model_crc, f32 normalize_db} (the oldest first; 0 dB: no entry) */
 
 #define LVL_OFF        0x00F5C000u
-#define LVL_HDR        16u
-#define LVL_VERSION    2u
+#define LVL_HDR        20u
+#define LVL_VERSION    3u
 #define LVL_MAX        ((0x1000u - LVL_HDR) / 8u)
 #define LVL_LEARN_S    8u                                  /* seconds of playing to measure */
 #define LVL_TIMEOUT_MS 30000u                              /* nothing played for this long: stop */
-#define LVL_SAVE_MS    1000u                               /* a turned Normalize is saved once it rests this long */
+#define LVL_SAVE_MS    1000u                               /* a turned Normalize (Level) is saved once it rests this long */
 #define NZ_MAX         24.0f                               /* Normalize: -24 .. +24 dB */
-/* The model's gain (K-weighted output - input, dB) Learn Normalize brings it to. Set so that a typical model plays at
- * the level the file's loudness gives it: over 95 bass models with a bass DI (-24 dBFS rms) the median of
- * (-18 - loudness) + gain was +3.8 dB. */
-#define LVL_TARGET_DB  3.8f
+/* The model's gain (K-weighted output - input, dB) Learn Normalize brings it to at Normalize Level 0. Over 95 bass
+ * models with a bass DI (-24 dBFS rms) the median of (-18 - loudness) + gain was +3.8 dB (a typical model at its file's
+ * level); on the pedal that played soft, so 2 dB more (test build 165). */
+#define LVL_TARGET_DB  5.8f
 _Static_assert(LVL_OFF >= 0x00F5C000u && LVL_OFF + 0x1000u <= 0x00F60000u, "the levels sector: between settings 2 and the presets");
 
 static uint8_t lvl_img[0x1000] __attribute__((section(".tuner.io"), aligned(4)));   /* (as slotname's sector buffer) */
 static uint32_t lvl_n;
+static float lvl_at;                                       /* the Normalize Level the table's entries are at */
+static volatile float s_nz_level;                          /* Settings > Sound > Normalize Level (dB) */
+static float nzl_seen;                                     /* s_nz_level as last seen, and since when */
+static uint32_t nzl_t;
 static volatile float amp_nz[2];                           /* each Amp's Normalize row (dB): its model's */
 static volatile float lv_scope[2];                         /* the Learn Normalize rows' values: which Amp (their v) */
 static float amp_file_db[2];                               /* each Amp's model: the file's level match */
@@ -41,17 +48,25 @@ static uint32_t nz_crc[2], nz_t[2];                        /* a change not saved
 static int8_t lv_eng = -1;                                 /* the Amp learning (-1: none) */
 static uint32_t lv_crc, lv_t0, lv_last_n;
 
-UI_COLD static uint32_t lvl_sum(void) { return crc32_image(lvl_img + LVL_HDR, lvl_n * 8u, CRC_NO_SKIP); }
+UI_COLD static uint32_t lvl_sum(void) { return crc32_image(lvl_img + 16u, 4u + lvl_n * 8u, CRC_NO_SKIP); }
 UI_COLD static void lvl_init(void)                                 /* at start: the sector into RAM (damaged or blank: empty) */
 {
-    lvl_n = 0;
+    lvl_n = 0; lvl_at = 0.0f;
     if (!flash_ok || flash_read(LVL_OFF, lvl_img, sizeof lvl_img)) return;
-    uint32_t n = rd32le(lvl_img + 8);
-    if (lvl_img[0] != 'O' || lvl_img[1] != 'S' || lvl_img[2] != 'L' || lvl_img[3] != 'V' ||
-        rd32le(lvl_img + 4) != LVL_VERSION || n > LVL_MAX)
+    uint32_t n = rd32le(lvl_img + 8), v = rd32le(lvl_img + 4);
+    if (lvl_img[0] != 'O' || lvl_img[1] != 'S' || lvl_img[2] != 'L' || lvl_img[3] != 'V' || n > LVL_MAX) return;
+    if (v == 2u) {                                         /* (test build 165: entries at 16, its target 2 dB lower) */
+        if (crc32_image(lvl_img + 16u, n * 8u, CRC_NO_SKIP) != rd32le(lvl_img + 12)) return;
+        for (uint32_t k = n * 8u; k--;) lvl_img[LVL_HDR + k] = lvl_img[16u + k];   /* (back to front: overlapping) */
+        lvl_n = n; lvl_at = -2.0f;
         return;
+    }
+    if (v != LVL_VERSION) return;
     lvl_n = n;
-    if (lvl_sum() != rd32le(lvl_img + 12)) lvl_n = 0;
+    if (lvl_sum() != rd32le(lvl_img + 12)) { lvl_n = 0; return; }
+    uint32_t b = rd32le(lvl_img + 16);
+    __builtin_memcpy(&lvl_at, &b, 4);
+    if (!(lvl_at > -100.0f && lvl_at < 100.0f)) { lvl_n = 0; lvl_at = 0.0f; }
 }
 UI_COLD static float lvl_find(uint32_t crc)                        /* the model's Normalize (0: none) */
 {
@@ -67,8 +82,10 @@ UI_COLD static float lvl_find(uint32_t crc)                        /* the model'
 UI_COLD static int lvl_write(void)                                 /* the RAM copy to the sector; 0 = ok */
 {
     if (!flash_ok) return -1;
+    uint32_t b;
+    __builtin_memcpy(&b, &lvl_at, 4);
     lvl_img[0] = 'O'; lvl_img[1] = 'S'; lvl_img[2] = 'L'; lvl_img[3] = 'V';
-    wr32le(lvl_img + 4, LVL_VERSION); wr32le(lvl_img + 8, lvl_n); wr32le(lvl_img + 12, lvl_sum());
+    wr32le(lvl_img + 4, LVL_VERSION); wr32le(lvl_img + 8, lvl_n); wr32le(lvl_img + 16, b); wr32le(lvl_img + 12, lvl_sum());
     for (uint32_t i = LVL_HDR + lvl_n * 8u; i < sizeof lvl_img; i++) lvl_img[i] = 0xFF;
     int r = flash_erase_4k(LVL_OFF);
     if (!r) r = flash_program(LVL_OFF, lvl_img, sizeof lvl_img);
@@ -131,6 +148,27 @@ UI_COLD static int nz_set(int e, float db)
         if (amp_crc[k] == crc) { amp_nz[k] = db; amp_level_apply(k); nz_crc[k] = 0; }
     return lvl_put(crc, db);
 }
+/* Normalize Level changed (and resting): every model's Normalize moves by the change, so they stay level with each
+ * other (at the limits they stop; one that lands on 0 dB drops its entry) */
+UI_COLD static void nzl_apply(void)
+{
+    float d = s_nz_level - lvl_at;
+    for (int e = 0; e < 2; e++) nz_flush(e);
+    uint32_t w = 0;
+    for (uint32_t i = 0; i < lvl_n; i++) {
+        uint32_t crc = rd32le(lvl_img + LVL_HDR + 8u * i), b = rd32le(lvl_img + LVL_HDR + 8u * i + 4u);
+        float db;
+        __builtin_memcpy(&db, &b, 4);
+        db = nz_clamp(db + d);
+        if (db == 0.0f) continue;
+        __builtin_memcpy(&b, &db, 4);
+        wr32le(lvl_img + LVL_HDR + 8u * w, crc); wr32le(lvl_img + LVL_HDR + 8u * w + 4u, b);
+        w++;
+    }
+    lvl_n = w; lvl_at = s_nz_level;
+    if (lvl_write()) ui_message("Normalize: couldn't save it", "");
+    for (int e = 0; e < 2; e++) { amp_nz[e] = lvl_find(amp_crc[e]); amp_level_apply(e); }
+}
 UI_COLD static void lv_stop(void) { if (lv_eng >= 0) dsp_amp_learn(lv_eng, 0); lv_eng = -1; }
 UI_COLD static uint32_t lv_goal(void) { return LVL_LEARN_S * 48000u; }
 UI_COLD static uint32_t lv_pct(void)
@@ -161,6 +199,8 @@ UI_COLD static char *lv_fmt_db(char *o, float db)                  /* "+2.5 dB",
  * playing: Normalize set from it; the model changed or nothing played: stopped) */
 UI_COLD static void lv_poll(void)
 {
+    if (s_nz_level != nzl_seen) { nzl_seen = s_nz_level; nzl_t = main_ms; }
+    else if (s_nz_level != lvl_at && main_ms - nzl_t >= LVL_SAVE_MS) nzl_apply();
     for (int e = 0; e < 2; e++) {
         if (amp_nz[e] != nz_seen[e]) {                     /* turned on the pedal */
             if (!amp_crc[e]) { amp_nz[e] = 0.0f; nz_seen[e] = 0.0f; continue; }
@@ -183,7 +223,7 @@ UI_COLD static void lv_poll(void)
     }
     lv_stop();
     if (!(ein > 0.0f) || !(eout > 0.0f)) { ui_message("Learn Normalize: no output from the model", ""); return; }
-    float db = LVL_TARGET_DB - osm_log2(eout / ein) * 3.0103f - amp_file_db[e];
+    float db = LVL_TARGET_DB + lvl_at - osm_log2(eout / ein) * 3.0103f - amp_file_db[e];   /* (at the table's level) */
     int r = nz_set(e, db);
     if (r) { ui_message("Normalize: couldn't save it", ""); return; }
     char t[24];
