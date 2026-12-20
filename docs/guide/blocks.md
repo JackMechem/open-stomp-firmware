@@ -180,6 +180,8 @@ slots from a computer ([Your own amp models and IRs](amp-models-and-irs.md)).
 | **Engine** | Only when the model has a fitted filter. **Native NAM A2 Lite** plays the model itself. **Fitted Filter** plays a lighter copy of it that uses much less of the processor. |
 | **Input** | -24 to +24 dB into the model: more drives it harder. |
 | **Output** | -36 to +12 dB after the model. |
+| **Learn Level** | Press it and play for 8 seconds: the pedal sets this model's level from your playing. |
+| **Reset Level** | Only once the model has a learned level: back to the level stored in the model's file. |
 
 ![The Amp page](images/amp-page.png)
 
@@ -195,6 +197,8 @@ The Amp is by far the heaviest block for the processor ([DSP load](dsp-load.md))
 | **Engine** | Native NAM A2 Lite, Fitted Filter | Native NAM A2 Lite (new blocks: Settings > Sound > New Amp Engine) | Shown only when the model has a fitted filter; without one the pedal plays Native NAM A2 Lite, whatever the preset stores. |
 | **Input** | -24 to +24 dB | 0 dB | The level going into the model. Higher drives it harder, like turning up the gain on the real amp. |
 | **Output** | -36 to +12 dB | 0 dB | The level after the model. |
+| **Learn Level** | a button | | Shows the learned level (how far from the file's), or **Learning** and how far along. Press again to stop. |
+| **Reset Level** | a button | | Shown when the model has a learned level. |
 
 **How it works.** A NAM model is a neural network trained on a real amp: the pedal runs the model's A2-Lite version on
 every sample. The model sets the amp's sound and how it reacts to how hard you play; Input is how hard it is hit.
@@ -208,6 +212,15 @@ Switching Engine crossfades over 20 ms, so you can switch it in a scene.
 **Levels.** Each model's loudness is stored with it, and the pedal turns every model to the same level (-18 dB) before
 Output. Switching models, or presets with different models, stays at about the same volume. Use Output to balance
 it against the rest of your presets.
+
+That loudness is measured on NAM's test signal, not on your instrument, so some models still play a few dB quieter or
+louder than others (clean, bass-heavy captures tend to be quiet, line-out captures loud). **Learn Level** fixes that
+for a model: press it and play as you normally do. The pedal measures how loud the model plays compared with what goes
+into it (as a loudness meter hears it; pauses don't count) until it has 8 seconds of playing, then sets the model's
+level from that. **Level learned: +2 dB** says how far that is from the file's level. The learned level belongs to the
+model, not the preset: every preset and both Amps that play it use it, and it stays when the slot is renamed. A model
+with no learned level plays at the file's level, as before. It stops by itself if the model changes or nothing is
+played for 30 seconds. The tone doesn't change: the level is set after the model, as Output is.
 
 **Changing the model** loads it from flash, and the sound is muted for a moment while it does. Switching between
 presets or scenes that use the same model doesn't reload it. When you change Model, the pedal keeps the same variant

@@ -10,6 +10,20 @@ New features come out first in betas: pre-releases like `1.1.0-beta.1`, for tryi
 
 ## [Unreleased]
 
+### Added
+
+- **Learn Level** (build 163): a button on the Amp page (and the second Amp's). Press it and play for 8 seconds: the
+  pedal measures how loud the model plays with your playing and sets its level from that, so models whose stored
+  loudness is off (clean, bass-heavy captures often play 3–4 dB quiet, line-out captures up to 6 dB loud) match the
+  others. The learned level belongs to the model: every preset and both Amps use it. **Reset Level** goes back to the
+  file's level. Models without a learned level play as before. USB: `amplearn`. ([#98](https://github.com/JackMechem/open-stomp-firmware/issues/98))
+
+### Fixed
+
+- **Quiet models were capped** (build 163): a model's level match plus Output stopped at +12 dB, so models captured
+  more than 30 dB below the -18 dB target stayed up to several dB too quiet. The sum now goes to +40 dB.
+  ([#98](https://github.com/JackMechem/open-stomp-firmware/issues/98))
+
 ## [1.2.1] - 2026-12-17
 
 Build 161: 1.2.1-beta.1 as a stable release. Use it with Open Stomp Manager 0.13.1 (it doesn't show the new

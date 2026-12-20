@@ -580,6 +580,7 @@ static volatile float *const ITCM_RO base_on[DSP_BLOCKS] = {   /* (ovl_guard: th
 #define FX_TYPE_VIEWS                                      /* v77: the effect blocks' Type rows (fxtypes.h) */
 static const struct ui_param *od_variant(uint8_t *n), *mod_variant(uint8_t *n), *dly_variant(uint8_t *n),
                              *rev_variant(uint8_t *n);
+#include "levels.h"                                        /* #98: Learn Level (the Amps' level match) */
 #include "blocks.h"
 
 /* DSP interrupt, one block: the chain to both sides; USB: the chain before the master level goes to the computer
@@ -2756,7 +2757,7 @@ static char *perf_state(char *o)
 }
 /* perf bench [n]: n steps of the edit knob on the screen shown (alternately cw / ccw, so it ends where it started),
  * each drawn and then sent; the times are wall clock, with the audio running as it is */
-static char *perf_bench(char *o, int n)
+UI_COLD static char *perf_bench(char *o, int n)              /* (#98: in flash, as when it was inlined into command) */
 {
     if (n < 2) n = 2;
     if (n > 200) n = 200;
@@ -3227,6 +3228,7 @@ __attribute__((noipa)) static void pk_update(struct picker *pk)   /* (noipa: tes
         if (pk->loaded >= 0) {                            /* last one deleted: pass through */
             audio_dsp_pause(1);
             if (nam) nam_unload_at(en); else ir_unload_at(en);
+            if (nam) amp_crc[en] = 0;                     /* (#98: nothing to learn) */
             pk->loaded = -1; pk->err = 0; pk->name[0] = 0;
             if (!preset_hold) audio_dsp_pause(0);
         }
@@ -3252,7 +3254,8 @@ __attribute__((noipa)) static void pk_update(struct picker *pk)   /* (noipa: tes
     if (nam) light_unload_at(en);                         /* (v73: its memory is after the model's) */
     pk->err = n <= 0 ? -100 : nam ? nam_load_at(en, blob, (uint32_t)n) : ir_load_at(en, blob, (uint32_t)n);
     if (pk->err) { if (nam) nam_unload_at(en); else ir_unload_at(en); }
-    if (nam) *(en ? &amp2_norm_db : &amp_norm_db) = NAM_TARGET_LOUDNESS - loud;
+    if (nam) amp_level_loaded(en, pk->err ? 0u : want < M_USB ? pk->slot[want].payload_crc : rd32le(pk->usb_image + 16), loud);   /* (#98: its
+                                                              checksum, the slot header's: a learned level) */
     if (nam && !pk->err && want < M_USB) light_try(en, want);   /* (rx_buf is free again: the model is in place) */
     if (nam) amp_sync();
     int k = 0;
@@ -3741,6 +3744,7 @@ int main(void)
     fxreg_build();                                          /* v77: the modules the pedal knows (factory, installed) */
     scan_slots(&pk_nam);                                    /* the main loop loads the first saved ones */
     scan_slots(&pk_ir);
+    lvl_init();                                             /* #98: the learned levels */
     amp_model = cab_ir = 0;
     x_init();                                               /* v58: the copies (their types' defaults) */
     for (unsigned k = 0; k < NKEYS; k++) key_default[k] = *keys[k].v;
@@ -3842,6 +3846,7 @@ int main(void)
         pk_update(&pk_nam2);
         pk_update(&pk_ir2);
         amp_sync();                                        /* v73: the Engine and Length (presets, scenes, USB, UI) */
+        lv_poll();                                         /* #98: Learn Level */
         if (preset_hold) { preset_hold = 0; audio_dsp_pause(0); }   /* v76: a preset load: the model / IR are in */
         cab_len_rows();
         tv_poll();                                         /* v77: the effect blocks' Type rows (fxtypes.h) */

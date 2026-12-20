@@ -197,6 +197,7 @@ static int (*ISDEF)(volatile float *v, float x);
 #define SR_TX     (SR_BX + 12)  /* its text from here */
 #define SR_VR     (SR_BX + SR_BW - 10)  /* its value up to here */
 static void sel_box(int y, int h);
+static const char *rlab(const struct ui_param *p, int k);   /* (#98: block pages' buttons too) */
 static void fmt_value(char *o, const struct ui_param *p, float v)
 {
     switch (p->fmt) {
@@ -1696,6 +1697,14 @@ UI_COLD static void draw_prow(int r)                               /* a control 
         return;
     }
     const struct ui_param *p = &PRM(b)[pi];
+    if (p->fmt == UI_ACTION) {                             /* #98: a button (Learn Level): its text at the right */
+        char t[36];
+        const char *l = rlab(p, 0);
+        fit(t, l ? l : "", F_BODY, 170);
+        text(14, y + 3, p->name, TEXT, bg, F_BODY);
+        text_right(308, y + 3, t, TEXT, bg, F_BODY);
+        return;
+    }
     float v = *p->v;
     char buf[36];
     fmt_value(buf, p, v);
@@ -1725,6 +1734,10 @@ UI_COLD static uint32_t prow_hash(int r)
     if (pi == NP(page)) return hu(hu(H0, 0x52u | (uint32_t)(sel == r) << 8), (uint32_t)(li - rtop));   /* (Remove) */
     const struct ui_param *p = &PRM(page)[pi];
     if (dl_dial(pi)) li = 0x1000 + DL.di[pi];              /* (build 154: a dial: its place in the strip) */
+    if (p->fmt == UI_ACTION) {                             /* (#98: a button: its text, which changes by itself) */
+        const char *l = rlab(p, 0);
+        return hu(hu(hs(hs(H0, p->name), l ? l : ""), (uint32_t)(sel == r)), (uint32_t)(li - rtop));
+    }
     return hu(hu(hf(hs(H0, p->name), *p->v), (uint32_t)(sel == r) | (uint32_t)editing << 1), (uint32_t)(li - rtop));
 }
 UI_COLD static void page_scrollbar(void)
@@ -2991,6 +3004,7 @@ static int page_input(int turn, int press)
         if (pi < 0) flip(B[page].on);
         else if (PRM(page)[pi].readonly) { }
         else if (PRM(page)[pi].fmt == UI_ONOFF) flip(PRM(page)[pi].v);
+        else if (PRM(page)[pi].fmt == UI_ACTION) { run_action(&PRM(page)[pi]); need_full = 1; }   /* (#98) */
         else if (PRM(page)[pi].fmt == UI_LIST && !PF.list_hold) { pick_open(&PRM(page)[pi], mode); need_full = 1; }   /* v43 */
         else { editing = 1; dp_sel = sel; dp_page = page; dp_tick = ui_ticks; }   /* (build 156: a double press) */
     }

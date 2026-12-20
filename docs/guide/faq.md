@@ -57,6 +57,12 @@ That is a DSP overload: the preset needs more of the processor than there is. Se
 the pedal (your guitar's volume, a pedal before it). **Settings > Sound > Input Trim** sets the level going into the
 chain, -12 to +12 dB.
 
+### Some amp models are much quieter than others
+
+The pedal levels each model by the loudness stored in its file, which is measured on NAM's test signal and can be a
+few dB off with a real instrument. On the Amp page, press **Learn Level** and play normally for 8 seconds: the pedal
+sets that model's level from your playing (see [Amp](blocks.md#amp-nam-models)). **Reset Level** undoes it.
+
 ### Delay or reverb tails stop when I change preset
 
 By default they ring on only if the new preset's chain has that Delay or Reverb, on or off. A preset without a Delay

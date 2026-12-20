@@ -113,11 +113,12 @@ static const struct ui_param cab2_params[] = {
     {"Low cut", &xk[DSP_CAB2][1], 20, 1000, 0.06f, UI_LCUT, 0, 0},
     {"High cut", &xk[DSP_CAB2][2], 1000, 20000, 0.06f, UI_HCUT, 0, 0},
 };
-static struct ui_param amp2_rows[5], cab2_rows[6];
+static struct ui_param amp2_rows[7], cab2_rows[6];
 static const struct ui_param *amp2_variant(uint8_t *n)
 {
     int e = !light_loaded_at(1);
-    return pk_rows(&pk_nam2, amp2_rows, "Model", amp2_model_label, amp2_var_label, amp2_params + e, 3 - e, n);
+    pk_rows(&pk_nam2, amp2_rows, "Model", amp2_model_label, amp2_var_label, amp2_params + e, 3 - e, n);
+    return lv_rows(amp2_rows, n, 1);                       /* (#98) */
 }
 static const struct ui_param *cab2_variant(uint8_t *n)
 {

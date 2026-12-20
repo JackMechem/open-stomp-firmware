@@ -3895,6 +3895,71 @@ if "command" in sym and "accept_upload" in sym:
           and bytes(flash[S7 + 24:S7 + 72]).rstrip(b"\0") == b"Renamed Amp | Crunch"
           and not st["ops"] and label(pk_nam, 7) == "8 (empty)" and label(pk_nam, 6) == lab7,
           f"{rn1} {lab7!r} {ops_rn} {rn2} {rn3} {rn4} {rn5} {st['ops']}")
+    # build 163 (#98) Learn Level: the Amp's level match from the file's loudness until a level is learned for its model
+    # (by the slot header's CRC); learning ends after 8 s of playing (the DSP's totals, written here as the audio
+    # interrupt would), saves the level in its sector (0x00F5C000) and uses it; Reset Level goes back to the file's;
+    # the Amp page shows Learn Level, and Reset Level once there is one; a model change or 30 s without playing stops it
+    LVL = 0x00F5C000
+    LRN = sym["_ZN12_GLOBAL__N_1L5learnE"]                # (struct AmpLearn: on, two filters, e_in 36, e_out 40, n 44)
+    nd_ = lambda: fl(sym["amp_norm_db"])
+    def rows_(): # the Amp page's row names
+        a_ = call("amp_variant", BUF); n_ = bytes(mu.mem_read(BUF, 1))[0]
+        return [lstr(rd(a_ + 28 * i_)) for i_ in range(n_)]
+    def played(g_db):                                 # 8 s counted, the model's gain g_db
+        mu.mem_write(LRN + 36, struct.pack("<ffI", 1.0, 10 ** (g_db / 10), 8 * 48000))
+    hk_lv = [stub("usb_write", grab_write)]
+    wf(sym["amp_model"], 6.0); wf(sym["amp_on"], 1.0); call("pk_update", pk_nam)
+    crc7 = struct.unpack("<I", bytes(flash[S7 + 16:S7 + 20]))[0]
+    loud7 = struct.unpack("<f", bytes(flash[S7 + 20:S7 + 24]))[0]
+    lv0, nd0, rw0 = reply("amplearn"), nd_(), rows_()
+    st["ops"].clear()
+    lv1 = reply("amplearn 1"); eng1_ = bytes(mu.mem_read(sym["lv_eng"], 1))[0]
+    played(-6.0); call("lv_poll")
+    ops_l = list(st["ops"]); m1_ = um()
+    lv2, nd2, rw2 = reply("amplearn"), nd_(), rows_()
+    sec_ = bytes(flash[LVL:LVL + 24])
+    lvl_n_ = rd(sym["lvl_n"]); wr(sym["lvl_n"], 0); call("lvl_init"); call("amp_level_apply", 0)
+    nd3, lvl_n3 = nd_(), rd(sym["lvl_n"])
+    check("app (build 163): Learn Level: the file's level match until one is learned; 8 s of playing at -6 dB gain "
+          "learn 3.8 + 6 = 9.8 dB (saved in its own sector only, kept after a restart, used at once); the Amp page "
+          "gains Reset Level",
+          re.fullmatch(r"amp1 file=%s learned=- learning=- crc=%d amp2 .*" % (re.escape("%.1f" % (-18 - loud7)), crc7), lv0)
+          is not None and abs(nd0 - (-18 - loud7)) < 1e-4 and rw0[-1] == "Learn Level" and "Reset Level" not in rw0
+          and lv1 == "ok amplearn learning" and eng1_ == 0 and abs(nd2 - 9.8) < 1e-4
+          and "learned=9.8 learning=-" in lv2 and rw2[-2:] == ["Learn Level", "Reset Level"]
+          and m1_.startswith("Level learned: ")
+          and ops_l and all(LVL <= a_ and a_ + n_ <= LVL + 0x1000 for _, a_, n_, _w in ops_l)
+          and sec_[:4] == b"OSLV" and struct.unpack("<3I", sec_[4:16])[:2] == (1, 1)
+          and struct.unpack("<If", sec_[16:24])[0] == crc7 and abs(struct.unpack("<If", sec_[16:24])[1] - 9.8) < 1e-4
+          and lvl_n_ == 1 and lvl_n3 == 1 and abs(nd3 - 9.8) < 1e-4,
+          f"{lv0!r} {nd0} {rw0} {lv1!r} {eng1_} {nd2} {lv2!r} {rw2} {m1_!r} {ops_l} {sec_!r} {lvl_n_} {lvl_n3} {nd3}")
+    # stopped: a model change, 30 s without playing, a second press; refused: no Amp 3, the Amp off
+    reply("amplearn 1"); wr(sym["amp_crc"], crc7 ^ 1); call("lv_poll"); s1_, m2_ = bytes(mu.mem_read(sym["lv_eng"], 1))[0], um()
+    wr(sym["amp_crc"], crc7)
+    reply("amplearn 1"); wr(sym["main_ms"], rd(sym["main_ms"]) + 31000); call("lv_poll")
+    s2_, m3_ = bytes(mu.mem_read(sym["lv_eng"], 1))[0], um()
+    reply("amplearn 1"); s3_ = reply("amplearn 1 stop"); s4_ = bytes(mu.mem_read(sym["lv_eng"], 1))[0]
+    on_ = bytes(mu.mem_read(LRN, 1))[0]
+    e3_ = reply("amplearn 3")
+    wf(sym["amp_on"], 0.0); e4_ = reply("amplearn 1"); wf(sym["amp_on"], 1.0)
+    check("app (build 163): Learn Level stops when the model changes or after 30 s without playing, and on 'stop' "
+          "(the DSP no longer measures); Amp 3 and an Amp that is off are refused",
+          s1_ == 0xFF and m2_ == "Learn Level stopped: the model changed" and s2_ == 0xFF
+          and m3_ == "Learn Level stopped: nothing played" and s3_ == "ok amplearn stopped" and s4_ == 0xFF and on_ == 0
+          and e3_.startswith("err amplearn") and e4_ == "err amplearn Turn the Amp on first",
+          f"{s1_} {m2_!r} {s2_} {m3_!r} {s3_!r} {s4_} {on_} {e3_!r} {e4_!r}")
+    st["ops"].clear()
+    r1_ = reply("amplearn 1 reset"); nd4, rw4 = nd_(), rows_()
+    ops_r = list(st["ops"]); sec2_ = bytes(flash[LVL:LVL + 16])
+    r2_ = reply("amplearn 1 reset")
+    check("app (build 163): 'amplearn 1 reset' (Reset Level) goes back to the file's level match and drops the entry "
+          "(its sector rewritten); the Reset Level row goes",
+          r1_ == "ok amplearn reset" and abs(nd4 - (-18 - loud7)) < 1e-4 and "Reset Level" not in rw4
+          and ops_r and all(LVL <= a_ and a_ + n_ <= LVL + 0x1000 for _, a_, n_, _w in ops_r)
+          and struct.unpack("<3I", sec2_[4:16])[:2] == (1, 0) and r2_ == "ok amplearn reset",
+          f"{r1_!r} {nd4} {rw4} {ops_r} {sec2_!r} {r2_!r}")
+    for h in hk_lv:
+        mu.hook_del(h)
     # build 139: 'upload .. keep' and 'save N keep' leave the Amp's pick alone; without keep they select, as before
     wf(sym["amp_model"], 6.0)
     wr(up + 32, 1); k1 = upload(img2); p1 = fl(sym["amp_model"]); wr(up + 32, 0)
