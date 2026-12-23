@@ -4082,6 +4082,27 @@ if "command" in sym and "accept_upload" in sym:
     check("app (v77): fxinfo: a factory module (Chorus: Mod, type 0)", i10.get("where") == "factory" and i10.get("kind") == "5"
           and i10.get("val") == "0" and i10.get("name") == "Chorus", str(i10)[:160])
     chorus = (fxdir / "mod-0.osfx").read_bytes()
+    # build 169 (#103): the module RAM is a pool: a module may take up to its kind's limit of it
+    def big(f, id_, total=None, **fields):                 # ... with this much RAM in all, or raw header fields
+        h = list(struct.unpack_from(HDR1, f))
+        a64 = lambda v: (v + 63) & ~63
+        if total is not None: h[11] = total - a64(a64(h[10] + 4 * (12 + 8 + 64 + 64)) + h[6] + h[7])
+        for k_, v in fields.items(): h[dict(bss=7, stack=10, arena=11)[k_]] = v
+        return osfx2(struct.pack(HDR1, *h) + f[struct.calcsize(HDR1):], id_)
+    hall, dly = (fxdir / "rev-1.osfx").read_bytes(), (fxdir / "dly-0.osfx").read_bytes()
+    drv = (fxdir / "od-6.osfx").read_bytes()
+    took = [(k_, n_, fxput(big(f, "test.big", n_))) for k_, f, n_ in
+            (("OD/FX", drv, 35456), ("OD/FX", drv, 0x20000), ("Mod", chorus, 0x20000), ("Reverb", hall, 475392),
+             ("Reverb", hall, 0x80000), ("Delay", dly, 0x108000)) if fxcmd(f"fxdel {fnv('test.big')}") is not None]
+    fxcmd(f"fxdel {fnv('test.big')}")
+    check("app (build 169): modules that need more RAM than a slot's old part install, up to 128 KB (OD/FX, Mod), "
+          "512 KB (Reverb), 1,056 KB (Delay)", all(r.startswith("ok fxput") for _, _, r in took), str(took))
+    over = [fxput(big(f, "test.big", n_ + 64)) for f, n_ in ((drv, 0x20000), (chorus, 0x20000), (hall, 0x80000), (dly, 0x108000))]
+    over += [fxput(big(chorus, "test.big", **kw)) for kw in (dict(arena=0xFFFFFFC0), dict(stack=0xFFFFFF00), dict(bss=0xFFFFFFC0))]
+    check("app (build 169): one that needs more is refused, also where the sum of its parts would wrap",
+          all(r == "err fxput needs too much memory" for r in over) and call("fxreg_count") == n0, str(over))
+    mods = fxcmd("mods")
+    check("app (build 169): 'mods' gives the module RAM in use and its size", " ram=" in mods and "/4194304 " in mods, mods[:200])
     m2 = osfx2(chorus, "test.chorus-two", "Chorus Two")
     st["ops"].clear()
     r_ = fxput(m2)

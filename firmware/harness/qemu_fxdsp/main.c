@@ -246,6 +246,78 @@ static void reload_check(void)
     }
     out_s("reload ok ("); out_s(before[s0].name); out_s(")\n");
 }
+#ifdef POOL_CHECK
+/* build 169 (#103): the module RAM as a pool, here FXMODS_RAM_SIZE = 2.5 MB: two delays (1 MB each) and a bit. The DSP
+ * rests: its requests are made from here. */
+static struct fxmods_info pi[FXH_SLOTS];
+static uint32_t polls(void)
+{
+    uint32_t n = 0;
+    while (fxmods_poll()) if (++n > 100u) { out_s("FAIL pool: it never settles\n"); break; }
+    uint32_t used = 0;
+    for (int s = 0; s < FXH_SLOTS; s++) { fxmods_slot(s, &pi[s]); used += pi[s].ram; }
+    for (int a = 0; a < FXH_SLOTS; a++) {                  /* what is loaded: aligned, inside, nothing overlapping */
+        if (!pi[a].ram) continue;
+        if ((pi[a].ram_at & 63u) || pi[a].ram_at + pi[a].ram > FXMODS_RAM_SIZE) { out_s("FAIL pool: placed outside\n"); }
+        for (int b = 0; b < FXH_SLOTS; b++)
+            if (b != a && pi[b].ram && pi[a].ram_at < pi[b].ram_at + pi[b].ram && pi[b].ram_at < pi[a].ram_at + pi[a].ram)
+                out_s("FAIL pool: two overlap\n");
+    }
+    if (used > FXMODS_RAM_SIZE - fxmods_ram_free()) out_s("FAIL pool: the free count\n");
+    return n;
+}
+/* the slots' states as a string: r ready, n no room, - empty, ? else; and those ready must play a block */
+static void expect(const char *what, const char *want, uint32_t fails)
+{
+    char got[FXH_SLOTS + 1];
+    int plays = 1;
+    for (int s = 0; s < FXH_SLOTS; s++) {
+        float x[32], k[8] = {0.5f, 0.5f, 0.5f, 0.5f, 200.0f, 0.5f, 0.5f, 0.5f};
+        for (int i = 0; i < 32; i++) x[i] = 0.1f;
+        got[s] = pi[s].state == FXH_READY ? 'r' : pi[s].state == FXH_EMPTY ? '-' :
+                 pi[s].state == FXH_FAILED && pi[s].why == FXH_WHY_ROOM ? 'n' : '?';
+        if (fxh_process(s, x, 0, 32, 1, k, 0.1f, 0) != (got[s] == 'r')) plays = 0;
+    }
+    got[FXH_SLOTS] = 0;
+    int good = same_str(got, want) && plays && fxmods_fails == fails;
+    out_s(good ? "pool ok " : "FAIL pool "); out_s(what); out_s(": "); out_s(got);
+    if (!good) { out_s(" want "); out_s(want); out_s(" plays "); out_u((uint32_t)plays); out_s(" fails "); out_u(fxmods_fails); }
+    out_s("\n");
+}
+static void pool_check(void)
+{
+    enum { DLY = 6, REV = 7, SHIMMER = 4, HALL = 1 };
+    polls();
+    fxh_want(6, DLY, 0); fxh_want(7, DLY, 1); fxh_want(9, REV, SHIMMER); polls();
+    expect("two delays and a reverb", "------rr-r-", 0);
+    uint32_t l6 = pi[6].loads, l9 = pi[9].loads;
+    fxh_want(8, DLY, 2); polls();
+    expect("a third delay: no room, the others play on", "------rrnr-", 1);
+    if (pi[6].loads != l6 || pi[9].loads != l9) out_s("FAIL pool: the others loaded again\n");
+    fxh_drop(6); polls();
+    expect("one leaves: the third loads by itself", "-------rrr-", 1);
+    fxh_drop(8); fxh_want(6, DLY, 3); polls();             /* (6 loads before 8 is looked at) */
+    expect("a preset change: the old one's room first", "------rr-r-", 1);
+    fxh_want(6, DLY, 4); fxh_want(7, DLY, 0); fxh_want(9, REV, HALL); polls();
+    expect("every slot to another type at once", "------rr-r-", 1);
+    for (int s = 0; s < FXH_SLOTS; s++) fxh_drop(s);
+    polls();
+    expect("all dropped", "-----------", 1);
+    if (fxmods_ram_free() != FXMODS_RAM_SIZE) out_s("FAIL pool: not all given back\n");
+    /* in pieces: a reverb in the middle, room for a second delay only on both its sides together */
+    fxh_want(6, DLY, 0); polls(); fxh_want(9, REV, SHIMMER); polls(); fxh_drop(6); polls();
+    fxh_want(10, REV, SHIMMER); polls(); fxh_want(7, DLY, 1); polls();
+    expect("in pieces", "-------r-rr", 1);
+    l9 = pi[9].loads;
+    fxh_want(8, DLY, 2); polls();
+    expect("room only in pieces: packed, all play", "-------rrrr", 1);
+    if (pi[9].loads == l9) out_s("FAIL pool: it wasn't in pieces\n");
+    /* the limits an installed module is checked against */
+    if (fxmods_ram_room(1) != 131072u || fxmods_ram_room(5) != 131072u || fxmods_ram_room(DLY) != 1081344u ||
+        fxmods_ram_room(REV) != 524288u) out_s("FAIL pool: the limits\n");
+    out_s("pool checked\n");
+}
+#endif
 #endif
 
 int main(void)
@@ -265,6 +337,10 @@ int main(void)
     SYST_RVR = 4166u; SYST_CSR = 7u;
     __asm volatile("cpsie i");
     dsp_init(48000.0f);
+#ifdef POOL_CHECK
+    pool_check();
+    qemu_exit(1);
+#endif
     uint32_t loads = 0;
     (void)loads;
     for (uint32_t b = 0; b < NB; b++) {

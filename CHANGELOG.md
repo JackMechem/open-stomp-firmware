@@ -10,9 +10,16 @@ New features come out first in betas: pre-releases like `1.1.0-beta.1`, for tryi
 
 ## [1.2.2] - in beta
 
-Not a stable release yet: these changes are in 1.2.2-beta.1 (build 168).
+Not a stable release yet: these changes are in 1.2.2-beta.1 (build 168), except those marked build 169, which come
+with the next beta.
 
 ### Added
+
+- **Bigger effect modules** (build 169): installed effects share the pedal's 4 MB of effect memory, where each block had
+  a fixed part of it. An OD/FX or Mod effect can now use up to 128 KB (it was 32 KB) and a Reverb 512 KB (224 KB); a
+  Delay about 1 MB, as before. If a preset's effects together need more than there is, the block that found no room
+  plays dry (**no room**), and plays by itself once there is. USB: `mods` shows the memory in use (`ram=`).
+  ([#103](https://github.com/JackMechem/open-stomp-firmware/issues/103))
 
 - **Normalize** (build 163): each NAM model's level, on the Amp page (and the second Amp's), -24 to +24 dB from the
   level stored in its file. **Learn Normalize** sets it from your playing: press it and play for 8 seconds, and the

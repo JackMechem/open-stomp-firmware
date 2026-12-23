@@ -1,6 +1,7 @@
 /* v77: installed effect modules and the registry (fxstore.h) */
 #include "fxstore.h"
 #include "flash.h"
+#include "modfx.h"
 #include "rt.h"
 
 extern const uint8_t fxpack_z[];       /* tools/fxmods.py: the pack, compressed ("FXPZ"; or as it is: "FXPK") */
@@ -235,8 +236,7 @@ const char *fxstore_put(const uint8_t *f, uint32_t len, const struct fxreg **got
     if (!id_ok(id)) return "bad id";
     int kind = kind_of(h->kind);
     if (h->code_size > fxmods_code_size()) return "code too big";
-    uint32_t need = ((((h->stack + (uint32_t)sizeof(struct osfx_call)) + 63u) & ~63u) + h->data_size + h->bss_size + 63u) & ~63u;
-    if (need + h->arena > fxmods_ram_room(kind)) return "needs too much memory";
+    if (modfx_ram_need(h) > fxmods_ram_room(kind)) return "needs too much memory";
     uint32_t num = osfx_number(id);
     for (int i = 0; i < nreg; i++)                         /* (two ids, one number: refused) */
         if (R[i].num == num && !same(R[i].id, id)) return "id clash";
