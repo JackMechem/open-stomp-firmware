@@ -2539,7 +2539,7 @@ static void draw_all(void)
     page_clamp();
     if (ppage && mode != MODE_SETTINGS && !(mode == MODE_PICK && pick_ret == MODE_SETTINGS)) pp_end();
 #ifdef OPENSTOMP_CUSTOM_HOME
-    int custom_home_draw(int full);
+    void custom_home_draw(int full);
     custom_home_draw(1);
     need_full = 0;
     return;
@@ -2581,7 +2581,7 @@ static void message(const char *a, const char *b)
     msg_ticks = PF.msg_ticks ? PF.msg_ticks : 1;          /* (refreshes: 50 ms each) */
     if (suspended) return;                                 /* (shown when the UI is back) */
 #ifdef OPENSTOMP_CUSTOM_HOME
-    int custom_home_draw(int full);
+    void custom_home_draw(int full);
     custom_home_draw(0);
     return;
 #endif
@@ -2621,8 +2621,9 @@ static void list_move(int turn)
     if (lsel >= ltop + LIST_ROWS) ltop = lsel - LIST_ROWS + 1;
     if (mode == MODE_LOAD && PF.list_load && lsel >= 0 && P->name(lsel) && lsel != P->current()) P->load(lsel);   /* as you turn */
 #ifdef OPENSTOMP_CUSTOM_HOME
-    int custom_home_draw(int full);
-    if (custom_home_draw(0)) { h_list = list_hash(); return; }
+    void custom_home_draw(int full);
+    custom_home_draw(0);
+    return;
 #endif
     draw_list(); h_list = list_hash();
 }
@@ -2647,8 +2648,9 @@ static void name_move(int to)
     int old = ncur;
     ncur = to;
 #ifdef OPENSTOMP_CUSTOM_HOME
-    int custom_home_draw(int full);
-    if (custom_home_draw(0)) return;
+    void custom_home_draw(int full);
+    custom_home_draw(0);
+    return;
 #endif
     name_cell(old); name_cell(ncur);
 }
@@ -2660,8 +2662,9 @@ static void name_turn(int turn)
     k = ((k + t) % n + n) % n;
     nbuf[ncur] = charset[k];
 #ifdef OPENSTOMP_CUSTOM_HOME
-    int custom_home_draw(int full);
-    if (custom_home_draw(0)) return;
+    void custom_home_draw(int full);
+    custom_home_draw(0);
+    return;
 #endif
     for (int i = 0; i < NAME_LEN; i++) name_cell(i);
     name_preview();
@@ -2675,8 +2678,9 @@ static void name_delete(void)
 {
     name_cut();
 #ifdef OPENSTOMP_CUSTOM_HOME
-    int custom_home_draw(int full);
-    if (custom_home_draw(0)) return;
+    void custom_home_draw(int full);
+    custom_home_draw(0);
+    return;
 #endif
     for (int i = 0; i < NAME_LEN; i++) name_cell(i);
     name_preview();
@@ -3571,7 +3575,7 @@ void ui_home_button(void)
 int ui_naming(void) { return mode == MODE_NAME; }
 void ui_hold_progress(int pct, const char *label)
 {
-    int custom_home_draw(int full);
+    void custom_home_draw(int full);
     ui_custom_set_hold_overlay((uint8_t)pct, label);
     if (!suspended) custom_home_draw(0);
 }
@@ -3694,14 +3698,14 @@ int ui_footswitch(int dir)
 
 #ifdef OPENSTOMP_CUSTOM_HOME
 #include "ui_custom_snapshot.inc"
-UI_COLD int custom_home_draw(int full)
+UI_COLD void custom_home_draw(int full)
 {
     if (qsave_open) {
-        if (!full && qsave_drawn == qsave_sel) return 1;
+        if (!full && qsave_drawn == qsave_sel) return;
         qsave_drawn = qsave_sel;
         full = 1;
     }
-    if (!ui_custom_handles_view(page, mode, ppage)) { if (!custom_other_draw(full)) return 0; }
+    if (!ui_custom_handles_view(page, mode, ppage)) custom_other_draw(full);
     else {
         if (mode != MODE_SETTINGS) {
             ph_track();
@@ -3716,7 +3720,6 @@ UI_COLD int custom_home_draw(int full)
         int slot = P ? P->current() : -1;
         ui_custom_qsave_present(qsave_sel, qsave_n(), slot, slot >= 0 ? P->name(slot) : 0, ui_custom_theme_of(&T));
     }
-    return 1;
 }
 #endif
 
@@ -3795,7 +3798,8 @@ void ui_footer(int dsp_tenths)
     dsp_pct = (dsp_tenths + 5) / 10;
     if (suspended) return;
 #ifdef OPENSTOMP_CUSTOM_HOME
-    if (custom_home_draw(0)) return;
+    custom_home_draw(0);
+    return;
 #endif
     if (changed(&h_status, status_hash())) draw_status();
 }

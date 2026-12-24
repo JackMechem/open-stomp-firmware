@@ -12,6 +12,8 @@ nix develop -c make CUSTOM_HOME=1 OUT=build-custom build-custom/v7-ui.bin
 nix develop -c python3 -I ../tools/mkupdate.py solo build-custom/v7-ui.bin -o build-custom/open-stomp-custom-styles.bin
 ```
 
+This build packs the fonts tighter: `make` runs [`tools/fontpack.py`](../../tools/fontpack.py) on `drivers/font_data.h`. Text looks the same, and it leaves about 22 KB of the resource area free.
+
 Use a dedicated build directory for the custom UI so make can keep its objects separate from the default build.
 
 ## Desktop preview

@@ -554,6 +554,17 @@ UI_CUSTOM_COLD void fb_draw_text_centered(uint16_t *fb, int cx, int y, const cha
     fb_draw_text(fb, cx - tw / 2, y, s, c, scale);
 }
 
+extern const uint8_t font_huff[3][128];                      /* the fonts' packing: tools/fontpack.py */
+struct font_bits { const uint8_t *p; uint32_t acc; int n; };
+static inline int font_token(struct font_bits *b, int code)
+{
+    if (b->n < 7) { b->acc |= (uint32_t)*b->p++ << b->n; b->n += 8; }
+    int e = font_huff[code][b->acc & 127u];
+    b->acc >>= e >> 4;
+    b->n -= e >> 4;
+    return e & 15;
+}
+
 UI_CUSTOM_FAST void fb_draw_aa_max(uint16_t *fb, int x, int y, const char *s,
                                    uint16_t fg, const struct lcd_font *f, int max_px)
 {
@@ -565,30 +576,21 @@ UI_CUSTOM_FAST void fb_draw_aa_max(uint16_t *fb, int x, int y, const char *s,
         if (ch < 0x20 || ch > 0x7E) ch = '?';
         const struct lcd_glyph *g = &f->g[ch - 0x20];
         if (max_px > 0 && (pen - x + (int)g->adv) > max_px) break;
-        if (!f->rle && g->w > 0 && g->h > 0) {
-            int stride = ((int)g->w + 1) >> 1;
-            const uint8_t *px_base = f->px + g->off;
+        struct font_bits b = {f->px + g->off, 0, 0};
+        int run = 0, a = 0;
+        for (int gx = 0; gx < (int)g->w; gx++) {             /* (column by column) */
+            int px = pen + (int)g->x0 + gx;
             for (int gy = 0; gy < (int)g->h; gy++) {
-                int py = y + (int)g->y0 + gy;
-                if ((unsigned)py >= (unsigned)UI_CUSTOM_H) continue;
-                const uint8_t *src = px_base + gy * stride;
-                uint16_t *row = fb + py * UI_CUSTOM_W;
-                for (int gx = 0; gx < (int)g->w; gx++) {
-                    int px = pen + (int)g->x0 + gx;
-                    if ((unsigned)px >= (unsigned)UI_CUSTOM_W) continue;
-                    int a = (src[gx >> 1] >> ((gx & 1) * 4)) & 15;
-                    if (!a) continue;
-                    if (a == 15) {
-                        row[px] = fg;
-                    } else {
-                        uint16_t bg = row[px];
-                        int br = (bg >> 11) & 31, bgc = (bg >> 5) & 63, bb = bg & 31;
-                        int r = br + (fr - br) * a / 15;
-                        int g_c = bgc + (fgc - bgc) * a / 15;
-                        int b = bb + (fb_c - bb) * a / 15;
-                        row[px] = (uint16_t)((r << 11) | (g_c << 5) | b);
-                    }
+                if (!run) {
+                    a = font_token(&b, 0);
+                    run = a == 0 ? font_token(&b, 1) + 1 : a == 15 ? font_token(&b, 2) + 1 : 1;
                 }
+                run--;
+                int py = y + (int)g->y0 + gy;
+                if (!a || (unsigned)px >= (unsigned)UI_CUSTOM_W || (unsigned)py >= (unsigned)UI_CUSTOM_H) continue;
+                uint16_t *d = &fb[py * UI_CUSTOM_W + px], bg = *d;
+                int br = (bg >> 11) & 31, bgc = (bg >> 5) & 63, bb = bg & 31;
+                *d = (uint16_t)(((br + (fr - br) * a / 15) << 11) | ((bgc + (fgc - bgc) * a / 15) << 5) | (bb + (fb_c - bb) * a / 15));
             }
         }
         pen += (int)g->adv;
@@ -1066,49 +1068,6 @@ UI_CUSTOM_COLD static int draw_hero_line(uint16_t *fb, int nx, int y, int nw, co
     return nx + w;
 }
 
-__attribute__((noinline)) void fb_draw_rle_aa(uint16_t *fb, int x, int y, const char *s,
-                                                   uint16_t fg, const struct lcd_font *f, int max_px)
-{
-    if (!s || !f) return;
-    if (!f->rle) { fb_draw_aa_max(fb, x, y, s, fg, f, max_px); return; }
-    int pen = x;
-    int fr = (fg >> 11) & 31, fgc = (fg >> 5) & 63, fb_c = fg & 31;
-    const uint8_t *base = f->px;
-    for (; *s; s++) {
-        char ch = *s;
-        if (ch < 0x20 || ch > 0x7E) ch = '?';
-        const struct lcd_glyph *g = &f->g[ch - 0x20];
-        if (max_px > 0 && (pen - x + (int)g->adv) > max_px) break;
-        const uint8_t *p = base + g->off;
-        uint8_t n = 0, v = 0;
-        for (int gy = 0; gy < (int)g->h; gy++) {
-            int dy = y + (int)g->y0 + gy;
-            for (int gx = 0; gx < (int)g->w; gx++) {
-                if (!n) {
-                    uint8_t b = *p++;
-                    if (b < 0x80) { v = (b & 0x40) ? 15 : 0; n = (uint8_t)((b & 63) + 1); }
-                    else { v = b & 15; n = 1; }
-                }
-                n--;
-                if (!v || dy < 0 || dy >= UI_CUSTOM_H) continue;
-                int dx = pen + (int)g->x0 + gx;
-                if (dx < 0 || dx >= UI_CUSTOM_W) continue;
-                uint16_t *dst = &fb[dy * UI_CUSTOM_W + dx];
-                if (v >= 15) *dst = fg;
-                else {
-                    uint16_t bg = *dst;
-                    int br = (bg >> 11) & 31, bgc = (bg >> 5) & 63, bb = bg & 31;
-                    int r = br + (fr - br) * v / 15;
-                    int gc = bgc + (fgc - bgc) * v / 15;
-                    int bc = bb + (fb_c - bb) * v / 15;
-                    *dst = (uint16_t)((r << 11) | (gc << 5) | bc);
-                }
-            }
-        }
-        pen += g->adv;
-    }
-}
-
 __attribute__((noinline)) void fb_rbox_aa(uint16_t *fb, int x, int y, int w, int h, int r, uint16_t c)
 {
     if (w <= 0 || h <= 0) return;
@@ -1235,9 +1194,9 @@ __attribute__((noinline)) static void render_stock_perf_home(uint16_t *fb, const
     int ny = 64 + (56 - f->height) / 2 + (f == &font_huge ? 0 : 3);
     if (st->perf_focus == 1)
         fb_rframe_aa(fb, nx - 10, 64, total + 20, 56, 10, 2, t->accent, t->bg);
-    fb_draw_rle_aa(fb, nx, ny, name, st->preset_num ? t->text : t->dim, f, maxw);
+    fb_draw_aa_max(fb, nx, ny, name, st->preset_num ? t->text : t->dim, f, maxw);
     if (star)
-        fb_draw_rle_aa(fb, nx + tw + 2, ny, "*", t->accent, f, 0);
+        fb_draw_aa_max(fb, nx + tw + 2, ny, "*", t->accent, f, 0);
 
     if (st->show_scenes && !st->preset_pending) {
         c_put(buf, st->scene_name[st->active_scene & 3u]);
@@ -1575,14 +1534,14 @@ UI_CUSTOM_COLD static void draw_name_fit(uint16_t *fb, int x, int y, int w, int 
     *e = '\0';
     if (cut) {
         s[cut] = '\0';
-        fb_draw_rle_aa(fb, x, ty, s, t->text, f, w);
+        fb_draw_aa_max(fb, x, ty, s, t->text, f, w);
         ty += pitch;
     }
     const char *l = cut ? s + cut + 1 : s;
     int lw = fb_measure_aa(l, f), sw = star ? fb_measure_aa("*", f) : 0;
     if (lw > w - sw) lw = w - sw;
-    fb_draw_rle_aa(fb, x, ty, l, t->text, f, w - sw);
-    if (star) fb_draw_rle_aa(fb, x + lw, ty, "*", t->accent, f, 0);
+    fb_draw_aa_max(fb, x, ty, l, t->text, f, w - sw);
+    if (star) fb_draw_aa_max(fb, x + lw, ty, "*", t->accent, f, 0);
 }
 
 UI_CUSTOM_COLD static void draw_menu_icon(uint16_t *fb, int x, bool foc, const ui_custom_theme_t *t)
@@ -1627,7 +1586,7 @@ UI_CUSTOM_FAST static void render_polished_perf_home(uint16_t *fb, const ui_cust
         fb_card_box(fb, bx, by, bw, nh, brutal ? 0 : 10, wait ? t->amber : brutal ? t->accent : t->surface2,
                     solid ? t->accent : t->border, 1);
         const struct lcd_font *nf = nh >= 38 && fb_measure_aa(buf, &font_big) <= bw - 6 ? &font_big : &font_title;
-        fb_draw_rle_aa(fb, bx + (bw - fb_measure_aa(buf, nf)) / 2, fb_aa_vcenter_y(by, nh, nf), buf,
+        fb_draw_aa_max(fb, bx + (bw - fb_measure_aa(buf, nf)) / 2, fb_aa_vcenter_y(by, nh, nf), buf,
                        solid ? ink : t->accent, nf, 0);
         if (word)
             fb_draw_aa_centered(fb, bx + bw / 2, fb_aa_vcenter_y(by + nh + 2, 14, &font_small), ui_case(st->edited_txt), t->accent, &font_small);
@@ -1716,7 +1675,7 @@ static void render_live_view(uint16_t *fb, const ui_custom_home_state_t *st, con
         }
         int x = (UI_CUSTOM_W - nw - fb_measure_aa(s, f)) / 2;
         if (nw) fb_draw_aa(fb, x, fb_aa_vcenter_y(sy, sh, &font_title), buf, ink_on(t), &font_title);
-        fb_draw_rle_aa(fb, x + nw, fb_aa_vcenter_y(sy, sh, f), s, ink_on(t), f, 0);
+        fb_draw_aa_max(fb, x + nw, fb_aa_vcenter_y(sy, sh, f), s, ink_on(t), f, 0);
     }
     if (st->show_bar)
         for (int i = 0; i < 2; i++) {

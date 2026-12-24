@@ -198,7 +198,6 @@ int fb_aa_vcenter_y(int by, int bh, const struct lcd_font *f);
 void fb_draw_icon8(uint16_t *fb, int x, int y, const uint8_t rows[8], uint16_t c);
 void fb_draw_battery_big(uint16_t *fb, int x, int y, int8_t pct, bool chg, const ui_custom_theme_t *t);
 void fb_scanlines(uint16_t *fb);
-void fb_draw_rle_aa(uint16_t *fb, int x, int y, const char *s, uint16_t fg, const struct lcd_font *f, int max_px);
 void fb_dim_screen(uint16_t *fb, bool is_light);
 void draw_top_bar_frame(uint16_t *fb, const ui_custom_theme_t *t);
 void draw_bottom_hint(uint16_t *fb, const ui_custom_theme_t *t, const char *txt);

@@ -5,7 +5,11 @@
 #define FONT_S1(n) FONT_S2(n)
 #define FONT_PX __attribute__((section(FONT_S1(__LINE__))))   /* v48: in flash, not ITCM (app.ld) */
 #endif
+#ifdef OPENSTOMP_CUSTOM_HOME
+#include "font_packed.h"                                    /* the same fonts, smaller (tools/fontpack.py, made by make) */
+#else
 #include "font_data.h"
+#endif
 
 /* v68: the fonts are always where they were linked (0x600C0000, after both app slots), on every model */
 #define PX(f) ((const uint8_t *)(f)->px)
@@ -46,6 +50,7 @@ int lcd_text_width(const char *s, const struct lcd_font *f)
     return w;
 }
 
+#ifndef OPENSTOMP_CUSTOM_HOME                               /* (the custom UI draws text itself: fb_draw_aa_max) */
 /* a run-length coded glyph (tools/mkfont.py), read pixel by pixel in row order */
 struct rl { const uint8_t *p; uint16_t done; uint8_t n, v; };
 static inline int rl_get(struct rl *r)
@@ -115,3 +120,4 @@ int lcd_text_aa(int x, int y, const char *s, uint16_t fg, uint16_t bg, const str
     }
     return end;
 }
+#endif

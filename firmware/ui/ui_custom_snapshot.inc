@@ -427,9 +427,8 @@ UI_COLD static void cs_fill_name(ui_scr_t *s)
     s->nm[UI_SCR_NAME_LEN] = '\0';
 }
 
-UI_COLD static int custom_other_draw(int full)
+UI_COLD static void custom_other_draw(int full)             /* (every view ui_custom_handles_view leaves) */
 {
-    if (ui_custom_handles_view(page, mode, ppage)) return 0;
     ui_scr_t scr;
     cs_zero(&scr, (unsigned)sizeof(scr));
     cs_fill_chrome(&scr);
@@ -437,11 +436,9 @@ UI_COLD static int custom_other_draw(int full)
     if (mode == MODE_NAME) cs_fill_name(&scr);
     else if (mode == MODE_SETTINGS) cs_fill_settings(&scr);
     else if (mode == MODE_PICK || mode == MODE_LOAD || mode == MODE_SAVE) cs_fill_list_or_pick(&scr);
-    else if (page >= 0) { dl_update(); cs_fill_block(&scr); }
-    else return 0;
+    else { dl_update(); cs_fill_block(&scr); }
 
     ui_custom_screen_present(&scr, full != 0);
-    return 1;
 }
 
 UI_COLD void custom_splash_draw(const char *line)

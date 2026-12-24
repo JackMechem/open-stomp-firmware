@@ -66,6 +66,14 @@ $(OUT)/drivers/%.o: drivers/%.c $(wildcard drivers/*.h include/*.h)
 	@mkdir -p $(OUT)/drivers
 	$(CC) $(CFLAGS) -c $< -o $@
 
+ifeq ($(CUSTOM_HOME),1)
+$(OUT)/drivers/lcd_text.o: CFLAGS += -I$(OUT)
+$(OUT)/drivers/lcd_text.o: $(OUT)/font_packed.h
+endif
+$(OUT)/font_packed.h: drivers/font_data.h ../tools/fontpack.py
+	@mkdir -p $(OUT)
+	python3 -I ../tools/fontpack.py $< $@
+
 $(OUT)/drivers/ui.o: ui/ui.c ui/ui.h $(UI_CUSTOM_H) drivers/lcd.h
 	@mkdir -p $(OUT)/drivers
 	$(CC) $(CFLAGS) -Iui -c $< -o $@
