@@ -31,6 +31,7 @@ for t in emu_flash emu_usb emu_usb_audio emu_overload emu_mpu emu_tuner; do
     CMD[$t]="python3 -I tests/$t.py $ELF"
 done
 CMD[sdk_cost]="(cd firmware && python3 -I ../tests/sdk_cost.py $OUT)"   # the effect SDK within 5 % of the firmware's own cost
+CMD[pitch_check]="python3 -I tests/pitch_check.py"              # the SDK's PolyShift (#13): clean on chords, quick on picks
 CMD[osfx_check]="python3 -I tests/osfx_check.py"                # tools/osfx.py: new, run, info, compare (--fit), bench
 CMD[modfx_check]="python3 -I tests/modfx_check.py"              # loaded modules: the loader and sandbox on QEMU (Cortex-M7 + MPU)
 CMD[fxdsp_check]="(cd firmware && python3 -I ../tests/fxdsp_check.py $OUT)"   # v75: the DSP chain with every effect a module = built in (QEMU)

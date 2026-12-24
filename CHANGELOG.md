@@ -8,6 +8,14 @@ New features come out first in betas: pre-releases like `1.1.0-beta.1`, for tryi
 [Betas](https://open-stomp.dev/firmware/install#betas)). This page lists what each stable version brings, and under
 **Betas** what came in which beta.
 
+## [Unreleased]
+
+### Added
+
+- **Effect SDK: `os::PolyShift`**, a pitch shifter for whole chords, up to two octaves either way, for drop tuning,
+  octaves and whammy effects. It takes about 2.5 % of the processor. Effects built with it run on the firmware you
+  have. ([#13](https://github.com/JackMechem/open-stomp-firmware/issues/13))
+
 ## [1.2.2] - in beta
 
 Not a stable release yet: these changes are in 1.2.2-beta.2 (build 170). 1.2.2-beta.1 (build 168) has all of them
