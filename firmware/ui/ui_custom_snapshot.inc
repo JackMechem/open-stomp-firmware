@@ -91,22 +91,37 @@ UI_COLD static const char *cs_act(const char *nm)
     }
     return cs_same(nm, "Chain type") ? "SWITCH" : "OK";
 }
+/* a button on a page (Learn Normalize) has a value: it is what the button is doing now, and a press stops it */
+UI_COLD static const char *cs_run(const struct ui_param *p)
+{
+    const char *l = p->v ? rlab(p, 0) : 0;
+    return l && l[0] ? l : 0;
+}
 UI_COLD static const char *cs_verb(const struct ui_param *p)
 {
-    return p->readonly & UI_RO ? "-" : p->fmt == UI_ONOFF ? "SWITCH" : p->fmt == UI_ACTION ? cs_act(p->name)
+    return p->readonly & UI_RO ? "-" : p->fmt == UI_ONOFF ? "SWITCH" : p->fmt == UI_ACTION ? (!p->v ? cs_act(p->name) : cs_run(p) ? "STOP" : "START")
          : p->fmt == UI_GO || (p->fmt == UI_LIST && !PF.list_hold && !LONG_LIST(p)) ? "OPEN" : "EDIT";
 }
 
 UI_COLD static void cs_card(ui_scr_param_t *d, const struct ui_param *p, bool selected)
 {
     cs_copy_up(d->label, (int)sizeof(d->label), p->name);
+    d->selected = selected;
+    d->valid = true;
+    if (p->fmt == UI_ACTION) {                             /* (no value or range of its own) */
+        const char *l = cs_run(p);
+        while (l && *l && !(*l >= '0' && *l <= '9')) l++;   /* "Learning 45 %": 45 % and its bar */
+        cs_copy_up(d->value, (int)sizeof(d->value), l ? l : "Start");
+        d->bar = l != 0;
+        for (; l && *l >= '0' && *l <= '9'; l++) d->pct = (uint8_t)(d->pct * 10 + (*l - '0'));
+        for (int i = 0; d->label[i]; i++) if (d->label[i] == ' ') d->label[i] = 0;   /* "Learn", beside Normalize: it fits */
+        return;
+    }
     cs_fmt_param_val(d->value, (int)sizeof(d->value), p, *p->v);
     d->pct = cs_pct(p, *p->v);
     d->bar = is_dialf(p->fmt) || LONG_LIST(p);
-    d->selected = selected;
     d->editing = selected && editing;
     d->readonly = (p->readonly & UI_RO) != 0;
-    d->valid = true;
 }
 
 UI_COLD static void cs_fill_eq(ui_scr_t *s, int b, const struct ui_param *prm, int np, int sp)
@@ -277,6 +292,10 @@ UI_COLD static void cs_fill_block(ui_scr_t *s)
         cs_help(s, s->nparams > 2 || s->panel ? "Press: choose one. Add more over USB."   /* (two lines would cover the cards) */
                 : "Press: choose one. Add more from a computer with Open Stomp Manager (USB).");
         return;
+    }
+    if (sp >= 0 && sp < np && !s->back_sel && !editing) {
+        if (prm[sp].readonly & UI_MODEL) { cs_help(s, "Saved to the model, for all presets."); return; }
+        if (prm[sp].fmt == UI_ACTION) { cs_help(s, cs_run(&prm[sp]) ? "Keep playing. Press to stop." : "Press, then play for 8 seconds."); return; }
     }
     cs_hint(s, verb, editing != 0);
 }

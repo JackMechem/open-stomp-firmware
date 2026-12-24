@@ -538,7 +538,7 @@ UI_CUSTOM_FN static void populate_block(const ui_fw_view_t *fw, int b, uint8_t l
     for (int i = start_p; i < (int)np && picked < 3; i++) {
         const struct ui_param *p = &prms[i];
         if (!p->v || p->fmt == UI_LIST || p->fmt == UI_ONOFF ||
-            p->fmt == UI_ACTION || p->fmt == UI_HEAD || p->fmt == UI_GO)
+            p->fmt == UI_ACTION || p->fmt == UI_HEAD || p->fmt == UI_GO || (p->readonly & UI_MODEL))
             continue;
         short_param_label(dst->params[picked].label, p->name);
         fmt_compact_value(dst->params[picked].value, (int)sizeof(dst->params[picked].value), p, *p->v);

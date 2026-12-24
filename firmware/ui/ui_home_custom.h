@@ -20,12 +20,15 @@
 #if defined(__arm__) && !defined(OS_SIM)
 #define UI_CUSTOM_COLD  __attribute__((section(".res.code"), noinline))
 #define UI_CUSTOM_FN    __attribute__((section(".res.code")))
+#define UI_CUSTOM_FAST  __attribute__((noinline))          /* in ITCM: the Homes and what every screen draws with (the
+                                                              resource area is full; ITCM keeps its module reserve) */
 #define UI_CUSTOM_RO    __attribute__((section(".res.rodata")))
 #define UI_CUSTOM_OCRAM __attribute__((section(".ocram"), aligned(4)))
 #define UI_CUSTOM_SDRAM __attribute__((section(".sdram"), aligned(8)))
 #else
 #define UI_CUSTOM_COLD
 #define UI_CUSTOM_FN
+#define UI_CUSTOM_FAST
 #define UI_CUSTOM_RO
 #define UI_CUSTOM_OCRAM
 #define UI_CUSTOM_SDRAM

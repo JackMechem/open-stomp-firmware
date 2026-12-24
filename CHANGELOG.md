@@ -86,6 +86,10 @@ Not a stable release yet: these changes are in 1.2.2-beta.3 (build 171). The ear
 - **Preset page**: Delete is last and red. The bottom line names the action (Save, Delete, Compare...).
 - An Amp with no model or a Cab with no IR says so, and how to load one. Home shows when the drums or a loop play.
 - **Brutal, Soft and Glass** write in sentence case, in one typeface.
+- **Normalize** and **Learn** on the Amp's page, as cards in the six styles: Learn shows how far it is, and the bottom
+  line says that Normalize is saved to the model.
+- **Screen Brightness** is now the firmware's own (1.2.2-beta.3); the level you had set is kept. The `bright` USB command
+  is now that setting, 0.1 to 1.
 
 ### Added (the six-style UI, `CUSTOM_HOME=1`)
 

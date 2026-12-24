@@ -367,7 +367,7 @@ UI_CUSTOM_FN void fb_px(uint16_t *fb, int x, int y, uint16_t c)
         fb[y * UI_CUSTOM_W + x] = c;
 }
 
-UI_CUSTOM_COLD void fb_fill_rect(uint16_t *fb, int x, int y, int w, int h, uint16_t c)
+UI_CUSTOM_FAST void fb_fill_rect(uint16_t *fb, int x, int y, int w, int h, uint16_t c)
 {
     int x1 = x < 0 ? 0 : x;
     int y1 = y < 0 ? 0 : y;
@@ -392,7 +392,7 @@ UI_CUSTOM_FN void fb_vline(uint16_t *fb, int x, int y, int h, uint16_t c)
 }
 
 /* Exact pixel-for-pixel mirror of fillRoundRect / drawRoundRect from the user's HTML simulator */
-UI_CUSTOM_COLD void fb_fill_rrect(uint16_t *fb, int x, int y, int w, int h, int r, uint16_t c)
+UI_CUSTOM_FAST void fb_fill_rrect(uint16_t *fb, int x, int y, int w, int h, int r, uint16_t c)
 {
     if (w <= 0 || h <= 0) return;
     if (cur_style == UI_CSTYLE_BRUTAL) r = 0;
@@ -554,7 +554,7 @@ UI_CUSTOM_COLD void fb_draw_text_centered(uint16_t *fb, int cx, int y, const cha
     fb_draw_text(fb, cx - tw / 2, y, s, c, scale);
 }
 
-UI_CUSTOM_COLD void fb_draw_aa_max(uint16_t *fb, int x, int y, const char *s,
+UI_CUSTOM_FAST void fb_draw_aa_max(uint16_t *fb, int x, int y, const char *s,
                                    uint16_t fg, const struct lcd_font *f, int max_px)
 {
     if (!s || !f) return;
@@ -1591,7 +1591,7 @@ UI_CUSTOM_COLD static void draw_menu_icon(uint16_t *fb, int x, bool foc, const u
     for (int i = 0; i < 3; i++) fb_fill_rect(fb, x + 6, 10 + i * 4, 12, 2, foc ? ink_on(t) : t->text);
 }
 
-UI_CUSTOM_COLD static void render_polished_perf_home(uint16_t *fb, const ui_custom_home_state_t *st,
+UI_CUSTOM_FAST static void render_polished_perf_home(uint16_t *fb, const ui_custom_home_state_t *st,
                                                      const ui_custom_theme_t *t)
 {
     char buf[24];
@@ -1733,7 +1733,7 @@ static void render_live_view(uint16_t *fb, const ui_custom_home_state_t *st, con
     draw_overlays(fb, st, t, 199);
 }
 
-UI_CUSTOM_COLD void ui_render_performance_home(uint16_t *fb, const ui_custom_home_state_t *st,
+UI_CUSTOM_FAST void ui_render_performance_home(uint16_t *fb, const ui_custom_home_state_t *st,
                                                const ui_custom_theme_t *t)
 {
     if (st->live) {
