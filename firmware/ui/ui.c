@@ -2833,7 +2833,12 @@ static int pg_ret;                                         /* v62: Home's stop b
 static void pg_open(const struct ui_group *g, int which)   /* the Preset page (1) or the menu (2, v62): a group of rows */
 {
     if (!g) return;
+#ifdef OPENSTOMP_CUSTOM_HOME
     if (!ppage) { Gsv = G; NGsv = NG; pg_ret = on_preset; }
+#else
+    if (!ppage) { Gsv = G; NGsv = NG; }
+    if (which == 2) pg_ret = on_preset;
+#endif
     G = g; NG = which == 1 ? PGn : 1; ppage = which;
     mode = MODE_SETTINGS; page = -1; editing = 0; sgrp = 0; ssel = 0; stop = 0; sedit = 0; sdep = 0; need_full = 1;
 }
