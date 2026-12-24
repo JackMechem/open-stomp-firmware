@@ -8,7 +8,10 @@ New features come out first in betas: pre-releases like `1.1.0-beta.1`, for tryi
 [Betas](https://open-stomp.dev/firmware/install#betas)). This page lists what each stable version brings, and under
 **Betas** what came in which beta.
 
-## [Unreleased]
+## [1.2.2] - in beta
+
+Not a stable release yet: these changes are in 1.2.2-beta.3 (build 171). The earlier betas have some of them: see
+**Betas** below.
 
 ### Added
 
@@ -23,6 +26,18 @@ New features come out first in betas: pre-releases like `1.1.0-beta.1`, for tryi
 - **The pedal's reasons on USB**: when the pedal keeps a block off, switches one off or an effect stops, the message on
   its screen is also in the status line (`note=`), for Open Stomp Manager to show.
   ([#94](https://github.com/JackMechem/open-stomp-firmware/issues/94))
+- **Bigger effect modules** (build 169): installed effects share the pedal's 4 MB of effect memory, where each block had
+  a fixed part of it. An OD/FX or Mod effect can now use up to 128 KB (it was 32 KB) and a Reverb 512 KB (224 KB); a
+  Delay about 1 MB, as before. If a preset's effects together need more than there is, the block that found no room
+  plays dry (**no room**), and plays by itself once there is. USB: `mods` shows the memory in use (`ram=`).
+  ([#103](https://github.com/JackMechem/open-stomp-firmware/issues/103))
+- **Normalize** (build 163): each NAM model's level, on the Amp page (and the second Amp's), -24 to +24 dB from the
+  level stored in its file. **Learn Normalize** sets it from your playing: press it and play for 8 seconds, and the
+  pedal measures how loud the model plays and levels it, so models whose stored loudness is off (clean, bass-heavy
+  captures often play 3–4 dB quiet, line-out captures up to 6 dB loud) match the others. Turn it to adjust by ear; a
+  double press goes back to 0 dB. It belongs to the model, not the preset: every preset and both Amps that play it use
+  it. At 0 dB models play as before. **Settings > Sound > Normalize Level** sets how loud learning makes them and moves
+  every normalized model together. USB: `normalize`. ([#98](https://github.com/JackMechem/open-stomp-firmware/issues/98))
 
 ### Fixed
 
@@ -35,30 +50,6 @@ New features come out first in betas: pre-releases like `1.1.0-beta.1`, for tryi
 - **Uninstalled effects came back** ([#95](https://github.com/JackMechem/open-stomp-firmware/issues/95)): with every built-in effect of a kind
   uninstalled, the pedal's Type list showed all of them again. A block added now also starts with an effect you have,
   not an uninstalled one.
-
-## [1.2.2] - in beta
-
-Not a stable release yet: these changes are in 1.2.2-beta.3 (build 171). The earlier betas have some of them: see
-**Betas** below.
-
-### Added
-
-- **Bigger effect modules** (build 169): installed effects share the pedal's 4 MB of effect memory, where each block had
-  a fixed part of it. An OD/FX or Mod effect can now use up to 128 KB (it was 32 KB) and a Reverb 512 KB (224 KB); a
-  Delay about 1 MB, as before. If a preset's effects together need more than there is, the block that found no room
-  plays dry (**no room**), and plays by itself once there is. USB: `mods` shows the memory in use (`ram=`).
-  ([#103](https://github.com/JackMechem/open-stomp-firmware/issues/103))
-
-- **Normalize** (build 163): each NAM model's level, on the Amp page (and the second Amp's), -24 to +24 dB from the
-  level stored in its file. **Learn Normalize** sets it from your playing: press it and play for 8 seconds, and the
-  pedal measures how loud the model plays and levels it, so models whose stored loudness is off (clean, bass-heavy
-  captures often play 3–4 dB quiet, line-out captures up to 6 dB loud) match the others. Turn it to adjust by ear; a
-  double press goes back to 0 dB. It belongs to the model, not the preset: every preset and both Amps that play it use
-  it. At 0 dB models play as before. **Settings > Sound > Normalize Level** sets how loud learning makes them and moves
-  every normalized model together. USB: `normalize`. ([#98](https://github.com/JackMechem/open-stomp-firmware/issues/98))
-
-### Fixed
-
 - **Quiet models were capped** (build 163): a model's level match plus Output stopped at +12 dB, so models captured
   more than 30 dB below the -18 dB target stayed up to several dB too quiet. The sum now goes to +40 dB.
   ([#98](https://github.com/JackMechem/open-stomp-firmware/issues/98))
