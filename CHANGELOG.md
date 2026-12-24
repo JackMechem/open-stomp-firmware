@@ -22,7 +22,7 @@ New features come out first in betas: pre-releases like `1.1.0-beta.1`, for tryi
   cuts, the looper, the drums and the mixer have pages with all their controls and real values, Settings show each row's
   help. A footswitch asks before it leaves a page's unsaved edits.
 - **Colours**: 20 themes, 10 dark and 10 light, with checked contrast, instead of 28; an old choice becomes the nearest
-  one. Tokyo Neon keeps its pink; Tokyo Night and nine light themes are new or redrawn. The blocks' colours are easier to
+  one. Tokyo Neon keeps its pink; Tokyo Night is new. The blocks' colours are easier to
   tell apart, in dark and light themes.
 - **Split**: the knob goes through both rows from the chain itself, with a "+" at the end of each; a press on Split opens
   its own controls. A block being moved goes through the rows too.
