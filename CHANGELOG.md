@@ -10,8 +10,8 @@ New features come out first in betas: pre-releases like `1.1.0-beta.1`, for tryi
 
 ## [1.2.2] - in beta
 
-Not a stable release yet: these changes are in 1.2.2-beta.1 (build 168), except those marked build 169, which come
-with the next beta.
+Not a stable release yet: these changes are in 1.2.2-beta.2 (build 170). 1.2.2-beta.1 (build 168) has all of them
+except the bigger effect modules (build 169).
 
 ### Added
 
@@ -37,6 +37,8 @@ with the next beta.
 
 ### Betas
 
+- **1.2.2-beta.2** (build 170): effect modules share the pedal's effect memory, so bigger ones can be installed. Use
+  it with Open Stomp Manager 0.13.2-beta.1.
 - **1.2.2-beta.1** (build 168): Normalize, each NAM model's level, set by hand or learned from your playing, with
   Settings > Sound > Normalize Level; quiet models are no longer capped. Use it with Open Stomp Manager 0.13.2-beta.1,
   which shows Normalize on the Amp block.
