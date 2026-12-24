@@ -293,10 +293,12 @@ struct ui_presets {
                                                isn't 0 dB. NULL: never */
 };
 void ui_set_presets(const struct ui_presets *p);
-int ui_home_save_chord_ok(void);
+#ifdef OPENSTOMP_CUSTOM_HOME
+int ui_home_save_chord_ok(void);  /* the custom UI only: quick save (its dialog is drawn there), a double press = Home */
 void ui_qsave_open(void);
 int ui_at_perf_home(void);
 void ui_go_home(void);
+#endif
 void ui_home_button(void);       /* v56: straight to Home (Settings > Buttons > Home page) */
 int ui_settings_group(int set);  /* v56: the Settings group open (-1: the list, or not in Settings); set >= 0: open that one */
 void ui_sys_button(void);        /* SYS: the Name page's delete; otherwise opens / closes Settings */

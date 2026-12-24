@@ -1587,6 +1587,7 @@ static volatile float tc[TC_N] = {0x0C0E12, 0x1A1E25, 0x2C323E, 0xFFB030, 0xECEC
 static const char *const tc_role[TC_N] = {"bg", "panel", "sel", "accent", "text", "dim", "off", "track",
                                           "gate", "od", "amp", "cab", "eq", "mod", "delay", "rev"};
 static const char *theme_label(int i) { return i >= 0 && i < UI_THEMES ? ui_themes[i].name : i == UI_THEMES ? "Custom" : "?"; }
+static volatile float s_lcd_bright = 1.0f;                 /* Settings > Appearance > Screen Brightness */
 #ifdef OPENSTOMP_CUSTOM_HOME
 #include "ui_home_custom.h"
 static volatile float s_palette = 0;
@@ -1609,7 +1610,6 @@ static const char *lab_palette(int i)
     return (i >= 0 && i <= UI_CTHEME_COUNT) ? nm[i] : "?";
 }
 static volatile float s_ui_style = 0;
-static volatile float s_lcd_bright = 1.0f;
 static const char *lab_ui_style(int i)
 {
     static const char *const nm[UI_CSTYLE_COUNT] = {"AEON", "LOFI", "Stock", "BRUTAL", "SOFT", "GLASS"};
@@ -3693,11 +3693,14 @@ static void volume_poll(void)
         }
     }
 }
+#ifdef OPENSTOMP_CUSTOM_HOME
 static uint8_t qs_latched;
+#endif
 static void footswitch_poll(uint32_t ms)                    /* the footswitches, and their lights */
 {
     int fl = bt_take(BT_FL), fr = bt_take(BT_FR);          /* (every press, at its time: tap tempo) */
     uint32_t at_l = fl ? bt_ms(BT_FL, ms) : ms, at_r = fr ? bt_ms(BT_FR, ms) : ms;
+#ifdef OPENSTOMP_CUSTOM_HOME
     int both_qs = ((bt_down >> BT_FR) & 1u) && ((bt_down >> BT_EDIT) & 1u);
     if (both_qs && !qs_latched && !tun_on && ui_home_save_chord_ok()) {
         qs_latched = 1;
@@ -3711,6 +3714,7 @@ static void footswitch_poll(uint32_t ms)                    /* the footswitches,
         lights_update(ms, IN.blink_l, IN.blink_r);
         return;
     }
+#endif
     if (fl) IN.blink_l = ms;
     if (fr) IN.blink_r = ms;
     fs_input(fl, fr, at_l, at_r, bt_down & 3u, ms);
@@ -3733,7 +3737,9 @@ __attribute__((noipa)) static void knob_input(uint32_t ms)  /* the edit knob (an
     int turn = enc_steps; enc_steps = 0;
     irq_on();
     if (s_knob_rev > 0.5f) turn = -turn;                   /* Settings > Controls > Knob direction */
+#ifdef OPENSTOMP_CUSTOM_HOME
     if (qs_latched) { (void)bt_take(BT_EDIT); IN.edit_pending = 0; IN.dbl_pending = 0; return; }
+#endif
     /* edit knob press: on Home a hold picks up a block, so there the press counts on release */
     int press = 0;
     if (bt_take(BT_EDIT)) {
@@ -3758,6 +3764,7 @@ __attribute__((noipa)) static void knob_input(uint32_t ms)  /* the edit knob (an
         bind_done(press ? 0u : 0xFFFFu);
         turn = press = 0; IN.edit_pending = 0; IN.dbl_pending = 0;
     }
+#ifdef OPENSTOMP_CUSTOM_HOME
     /* build 111: a double press on Performance Home opens the menu (s_ko_dbl).
      * From ANY other screen (Chain View, Split View, Block Edit, Settings, List, Tuner, etc.),
      * a double press returns straight to Performance Home. */
@@ -3778,6 +3785,20 @@ __attribute__((noipa)) static void knob_input(uint32_t ms)  /* the edit knob (an
         else IN.dbl_pending = 2;
         IN.dbl_t0 = press_t;
     }
+#else
+    /* build 111: a double press on Home opens the menu (Tiny Stomp; Settings > Knob and Buttons). The first press acts
+     * at once (build 111 made it wait, and opening a block felt slow); a second within DBL_MS goes back Home from what
+     * the first opened, and opens the menu. A turn or a hold in between: no double press. */
+    enum { DBL_MS = 400 };
+    if (turn) IN.dbl_pending = 0;
+    if (press && !tun_on && IN.dbl_pending && ms - IN.dbl_t0 < DBL_MS) {
+        IN.dbl_pending = 0; press = 0;
+        ui_home_button(); ui_menu();
+    } else if (press && !tun_on) {
+        IN.dbl_pending = s_ko_dbl > 0.5f && ui_menu_home();
+        IN.dbl_t0 = ms;
+    }
+#endif
     if (tun_on) {                                          /* knob: A4; press: mute (Back: leave, buttons.h) */
         if (!tiny) IN.edit_pending = 0;
         if (turn) {

@@ -3059,6 +3059,7 @@ static int page_input(int turn, int press)
     return 0;
 }
 
+#ifdef OPENSTOMP_CUSTOM_HOME
 static uint8_t qsave_open = 0, qsave_sel = 0, qsave_drawn_sel = 0xFF;
 
 int ui_home_save_chord_ok(void)
@@ -3075,10 +3076,12 @@ void ui_qsave_open(void)
     need_full = 1;
     draw_all();
 }
+#endif
 
 void ui_input(int turn, int press, int back)
 {
     if (suspended) return;
+#ifdef OPENSTOMP_CUSTOM_HOME
     if (qsave_open) {
         if (back) { qsave_open = 0; need_full = 1; draw_all(); return; }
         if (turn) { qsave_sel ^= 1u; draw_all(); return; }
@@ -3107,6 +3110,7 @@ void ui_input(int turn, int press, int back)
         }
         return;
     }
+#endif
     if (press && press_hook && !editing && !sedit && (mode == MODE_SETTINGS || (mode == 0 && page >= 0)) && press_hook()) {
         redraw();                                          /* (build 123: a control picked, Add Control) */
         return;
@@ -3379,7 +3383,9 @@ void ui_hold(void)
 void ui_home_button(void)
 {
     if (suspended || mode == MODE_NAME) return;            /* (a name being typed: not lost) */
+#ifdef OPENSTOMP_CUSTOM_HOME
     if (qsave_open) { qsave_open = 0; need_full = 1; draw_all(); return; }
+#endif
     if (mode == MODE_MOVE) { move_cancel(); return; }
     if (mode == MODE_SETTINGS) settings_close();
     else if (mode) mode = 0;
@@ -3393,6 +3399,7 @@ void ui_home_button(void)
     page = -1; editing = 0; need_full = 1;
     draw_all();
 }
+#ifdef OPENSTOMP_CUSTOM_HOME
 int ui_at_perf_home(void)
 {
     return !suspended && mode == 0 && page < 0 && !cv && !sv && !ppage && !qsave_open;
@@ -3408,6 +3415,7 @@ void ui_go_home(void)
     need_full = 1;
     draw_all();
 }
+#endif
 int ui_settings_group(int set)
 {
     if (set >= 0 && mode == MODE_SETTINGS && set < NG) { if (sgrp >= 0) sgrp = set; else ssel = set; s_scroll(); need_full = 1; }
