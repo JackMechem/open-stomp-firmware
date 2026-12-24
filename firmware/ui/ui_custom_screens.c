@@ -673,8 +673,7 @@ UI_CUSTOM_COLD void ui_custom_screen_present(const ui_scr_t *s, bool force_full)
     if (!force_full && h == last_scr) return;
     last_scr = h;
     uint16_t *fb = ui_custom_framebuffer();
-    ui_render_screen(fb, s, ui_custom_get_theme(s->theme_idx));
-    ui_custom_flush(force_full);
+    for (int p = 0; ui_custom_pass(p, force_full); p++) ui_render_screen(fb, s, ui_custom_get_theme(s->theme_idx));
 }
 
 UI_CUSTOM_COLD void ui_custom_tuner_present(const ui_custom_tuner_t *tn, bool force_full)
@@ -684,8 +683,7 @@ UI_CUSTOM_COLD void ui_custom_tuner_present(const ui_custom_tuner_t *tn, bool fo
     if (!force_full && h == last_tn) return;
     last_tn = h;
     uint16_t *fb = ui_custom_framebuffer();
-    ui_render_tuner(fb, tn, ui_custom_get_theme(tn->theme_idx));
-    ui_custom_flush(force_full);
+    for (int p = 0; ui_custom_pass(p, force_full); p++) ui_render_tuner(fb, tn, ui_custom_get_theme(tn->theme_idx));
 }
 
 void ui_render_splash(uint16_t *fb, const char *line, const ui_custom_theme_t *t)
@@ -704,5 +702,5 @@ void ui_custom_splash_present(const char *line, uint8_t theme_idx)
 {
     uint16_t *fb = ui_custom_framebuffer();
     ui_render_splash(fb, line, ui_custom_get_theme(theme_idx));
-    ui_custom_flush(true);
+    ui_custom_flush();
 }

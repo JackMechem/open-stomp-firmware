@@ -4,6 +4,7 @@
  */
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
 #include "lcd.h"
 #include "ui.h"
 #include "font8x16.h"
@@ -47,6 +48,20 @@ void lcd_put(uint16_t c)
     if (X >= 0 && X < LCD_W && Y >= 0 && Y < LCD_H) px_set(X, Y, c);
     wi++;
 }
+void lcd_blit(int y, int h, const uint16_t *src)
+{
+    lcd_window(0, y, LCD_W, h);
+    for (int i = 0; i < h * LCD_W; i++) lcd_put(src[i]);
+}
+#ifdef UI_CUSTOM_CHECK
+static int check_fails;
+static const char *check_at = "start";
+void ui_custom_check_failed(int x, int y)
+{
+    check_fails++;
+    printf("FAIL  a partly drawn frame differs from a full one at %d, %d (after %s)\n", x, y, check_at);
+}
+#endif
 
 #ifdef OPENSTOMP_CUSTOM_HOME
 static uint32_t png_crc32(const uint8_t *p, size_t n)
@@ -75,6 +90,9 @@ static void png_chunk(FILE *f, const char tag[4], const uint8_t *data, uint32_t 
 }
 static void shot(const char *dir, const char *name)
 {
+#ifdef UI_CUSTOM_CHECK
+    check_at = name;
+#endif
     char path[512];
     snprintf(path, sizeof path, "%s/%s.png", dir, name);
     FILE *f = fopen(path, "wb");
@@ -357,6 +375,9 @@ int main(int argc, char **argv)
     ui_power(&pw); ui_footer(712);
     ui_init(blocks, NBLOCKS); ui_set_presets(&ui_p); ui_set_chain(pos); ui_set_settings(groups, 8); ui_set_info(info);
     od_type = 8; amp_model = 9;
+#ifdef UI_CUSTOM_CHECK
+    if (getenv("UI_STYLE")) ui_custom_force_style(atoi(getenv("UI_STYLE")));
+#endif
     p_load(3); drive_on = 0; ui_input(0, 0, 0);                            shot(dir, "01-home");
     ui_input(1, 0, 0); ui_input(1, 0, 0);                                  shot(dir, "02-home-od-selected");
     ui_input(0, 1, 0);                                                     shot(dir, "03-odfx-page");
@@ -733,6 +754,32 @@ int main(int argc, char **argv)
         ui_custom_force_theme(-1);
         ui_custom_force_style(UI_CSTYLE_AEON);
     }
+#endif
+#ifdef UI_CUSTOM_CHECK                                     /* a random walk through every style and theme */
+    {
+        uint32_t rn = 12345u;
+        check_at = "the random walk";
+        for (int k = 0; k < 6000; k++) {
+            rn = rn * 1664525u + 1013904223u;
+            uint32_t a = rn >> 24, v = rn >> 12 & 0xFFFu;
+            if (k % 100 == 0) { ui_custom_force_style((int)(v % 6u)); ui_custom_force_theme(k % 300 ? (int)(v % UI_CTHEME_COUNT) : -1); }
+            if (a < 130) ui_input((int)(v % 7u) - 3, 0, 0);
+            else if (a < 175) ui_input(0, 1, 0);
+            else if (a < 190) ui_input(0, 0, 1);
+            else if (a < 205) ui_block_button((int)(v % 8u), "Block");
+            else if (a < 213) ui_home_button();
+            else if (a < 221) ui_sys_button();
+            else if (a < 225) ui_save_button();
+            else if (a < 229) ui_hold();
+            else if (a < 239) ui_footer((int)(v % 1000u));
+            else if (a < 243) { pperf ^= 1; pscene = (int)(v % 5u); prefs(); }
+            else if (a < 247) ui_message(v & 1u ? "A message" : "Another", "");
+            else { struct ui_power w = {(int)(v % 101u), 3905, (uint8_t)(v & 1u), 1, 1, 0, (uint8_t)(v >> 1 & 1u)}; ui_power(&w); }
+            ui_refresh();
+        }
+    }
+    printf("%s  every frame drawn in parts is the frame drawn in full (%d differ)\n", check_fails ? "FAIL" : "PASS", check_fails);
+    return check_fails != 0;
 #endif
     return 0;
 }

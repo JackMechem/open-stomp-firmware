@@ -257,7 +257,9 @@ void ui_draw_floating_menu(uint16_t *fb, const ui_custom_home_state_t *st, const
 void ui_draw_strip(uint16_t *fb, const ui_custom_theme_t *t, int y, const char *txt, uint8_t level, int pct);
 void ui_custom_present(const ui_custom_home_state_t *st, bool force_full);
 uint16_t *ui_custom_framebuffer(void);          /* the SDRAM backbuffer the screens render into */
-void ui_custom_flush(bool force_full);          /* push the changed 8-line bands of it to the panel */
+void ui_custom_flush(void);                    /* all of it to the panel */
+bool ui_custom_pass(int pass, bool force_full);   /* draws a frame: only the bands that changed */
+void ui_custom_check_failed(int x, int y);     /* (UI_CUSTOM_CHECK: the preview's) */
 
 /* Firmware state adapter and overlay controllers (ui_home_custom_adapter.c) */
 bool ui_custom_handles_view(int page, int mode, int ppage);

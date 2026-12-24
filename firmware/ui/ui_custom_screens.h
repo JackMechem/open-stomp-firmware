@@ -205,5 +205,6 @@ uint16_t ink_on(const ui_custom_theme_t *t);
 int draw_dsp_text(uint16_t *fb, int x, uint8_t load, const ui_custom_theme_t *t, bool center);
 uint16_t dsp_load_color(uint8_t load, const ui_custom_theme_t *t);
 uint16_t *ui_custom_framebuffer(void);
-void ui_custom_flush(bool force_full);
+void ui_custom_flush(void);
+bool ui_custom_pass(int pass, bool force_full);
 extern const uint8_t icon8_bat[8];

@@ -31,6 +31,7 @@ int lcd_text_aa(int x, int y, const char *s, uint16_t fg, uint16_t bg, const str
 /* the primitives under it: set the write window, then push its pixels row by row */
 void lcd_window(int x, int y, int w, int h);
 void lcd_put(uint16_t c);
+void lcd_blit(int y, int h, const uint16_t *src);          /* h whole lines at once (src 4-byte aligned) */
 /* Framebuffer mode: draw into a screen copy in SDRAM, then lcd_flush() sends only what changed (no visible
  * clearing). lcd_framebuffer_on returns 0 (and stays direct) if the SDRAM doesn't hold a test pattern. */
 int lcd_framebuffer_on(void);

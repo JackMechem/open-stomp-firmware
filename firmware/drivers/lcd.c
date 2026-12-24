@@ -296,6 +296,23 @@ void lcd_put(uint16_t c)
     if (++wcol == ww) { wcol = 0; wrow++; }
 }
 
+#ifdef OPENSTOMP_CUSTOM_HOME
+void lcd_blit(int y, int h, const uint16_t *src)
+{
+    typedef uint32_t __attribute__((may_alias)) w32;
+    if (!fbm) {
+        window(0, y, LCD_W, h);
+        for (int i = 0; i < h * LCD_W; i++) LCD_DATA16 = src[i];
+        return;
+    }
+    fb_wait();
+    volatile w32 *d = (volatile w32 *)(FB + y * LCD_W);
+    const w32 *s = (const w32 *)(const void *)src;
+    for (int n = h * LCD_W / 8; n; n--, d += 4, s += 4) { d[0] = s[0]; d[1] = s[1]; d[2] = s[2]; d[3] = s[3]; }
+    mark(0, y, LCD_W, h);
+}
+#endif
+
 int lcd_framebuffer_on(void)
 {
     /* the SDRAM must hold what is written: a pattern over the whole buffer, read back */

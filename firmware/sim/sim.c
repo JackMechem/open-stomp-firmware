@@ -143,6 +143,11 @@ void lcd_put(uint16_t c)
     if (wrow < wh) px(wx + wcol, wy + wrow, c);
     if (++wcol == ww) { wcol = 0; wrow++; }
 }
+void lcd_blit(int y, int h, const uint16_t *src)
+{
+    lcd_window(0, y, LCD_W, h);
+    for (int i = 0; i < h * LCD_W; i++) lcd_put(src[i]);
+}
 int lcd_framebuffer_on(void) { return 1; }
 void lcd_flush(void) {}
 void lcd_flush_sync(void) {}
