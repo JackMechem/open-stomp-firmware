@@ -45,6 +45,7 @@ int lcd_idle(void);                 /* nothing left to send, no transfer going *
 const volatile uint16_t *lcd_fb(void);
 uint32_t lcd_band_sum(int band);
 void lcd_set_whole(int on);         /* v44: drawing waits for a DMA send to end: whole frames (default on) */
+void lcd_set_bright(int pct);       /* #104: 10..100 (default): the picture sent darker (framebuffer mode; not lcd_flush_sync) */
 void lcd_set_dma(int on);           /* DMA used when it passed its start-up check (default on) */
 void lcd_set_diff(int on);          /* write and send only pixels that change (default on) */
 struct lcd_stats {

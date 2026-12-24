@@ -576,7 +576,7 @@ UI_COLD static int crash_line(int i, char *l, char *v)
     const struct crash_rec *r = &crash_last;
     if (i < 0) return 0;                                   /* (pressed: before touching v) */
     *v = 0;
-    if (r->magic != CRASH_MAGIC) { if (i) { *l = 0; return UI_INFO_END; } put(l, "No crash since the last start"); return UI_INFO_DIM; }
+    if (r->magic != CRASH_MAGIC) { if (i) { *l = 0; return UI_INFO_END; } put(l, "No crashes saved"); return UI_INFO_DIM; }
     switch (i) {
     case 0: put(l, "Kind"); put(v, r->kind ? "Hang" : "Fault"); return UI_INFO_WARN;
     case 1: put(l, "Build"); fmt_u(v, r->build); return UI_INFO_TEXT;
@@ -622,7 +622,7 @@ UI_COLD static char *report_usb(char *buf, char *o)        /* USB: report */
         o = out_room(buf, o);
     }
     o = put(o, " crash=");
-    if (crash_last.magic != CRASH_MAGIC) return put(o, "none");
+    if (!crash_new || crash_last.magic != CRASH_MAGIC) return put(o, "none");
     o = put(o, crash_last.kind ? "hang" : "fault"); *o++ = ',';
     o = fmt_hex(o, crash_last.frame[6]); *o++ = ','; o = fmt_hex(o, crash_last.frame[5]); *o++ = ','; return fmt_hex(o, crash_last.cfsr);
 }

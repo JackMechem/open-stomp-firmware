@@ -98,7 +98,9 @@ screen. A hang means the main loop showed no sign of life for 2 s while the SAI 
 - the DSP load at the time;
 - a word-by-word comparison of the running code in ITCM against the app's copy in flash.
 
-The next start shows a saved record until the edit knob is pressed, then erases it.
+The sector is a log of up to 16 records (issue #40): a new one is appended, and when the sector is full it is erased and
+started over. The next start shows the newest record until the edit knob is pressed, which marks it seen (a word programmed
+to 0, no erase). USB: `crashlog` (how many), `crashlog <n>` (one, 1 the oldest), `crashlog clear`.
 
 **Why:** a pedal has no debugger attached on stage. A photo of the screen is enough to find the cause later. The record
 is shown again at the next start because the screen may not work at the moment of the fault (a fault on the LCD bus).
@@ -115,8 +117,9 @@ audio, not stuck in a loop. For a hang it is the DSP's share of the last 0.5 s, 
 
 ### The overload guard
 
-Before switching a block on, the audio interrupt (`ovl_guard` in `main.c`) adds the block's cost to the load the main
-loop last measured. If the sum would pass 92 % (`OVL_LIMIT`), the block stays off and the screen says why. Factory
+Before switching a block on, the audio interrupt (`ovl_guard` in `main.c`) adds the block's cost to the lowest of the main
+loop's last three load measurements (`ovl_guard10`; each the worst block of 100 ms, so one slow block doesn't count) and to
+the cost of what was switched on since (`ovl_pend`). If the sum would pass 92 % (`OVL_LIMIT`), the block stays off and the screen says why, as does the status line (`note=<count>:<text>`, `dsp_message`; issue #94). Factory
 blocks' costs are measured constants. An installed effect module is costed from its own header's `cost` field
 (`ovl_mcost`, filled by `tv_sync` in `fxtypes.h`).
 

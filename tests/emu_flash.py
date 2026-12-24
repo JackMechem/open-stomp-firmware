@@ -1103,7 +1103,11 @@ if "command" in sym and "accept_upload" in sym:
     for i, v in enumerate([1, 2, 3, 4, 5, 0x10175, 0xFE72, 0x21000048]):
         wr(FR + 4 * i, v)
     CR = 0x00F5A000
-    rec = lambda: struct.unpack_from("<32I", flash, CR)
+    def rec():                                              # (#40: the log's newest record)
+        n_ = 0
+        while n_ < 16 and struct.unpack_from("<I", flash, CR + 256 * n_)[0] != 0xFFFFFFFF: n_ += 1
+        return struct.unpack_from("<32I", flash, CR + 256 * max(n_ - 1, 0))
+    flash[CR:CR + 0x1000] = b"\xff" * 0x1000
     call("app_fault_report", FR, 3)
     r = rec()
     import re                                               # (the build number: firmware/version.mk's BUILD)
@@ -1118,6 +1122,14 @@ if "command" in sym and "accept_upload" in sym:
           r[27] == 1 and r[28] == 0xFE70 and r[29] == 0xFE70 and r[30] == 0xDEADBEEF and r[31] == old,
           f"bad {r[27]} first {r[28]:#x} last {r[29]:#x} is {r[30]:#x} was {r[31]:#x}")
     wr(0xFE70, old)
+    ln = [struct.unpack_from("<I", flash, CR + 256 * i_)[0] for i_ in range(16)]
+    for _ in range(14): call("app_fault_report", FR, 3)
+    lf = [struct.unpack_from("<I", flash, CR + 256 * i_)[0] for i_ in range(16)]
+    call("app_fault_report", FR, 3)
+    lo_ = [struct.unpack_from("<I", flash, CR + 256 * i_)[0] for i_ in range(16)]
+    M_, F_ = 0x3243534F, 0xFFFFFFFF
+    check("crash log (#40): records are appended; full (16), the next one starts it over",
+          ln == [M_] * 2 + [F_] * 14 and lf == [M_] * 16 and lo_ == [M_] + [F_] * 15, f"{ln.count(M_)} {lf.count(M_)} {lo_.count(M_)}")
     flash[CR:CR + 0x1000] = FLASH0[CR:CR + 0x1000]
     flash[0x40000:0x40000 + len(app)] = FLASH0[0x40000:0x40000 + len(app)]
 
@@ -2842,7 +2854,7 @@ if "command" in sym and "accept_upload" in sym:
     call("flash_erase_4k", 0xF5A000)
     check("app (v69): flash reads count as progress for the hang watch; a record made while the flash is in use reads "
           "and writes nothing (code 'not checked'), and is saved as before when it isn't",
-          fb1 - fb0 == 32 and busy0 == 0 and cb == 0xFFFFFFFF and quiet and saved == [("erase", 0xF5A000)],
+          fb1 - fb0 == 32 and busy0 == 0 and cb == 0xFFFFFFFF and quiet and saved == [("program", 0xF5A000)],
           f"{fb1 - fb0} {busy0} {cb:#x} {quiet} {saved}")
     reply("chain fixed"); reply("chain " + EIGHT)
     for k_ in EIGHT.split(","): setf(k_, 1)
@@ -3024,30 +3036,41 @@ if "command" in sym and "accept_upload" in sym:
           and p1 == "Delay 1:0" and p2 == "Delay 2:0" and p3 == "Delay 1:0" and "not in the chain" in nr,
           f"{hs} {h0} {pk} {h1} {h2} {p1} {p2} {p3} {nr!r}")
     # the overload guard: a block switched on that would pass 92 % stays off, and says so; with it off, it goes on
-    reply("chain delay,delay2"); mu.mem_write(sym["PF"] + 9, pf9); mu.mem_write(sym["ovl_pend"], bytes(8))
+    reply("chain delay,delay2"); mu.mem_write(sym["PF"] + 9, pf9); mu.mem_write(sym["ovl_pend"], bytes(16))
     mu.mem_write(sym["preset_cut"], bytes(4))   # (v59h: an earlier preset load left it set; the DSP clears it)
     setf("delay2", 0); call("ovl_guard", rd(sym["chain_len"]) & 0xFF)
-    mu.mem_write(sym["ovl_load10"], struct.pack("<I", 915)); setf("delay2", 1)
+    mu.mem_write(sym["ovl_guard10"], struct.pack("<I", 915)); setf("delay2", 1)
     call("ovl_guard", rd(sym["chain_len"]) & 0xFF); g1 = getf("delay2"); call("chain_poll"); gm = um()
-    mu.mem_write(sym["ovl_load10"], struct.pack("<I", 500)); setf("delay2", 1)
+    mu.mem_write(sym["ovl_guard10"], struct.pack("<I", 500)); setf("delay2", 1)
     call("ovl_guard", rd(sym["chain_len"]) & 0xFF); g2 = getf("delay2")
     setf("delay2", 0); call("ovl_guard", rd(sym["chain_len"]) & 0xFF)
-    mu.mem_write(sym["ovl_load10"], struct.pack("<I", 915)); wf(sym["s_ovl_guard"], 0.0); setf("delay2", 1)
+    mu.mem_write(sym["ovl_guard10"], struct.pack("<I", 915)); wf(sym["s_ovl_guard"], 0.0); setf("delay2", 1)
     call("ovl_guard", rd(sym["chain_len"]) & 0xFF); g3 = getf("delay2"); wf(sym["s_ovl_guard"], 1.0)
-    mu.mem_write(sym["ovl_load10"], struct.pack("<I", 0))
+    mu.mem_write(sym["ovl_guard10"], struct.pack("<I", 0))
     # build 101: Settings > Chain > Guard: limit (index 0: 80 %): at 80 % a block stays off, at 50 % it goes on; 92 % again
     wf(sym["s_ovl_lim"], 0.0); setf("delay2", 0); call("ovl_guard", rd(sym["chain_len"]) & 0xFF)
-    mu.mem_write(sym["ovl_load10"], struct.pack("<I", 800)); setf("delay2", 1)
+    mu.mem_write(sym["ovl_guard10"], struct.pack("<I", 800)); setf("delay2", 1)
     call("ovl_guard", rd(sym["chain_len"]) & 0xFF); l80 = getf("delay2"); setf("delay2", 0); call("ovl_guard", rd(sym["chain_len"]) & 0xFF)
-    mu.mem_write(sym["ovl_load10"], struct.pack("<I", 500)); setf("delay2", 1)
+    mu.mem_write(sym["ovl_guard10"], struct.pack("<I", 500)); setf("delay2", 1)
     call("ovl_guard", rd(sym["chain_len"]) & 0xFF); l50 = getf("delay2"); setf("delay2", 0); call("ovl_guard", rd(sym["chain_len"]) & 0xFF)
-    wf(sym["s_ovl_lim"], 4.0); mu.mem_write(sym["ovl_load10"], struct.pack("<I", 800)); setf("delay2", 1)
-    call("ovl_guard", rd(sym["chain_len"]) & 0xFF); l92 = getf("delay2"); mu.mem_write(sym["ovl_load10"], struct.pack("<I", 0))
+    wf(sym["s_ovl_lim"], 4.0); mu.mem_write(sym["ovl_guard10"], struct.pack("<I", 800)); setf("delay2", 1)
+    call("ovl_guard", rd(sym["chain_len"]) & 0xFF); l92 = getf("delay2"); mu.mem_write(sym["ovl_guard10"], struct.pack("<I", 0))
     check("app (build 101): Guard: limit 80 %: at 80 % a Delay stays off, at 50 % it goes on; at 92 % (the default) 80 % goes on",
           l80 == 0 and l50 == 1 and l92 == 1, f"{l80} {l50} {l92}")
     check("app (v58): overload guard: at 91.5 % a Delay switched on stays off ('Delay 2: kept off, the DSP would be at "
           "9x %'); at 50 % it goes on; guard off: on", g1 == 0 and "kept off, the DSP would be at 9" in gm and g2 == 1 and g3 == 1,
           f"{g1} {gm!r} {g2} {g3}")
+    # #94: ... and the status line says so too (note=<count>:<text>); one switched on and off again leaves nothing counted
+    nt = bytes(mu.mem_read(sym["note_t"], 80)).split(b"\0")[0].decode()
+    check("app (#94): the message is kept for the status line (note=)", rd(sym["note_n"]) >= 1 and
+          nt.startswith("Delay_2:_kept_off,_the_DSP_would_be_at_9") and " " not in nt, f"{rd(sym['note_n'])} {nt!r}")
+    mu.mem_write(sym["ovl_pend"], bytes(16)); mu.mem_write(sym["ovl_guard10"], struct.pack("<I", 905))
+    togg = []
+    for _ in range(6):                                     # (each on: 90.5 % + its own cost, however often)
+        setf("delay2", 0); call("ovl_guard", rd(sym["chain_len"]) & 0xFF)
+        setf("delay2", 1); call("ovl_guard", rd(sym["chain_len"]) & 0xFF); togg.append(getf("delay2"))
+    mu.mem_write(sym["ovl_pend"], bytes(16)); mu.mem_write(sym["ovl_guard10"], bytes(4))
+    check("app (#94): overload guard: a block switched on and off again and again counts once", togg == [1.0] * 6, f"{togg}")
     # overload relief: copies too (a kind's last copy first)
     setf("amp", 0); setf("cab", 0); setf("rev", 0); setf("mod", 0)
     call("overload_relief"); r1 = (getf("delay"), getf("delay2"))
@@ -3698,9 +3721,21 @@ if "command" in sym and "accept_upload" in sym:
     call("crash_show_saved")
     mu.hook_del(hk_)
     gone_ = struct.unpack_from("<I", bytes(flash[0xF5A000:0xF5A004]))[0]
+    seen_ = struct.unpack_from("<I", bytes(flash[0xF5A0FC:0xF5A100]))[0]
     check("app (build 93): on the Tiny Stomp a saved crash record goes away with its own knob press (GPIO1_20), not "
-          "the Lite's pin (low there)", saved_ == 0x3243534F and knob_["n"] >= 40 and gone_ == 0xFFFFFFFF,
-          f"saved {saved_:#x} reads {knob_['n']} after {gone_:#x}")
+          "the Lite's pin (low there)", saved_ == 0x3243534F and knob_["n"] >= 40 and gone_ == 0x3243534F and seen_ == 0,
+          f"saved {saved_:#x} reads {knob_['n']} after {gone_:#x} seen {seen_:#x}")
+    # #40: seen, it stays in the log but isn't shown again (no wait for the knob); crashlog reads it, clear empties it
+    wr(sym["crash_new"], 0); knob_["n"] = 0
+    hk_ = mu.hook_add(UC_HOOK_MEM_READ, knob_read, begin=G1, end=G1 + 3)
+    call("crash_show_saved"); mu.hook_del(hk_)
+    hc_ = stub("usb_write", grab_write)
+    cl = [reply(c__) for c__ in ("crashlog", "crashlog 1", "crashlog 2", "crashlog clear", "crashlog")]
+    mu.hook_del(hc_)
+    check("app (#40): a record seen stays in the log and isn't shown again; crashlog lists, reads and clears it",
+          knob_["n"] == 0 and rd(sym["crash_new"]) == 0 and cl[0] == "crashlog n=1" and cl[1].startswith("crashlog i=1 kind=hang build=")
+          and " pc=" in cl[1] and " code=" in cl[1] and cl[2].startswith("err") and cl[3] == "ok crashlog clear" and cl[4] == "crashlog n=0",
+          f"{knob_['n']} {cl}")
     # 8n. v62: knob only (the Tiny): Settings shows Menu after Footswitches, not Buttons / Footswitch lights; Home's
     # menu icon (after the preset name) opens the menu; a row picked closes it, then does it; a hold is Back (Home: the
     # menu; a block tile: still moves it); the Name page's hold: Store / Delete letter / Back to the list (on its slot);
@@ -4212,6 +4247,21 @@ if "command" in sym and "accept_upload" in sym:
         d_ = fxcmd(f"fxdel {fnv(fid)}")
         check("app (v77): deleting the replacement brings the factory one back", d_ == "ok fxdel" and
               fxinfo(10).get("where") == "factory" and call("fxreg_count") == 29, d_)
+        # #95: every factory Mod uninstalled: none comes back into the Type list (before, all of them did), and a Mod
+        # added then starts as one that is there
+        mods_ = [i_ for i_ in range(call("fxreg_count")) if fxinfo(i_).get("kind") == "5" and fxinfo(i_).get("where") == "factory"]
+        ids_ = [fxinfo(i_)["id"] for i_ in mods_]
+        r_ = [fxcmd(f"fxdel {fnv(x_)}") for x_ in ids_]; call("tv_poll")
+        n0_ = rd(sym["tv_n"] + 4)
+        fxput(m2); call("tv_poll"); n1_ = rd(sym["tv_n"] + 4)
+        fc_ = fl(sym["chain_free"]); cp_ = bytes(mu.mem_read(sym["chain_pos"], 4 * 24)); wf(sym["chain_free"], 1.0)
+        for i_ in range(8): wf(sym["chain_pos"] + 4 * i_, -1.0)
+        setf("mod_type", 0); add_ = call("chain_add", 5, 0); ty_ = getf("mod_type")
+        mu.mem_write(sym["chain_pos"], cp_); wf(sym["chain_free"], fc_)
+        fxcmd(f"fxdel {num}"); fxcmd("fxrestore"); setf("mod_type", 0); call("tv_poll")
+        check("app (#95): every built-in Mod uninstalled: the Type list holds only what is installed; a Mod added is one of those",
+              len(ids_) == 9 and set(r_) == {"ok fxdel"} and n0_ == 0 and n1_ == 1 and add_ == 5 and ty_ == num
+              and rd(sym["tv_n"] + 4) == 9, f"{len(ids_)} {set(r_)} {n0_} {n1_} {add_} {ty_} {rd(sym['tv_n'] + 4)}")
     else:
         print("SKIP  app (v77): hiding a factory module (the pack has no ids yet: format 1)")
     setf("mod_type", 0); setf("mod_m0", 0.0); call("tv_poll")
@@ -4242,4 +4292,31 @@ if "command" in sym and "accept_upload" in sym:
         wf(sym[k], v)
     check("app (v74): read-only data in flash: the audio processor (every block on), the input tick and the overload "
           "guard read nothing from the resource area", not hits, " ".join(hex(x) for x in sorted(set(hits))[:8]))
+    # #94: an effect that stopped (failed) stays silent while it is on; switched off and on again, it is asked for once more
+    asked = []
+    hw = mu.hook_add(UC_HOOK_CODE, lambda uc, a_, sz_, d_: asked.append(uc.reg_read(UC_ARM_REG_R0)), begin=sym["fxh_want"] & ~1, end=sym["fxh_want"] & ~1)
+    def blocks_(on_, n_=2):
+        wf(sym["drive_on"], on_)
+        asked.clear()
+        for _ in range(n_): call("app_proc", IOB, IOB + 0x1000, IOB + 0x2000, 32)
+        return asked.count(0)
+    drv_ = fl(sym["drive_on"]); hc_ = stub("usb_write", grab_write)
+    cmd("chain free"); cmd("chain drive"); mu.hook_del(hc_); call("chain_poll")
+    blocks_(1.0, 4)
+    wr(sym["S"] + 0xAC, 3)                                 # (slot 0's state: FXH_FAILED)
+    q_ = [blocks_(1.0), blocks_(0.0), blocks_(1.0)]
+    mu.hook_del(hw); wf(sym["drive_on"], drv_)
+    check("app (#94): an effect that stopped is started again when its block is switched off and on (once), not before",
+          q_ == [0, 0, 1], f"{q_} chain {rd(sym['chain_len'])}")
+    # #104: Screen Brightness: what is sent is darker, the picture itself unchanged; 100 %: sent as drawn
+    px_ = [0xFFFF, 0xF800, 0x07E0, 0x001F, 0x0000, 0x8410, 0x1234, 0xFFFF]
+    mu.mem_write(0x80000000, struct.pack("<8H", *px_))
+    call("lcd_set_bright", 50); d50 = call("dimmed", 0, 8) & 0xFFFFFFFF; g50 = struct.unpack("<8H", bytes(mu.mem_read(d50, 16)))
+    call("lcd_set_bright", 100); d100 = call("dimmed", 0, 8) & 0xFFFFFFFF
+    def half(c_):
+        r_, g__, b_ = c_ >> 11, c_ >> 5 & 63, c_ & 31
+        return (r_ * 16 + 16) >> 5 << 11 | (g__ * 16 + 16) >> 5 << 5 | (b_ * 16 + 16) >> 5
+    check("app (#104): Screen Brightness 50 %: half of each colour is sent, the framebuffer unchanged; 100 %: sent as drawn",
+          list(g50) == [half(c_) for c_ in px_] and struct.unpack("<8H", bytes(mu.mem_read(0x80000000, 16))) == tuple(px_)
+          and d50 == 0x80040000 and d100 == 0x80000000, f"{[hex(x) for x in g50]} {d50:#x} {d100:#x}")
     sys.exit(0 if ok else 1)

@@ -156,7 +156,7 @@ XMem *X;
  * out (8 ms), then asks for the new one; the host makes it (on the pedal: the main loop loads its module, the block
  * dry meanwhile) and it comes in by itself. An instance that leaves the chain gives its engine up: back, it starts
  * from scratch (empty lines, as before). */
-struct FxSlot { int kind; int32_t want; float g; bool out; float w; };   /* w: stereo, the width through it (1 both
+struct FxSlot { int kind; int32_t want; float g; bool out; float w; bool on; };   /* w: stereo, the width through it (1 both
                                                               sides as they are, 0 their mix: a mono engine) */
 FxSlot fxs[FXH_SLOTS];
 float fx_dry[DSP_MAX_BLOCK], fx_dry_r[DSP_MAX_BLOCK];
@@ -252,7 +252,7 @@ extern "C" __attribute__((cold)) void dsp_init(float fs)
     fxh_init(fs);
     static const int kinds[FXH_SLOTS] = {fxe::K_OD, fxe::K_OD, fxe::K_OD, fxe::K_MOD, fxe::K_MOD, fxe::K_MOD,
                                          fxe::K_DLY, fxe::K_DLY, fxe::K_DLY, fxe::K_REV, fxe::K_REV};
-    for (int i = 0; i < FXH_SLOTS; i++) fxs[i] = {kinds[i], -1, 1.0f, false, 0.0f};
+    for (int i = 0; i < FXH_SLOTS; i++) fxs[i] = {kinds[i], -1, 1.0f, false, 0.0f, false};
     fx_flags = 0;
     X->eq_r.init(fs); X->geq_r.init(fs);
     for (int i = 0; i < 2; i++) X->xeq_r[i].init(fs);
@@ -407,7 +407,9 @@ void fx_run(int inst, bool on, float type, const float *k, const Ctx &c)
     FxSlot &f = fxs[s];
     int32_t t = tval(type, fxe::types_of(f.kind));
     int st = fxh_state(s);
-    if (f.want < 0 || (st != FXH_READY && t != f.want)) {  /* none yet, or loading / failed another type: this one */
+    bool again = on && !f.on && st == FXH_FAILED;          /* (#94: it had stopped or found no room; switched on: once more) */
+    f.on = on;
+    if (f.want < 0 || (st != FXH_READY && t != f.want) || again) {   /* none yet, or loading / failed another type: this one */
         fxh_want(s, f.kind, t);
         f.want = t; f.out = false;
         st = fxh_state(s);
@@ -462,7 +464,7 @@ void fx_drop(int inst)                                     /* it left the chain 
     int s = slot_of(inst);
     if (s < 0) return;
     fxh_drop(s);
-    fxs[s].want = -1; fxs[s].out = false; fxs[s].w = 0.0f;
+    fxs[s].want = -1; fxs[s].out = false; fxs[s].w = 0.0f; fxs[s].on = false;
 }
 /* the knobs for what plays in a main block's slot (fading out: the old type's): an installed module's own (mk) */
 inline const float *knobs_for(int s, float type, int n, const float *own, const float *mk)

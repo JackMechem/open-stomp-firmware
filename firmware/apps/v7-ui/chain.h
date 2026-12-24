@@ -314,7 +314,7 @@ static const char *add_label(int k)                        /* "Delay", "Delay (2
 static const struct ui_param add_param = {"Add a block", &add_req, 0, NKIND - 1, 1, UI_LIST, 0, add_label};
 /* where: 0 at the end, 1 at the start; build 83: 2 / 3 at the end of the Split's row A / B */
 _Static_assert(DSP_CHAIN == 12 && ROW_MAX == 4, "chain_add's messages say 12 and 4 blocks");
-__attribute__((noipa)) static int chain_add(int kind, int where)   /* the block added (on), or -1 */
+UI_COLD __attribute__((noipa)) static int chain_add(int kind, int where)   /* the block added (on), or -1 */
 {
     if (kind < 0 || kind >= NKIND) return -1;
     if (chain_free < 0.5f) { ui_message("A fixed chain has every block", ""); return -1; }
@@ -352,6 +352,13 @@ __attribute__((noipa)) static int chain_add(int kind, int where)   /* the block 
         x_type[i] = b == AMP2_I ? amp_model : cab_ir;
         x_seen[i] = x_type[i];
         if (b == AMP2_I) xk[i][2] = s_def_amp; else xk[i][3] = s_def_cab;
+    }
+    for (int i = 0; i < TV_N; i++) {                       /* #95: its type was deleted: the first one there is */
+        if ((tv_x[i] < 0 ? tv_kind[i] : DSP_X0 + tv_x[i]) != b) continue;
+        int k = tv_k(tv_kind[i]);
+        const struct fxreg *g = fxreg_find(tv_kind[i], tv_val(i));
+        if (tv_gen != fxreg_gen()) tv_lists();
+        if (g && g->where == FXR_HIDDEN && tv_n[k]) *tv_type[i] = (float)tv_list[k][0];
     }
     chain_normalize();
     names_update();
@@ -427,11 +434,11 @@ __attribute__((noipa)) static void chain_poll(void)
     if (ovl_veto) {
         int b = ovl_veto - 1;
         ovl_veto = 0;
-        char m[48], *o = put(m, b >= 0 && b < NINST ? inst_nm[b] : "Block");
+        char m[56], *o = put(m, b >= 0 && b < NINST ? inst_nm[b] : "Block");
         o = put(o, ": kept off, the DSP would be at ");
         o = fmt_u(o, (uint32_t)ovl_veto_pct);
         put(o, " %");
-        ui_message(m, "");
+        dsp_message(m, "");
     }
 }
 

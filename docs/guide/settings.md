@@ -230,6 +230,8 @@ What the pedal does when a preset needs more of the processor than there is. All
   ![Midnight](images/theme-midnight.png) ![Graphite](images/theme-graphite.png) ![Ocean](images/theme-ocean.png) ![Forest](images/theme-forest.png)
   ![Ember](images/theme-ember.png) ![Violet](images/theme-violet.png) ![Amber Terminal](images/theme-amber-terminal.png) ![Slate](images/theme-slate.png)
 
+- **Screen Brightness** [100%]: 10 to 100 %, darker for dark stages. The picture is darkened, not the light behind it, so
+  black stays as it is and the battery lasts no longer.
 - **Preset Name Size** [Auto]: Auto, Large, Medium.
 - **Edited Mark** [\* by the name]: or **The word (as before)**: "Edited" in the status bar, "edited" in the preset list.
 - **Chain Tiles Show** [Setting]: Setting, On / Off, Name only.
@@ -454,7 +456,8 @@ bug report. Normal use doesn't need this card.
 - **MIDI and USB Monitor**: the same page as **MIDI > MIDI Monitor**.
 - **Battery and Power**: the battery (its level, and its **Voltage** to the millivolt: a load such as the amp or
   Bluetooth shows as a small dip), charging and USB power.
-- **Crash Log**: the crash or hang the last start showed, if there was one (**No crash since the last start**).
+- **Crash Log**: the newest crash or hang the pedal has saved, if any (**No crashes saved**). It keeps the last ones, up to
+  16; over USB, `crashlog` lists them and `crashlog clear` empties the log.
 
 **Settings**
 
