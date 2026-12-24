@@ -193,6 +193,7 @@ void fxmods_slot(int slot, struct fxmods_info *o)
 const char *fxmods_why(int why) { (void)why; return ""; }
 uint32_t fxmods_code_free(void) { return 0; }
 uint32_t fxmods_code_size(void) { return 0; }
+uint32_t fxmods_ram_free(void) { return FXMODS_RAM_SIZE; }
 void fxmods_reload(void) {}
 uint32_t fxmods_ram_room(int kind) { (void)kind; return 0; }
 /* v77: no module store here: the registry is empty (the Type rows list the factory types: apps/v7-ui/fxtypes.h) */

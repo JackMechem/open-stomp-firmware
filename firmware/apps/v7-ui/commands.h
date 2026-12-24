@@ -345,12 +345,13 @@ UI_COLD static void command(const char *c)
         }
         goto done;
     }
-    if (word(c, "mods")) {                                 /* v75: the effect modules: each slot's, the code pool */
+    if (word(c, "mods")) {                                 /* v75: the effect modules: each slot's, the pools */
         static const char *const ITCM_RO sn[FXH_SLOTS] = {"od", "od2", "od3", "mod", "mod2", "mod3", "delay", "delay2",
                                                           "delay3", "reverb", "reverb2"};
         static const char *const ITCM_RO st[4] = {"empty", "loading", "ready", "failed"};
         o = put(o, "mods sandbox="); o = put(o, fx_sandbox ? "off" : "on");
         o = put(o, " code="); o = fmt_u(o, fxmods_code_size() - fxmods_code_free()); *o++ = '/'; o = fmt_u(o, fxmods_code_size());
+        o = put(o, " ram="); o = fmt_u(o, FXMODS_RAM_SIZE - fxmods_ram_free()); *o++ = '/'; o = fmt_u(o, FXMODS_RAM_SIZE);
         o = put(o, " fails="); o = fmt_u(o, fxmods_fails);
         for (int i = 0; i < FXH_SLOTS; i++) {
             struct fxmods_info fi;

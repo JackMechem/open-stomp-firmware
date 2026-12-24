@@ -46,7 +46,7 @@ int modfx_sandbox_init(int code_region, int ram_region, uint32_t ram_base, int r
  * From the main loop, with m not in use by the DSP (m->state is MODFX_EMPTY while it loads). */
 int modfx_load(struct modfx *m, const uint8_t *file, uint32_t size, uint8_t *code_at, uint32_t code_room,
                uint8_t *ram_at, uint32_t ram_room);
-uint32_t modfx_ram_need(const struct osfx_header *h);   /* bytes of module RAM it takes */
+uint32_t modfx_ram_need(const struct osfx_header *h);   /* bytes of module RAM it takes (~0: absurd) */
 
 /* Make the effect (its init()): from the main loop. MODFX_READY when it worked. */
 int modfx_start(struct modfx *m, float fs);

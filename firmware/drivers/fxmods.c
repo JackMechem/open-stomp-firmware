@@ -8,13 +8,21 @@
 
 extern uint8_t __modcode_start[], __modcode_end[];         /* app.ld: the ITCM after the app */
 
+/* only the main loop's, and rarely: in flash, as ui.h's UI_COLD (harness/qemu_fxdsp has no such section) */
+#ifdef FXMODS_NO_COLD
+#define COLD
+#else
+#define COLD __attribute__((section(".res.code"), noinline))
+#endif
+
 #define STAGE      FXSTORE_FILE_MAX                        /* (v77: an installed module can be this big) */
 
-/* each slot's module RAM (in FXMODS_RAM_BASE's 4 MB): OD/FX and Mod 32 KB, Reverb 224 KB, Delay 1 MB + 32 KB */
-static const uint32_t ram_off[FXH_SLOTS] = {0x000000u, 0x008000u, 0x010000u, 0x018000u, 0x020000u, 0x028000u,
-                                            0x0A0000u, 0x1A8000u, 0x2B0000u, 0x030000u, 0x068000u};
-static const uint32_t ram_len[FXH_SLOTS] = {0x8000u, 0x8000u, 0x8000u, 0x8000u, 0x8000u, 0x8000u,
-                                            0x108000u, 0x108000u, 0x108000u, 0x38000u, 0x38000u};
+/* The two pools the slots share, first fit: the code pool (ITCM) and, since build 169 (#103), the module RAM (before,
+ * each slot had a fixed part of it). RAM_GAP: left free above each module's RAM, where the next one's stack ends (it
+ * grows down): a small overflow lands there. */
+enum { CODE, RAM, POOLS };
+#define RAM_GAP    1024u
+struct span { uint32_t off, len; };
 
 struct slot {
     struct modfx m;
@@ -26,7 +34,8 @@ struct slot {
     volatile int req_kind;
     volatile uint32_t req;
     uint32_t done;                                         /* the request the main loop carried out last */
-    uint32_t code_off, code_len;                           /* its code, in the pool (len 0: none) */
+    struct span at[POOLS];                                 /* its part of each pool (len 0: none) */
+    uint32_t lack[POOLS];                                  /* no room for it: what it needs of each (else 0) */
     uint32_t loads;
     const struct fxreg *reg;                               /* v77: what it plays (the registry's entry) */
     uint32_t reg_num;                                      /* build 80: which module that was (fxmods_reload): its */
@@ -90,42 +99,58 @@ int fxh_process(int s, float *x, float *y, int n, int on, const float *k, float 
 
 /* ---- the main loop's side ------------------------------------------------------------------------------------ */
 
-/* first fit in the pool, among the other slots' code (8-aligned) */
-static int code_alloc(int s, uint32_t len, uint32_t *off)
+static uint32_t pool_size(int w) { return w == RAM ? FXMODS_RAM_SIZE : (uint32_t)(__modcode_end - __modcode_start); }
+static uint32_t pool_free(int w)
 {
-    uint32_t pool = (uint32_t)(__modcode_end - __modcode_start), at = 0;
-    len = (len + 7u) & ~7u;
+    uint32_t used = 0;
+    for (int i = 0; i < FXH_SLOTS; i++) used += S[i].at[w].len;
+    return pool_size(w) - used;
+}
+/* first fit in pool w, among the other slots' parts (len a multiple of the pool's alignment: so is every offset) */
+static int pool_fit(int s, int w, uint32_t len, uint32_t *off)
+{
+    uint32_t at = 0, size = pool_size(w);
+    if (len > size) return -1;
     for (int moved = 1; moved; ) {                         /* (at only grows: past each block it overlaps) */
         moved = 0;
         for (int i = 0; i < FXH_SLOTS; i++) {
-            if (i == s || !S[i].code_len) continue;
-            uint32_t a = S[i].code_off, e = a + S[i].code_len;
-            if (a < at + len && e > at) { at = (e + 7u) & ~7u; moved = 1; }
+            uint32_t a = S[i].at[w].off, e = a + S[i].at[w].len;
+            if (i != s && a < e && a < at + len && e > at) { at = e; moved = 1; }
         }
     }
-    if (at + len > pool) return -1;
+    if (at + len > size) return -1;
     *off = at;
     return 0;
 }
-
-uint32_t fxmods_code_free(void)
+/* the slot's parts of the pools given back (the DSP doesn't run it: its state isn't FXH_READY) */
+static void release(struct slot *p)
 {
-    uint32_t used = 0;
-    for (int i = 0; i < FXH_SLOTS; i++) used += S[i].code_len;
-    return (uint32_t)(__modcode_end - __modcode_start) - used;
+    p->m.state = MODFX_EMPTY;
+    for (int w = 0; w < POOLS; w++) p->at[w].len = p->lack[w] = 0;
 }
-uint32_t fxmods_code_size(void) { return (uint32_t)(__modcode_end - __modcode_start); }
+/* load it (again) at the next polls */
+static void again(struct slot *p)
+{
+    p->state = FXH_LOADING;                                /* (first: the DSP plays it dry from here) */
+    __asm volatile("dmb" ::: "memory");
+    release(p);
+    p->done = p->req - 1u;
+}
+static int enough(const uint32_t *need) { return need[CODE] <= pool_free(CODE) && need[RAM] <= pool_free(RAM); }
+
+uint32_t fxmods_code_free(void) { return pool_free(CODE); }
+uint32_t fxmods_code_size(void) { return pool_size(CODE); }
+uint32_t fxmods_ram_free(void) { return pool_free(RAM); }
 
 /* load and start what a slot was asked for */
 static void carry_out(int s, uint32_t r, int kind, int32_t type)
 {
     struct slot *p = &S[s];
     int st = FXH_EMPTY, why = FXH_WHY_NONE;
-    p->m.state = MODFX_EMPTY;                              /* (the DSP isn't running it: it asked for this) */
-    p->code_len = 0;
+    release(p);                                            /* (the DSP isn't running it: it asked for this) */
     p->reg = 0;
     if (type >= 0) {
-        uint32_t size = 0, off = 0, fo = 0;
+        uint32_t size = 0, off[POOLS] = {0, 0}, fo = 0;
         const uint8_t *f = 0;
         const struct fxreg *g = fxreg_play(kind, type, &f, &fo);   /* v77: factory (the pack) or installed (flash) */
         st = FXH_FAILED;
@@ -137,15 +162,31 @@ static void carry_out(int s, uint32_t r, int kind, int32_t type)
             p->reg = g; p->reg_num = g->num; p->reg_where = g->where; p->reg_at = g->at;
             if (f) for (uint32_t i = 0; i < size; i++) stage[i] = f[i];
             const struct osfx_header *h = (const struct osfx_header *)stage;
-            if (code_alloc(s, h->code_size, &off)) why = FXH_WHY_ROOM;
-            else {
-                int e = modfx_load(&p->m, stage, size, __modcode_start + off, (h->code_size + 7u) & ~7u,
-                                   (uint8_t *)(FXMODS_RAM_BASE + ram_off[s]), ram_len[s]);
+            uint32_t ram = modfx_ram_need(h), code = h->code_size;   /* (a damaged header's: modfx_load refuses it) */
+            uint32_t need[POOLS] = {code > pool_size(CODE) ? ~0u : (code + 7u) & ~7u,
+                                    ram > FXMODS_RAM_SIZE ? ~0u : ((ram + 63u) & ~63u) + RAM_GAP};
+            /* first, what every slot asked for something else had is given back: a preset's new modules fit wherever its
+             * old ones were (here, not before the file was read: the DSP may have asked for more meanwhile) */
+            for (int i = 0; i < FXH_SLOTS; i++) if (S[i].req != S[i].done) release(&S[i]);
+            if (pool_fit(s, CODE, need[CODE], &off[CODE]) || pool_fit(s, RAM, need[RAM], &off[RAM])) {
+                if (enough(need)) {                        /* room, but in pieces: every slot loads again, packed from
+                                                              the start (this one stays asked for) */
+                    for (int i = 0; i < FXH_SLOTS; i++) {
+                        if (i == s || !S[i].at[CODE].len) continue;
+                        if (S[i].state == FXH_FAILED) release(&S[i]);   /* (it was switched off: stays off) */
+                        else again(&S[i]);
+                    }
+                    return;
+                }
+                why = FXH_WHY_ROOM;
+                for (int w = 0; w < POOLS; w++) p->lack[w] = need[w];   /* (tried again when there is: fxmods_poll) */
+            } else {
+                int e = modfx_load(&p->m, stage, size, __modcode_start + off[CODE], need[CODE],
+                                   (uint8_t *)(FXMODS_RAM_BASE + off[RAM]), need[RAM] - RAM_GAP);
                 if (e == MODFX_E_ROOM) why = FXH_WHY_ROOM;
                 else if (e) why = FXH_WHY_BAD;
                 else {
-                    p->code_off = off;
-                    p->code_len = (h->code_size + 7u) & ~7u;
+                    for (int w = 0; w < POOLS; w++) p->at[w] = (struct span){off[w], need[w]};
                     p->loads++;
                     int w = modfx_start(&p->m, fs_);
                     if (w) why = w;                         /* (MODFX_FAULT .. MODFX_REFUSED = FXH_WHY_*) */
@@ -175,6 +216,12 @@ int fxmods_poll(void)
         carry_out(s, r, kind, type);                       /* (one a pass: each takes a while) */
         return 1;
     }
+    for (int s = 0; s < FXH_SLOTS; s++) {                  /* all done: one that had no room, and now there is */
+        struct slot *p = &S[s];
+        if (p->state != FXH_FAILED || !p->lack[CODE] || !enough(p->lack)) continue;
+        again(p);
+        return 1;
+    }
     return 0;
 }
 
@@ -182,7 +229,7 @@ int fxmods_poll(void)
  * module, or none, or one where there was none, loads again. Build 80: only those; the rest play on (every slot
  * reloaded before: a short silence in each). An install always goes to a new place, so the same id installed again
  * is another module here. The registry was built again: each slot's entry is looked up afresh. */
-void fxmods_reload(void)
+COLD void fxmods_reload(void)
 {
     for (int s = 0; s < FXH_SLOTS; s++) {
         struct slot *p = &S[s];
@@ -201,35 +248,29 @@ void fxmods_reload(void)
     }
 }
 
-uint32_t fxmods_ram_room(int kind)
-{
-    uint32_t m = 0;
-    for (int s = 0; s < FXH_SLOTS; s++) {
-        int k = s < 3 ? 1 : s < 6 ? 5 : s < 9 ? 6 : 7;
-        if (k == kind && ram_len[s] > m) m = ram_len[s];
-    }
-    return m;
-}
+/* the most one module may take (checked when it is installed): so that one can't fill the pool */
+COLD uint32_t fxmods_ram_room(int kind) { return kind == 6 ? 0x108000u : kind == 7 ? 0x80000u : 0x20000u; }
 
 int fxmods_init(void)
 {
     int r = modfx_sandbox_init(7, 15, FXMODS_MPU_BASE, FXMODS_MPU_LOG2, FXMODS_MPU_SRD, 0xC0u);   /* (fxmods.h) */
     for (int s = 0; s < FXH_SLOTS; s++) {
-        S[s].req = S[s].done = 0; S[s].req_type = -1; S[s].state = FXH_EMPTY; S[s].type = -1; S[s].code_len = 0; S[s].reg = 0;
+        S[s].req = S[s].done = 0; S[s].req_type = -1; S[s].state = FXH_EMPTY; S[s].type = -1; S[s].reg = 0;
+        release(&S[s]);
     }
     return r;
 }
 
-void fxmods_slot(int s, struct fxmods_info *o)
+COLD void fxmods_slot(int s, struct fxmods_info *o)
 {
     if (!ok(s)) return;
     o->state = S[s].state; o->type = S[s].type; o->why = S[s].why;
-    o->code = S[s].code_len; o->ram = S[s].m.ram_used; o->loads = S[s].loads;
+    o->code = S[s].at[CODE].len; o->ram = S[s].at[RAM].len ? S[s].m.ram_used : 0; o->ram_at = S[s].at[RAM].off; o->loads = S[s].loads;
     o->pc = S[s].m.pc; o->cfsr = S[s].m.cfsr; o->addr = S[s].m.addr;
     o->name = S[s].reg ? S[s].reg->name : "";
 }
 
-const char *fxmods_why(int why)
+COLD const char *fxmods_why(int why)
 {
     static const char *const t[] = {"", "it crashed", "took too long", "bad output", "refused to start", "not installed",
                                     "no room", "damaged"};

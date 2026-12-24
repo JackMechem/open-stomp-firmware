@@ -246,6 +246,7 @@ int modfx_sandbox_init(int code_reg, int ram_reg, uint32_t ram_base, int ram_log
 
 /* ---- loading ------------------------------------------------------------------------------------------------- */
 #define A64(v) (((v) + 63u) & ~63u)
+#define MAX_PART (1u << 28)                                /* (more: refused before the sum could wrap) */
 
 /* Apply the relocations of one segment (data: bit 31 of each entry set) to its copy at seg: a word pointing into the
  * module's data (bit 30) moves to where its data is now, one pointing into its code to where its code is. (Checked
@@ -263,6 +264,7 @@ static void relocate(uint8_t *seg, int data, const uint8_t *rel, uint32_t nrel, 
 
 uint32_t modfx_ram_need(const struct osfx_header *h)
 {
+    if (h->stack > MAX_PART || h->data_size > MAX_PART || h->bss_size > MAX_PART || h->arena > MAX_PART) return ~0u;
     return A64(A64(h->stack + (uint32_t)sizeof(struct osfx_call)) + h->data_size + h->bss_size) + h->arena;
 }
 

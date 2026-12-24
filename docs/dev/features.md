@@ -435,11 +435,21 @@ costs no code space.
   treatment, and every pedal exercises the loader with the built-ins.
 - **Install is two writes.** The file is written first, then its 64-byte record. The record is the commit. **Why:** a
   power loss mid-install leaves a file with no record, which is simply an empty place.
-- **The sandbox.** A module runs unprivileged on its own stack, with the MPU allowing writes only to its own RAM. A
+- **The sandbox.** A module runs unprivileged on its own stack, with the MPU allowing writes only to the module RAM. A
   fault, running too long (`modfx_tick` from the SAI1 interrupt), or NaN/infinite output ends the call, switches the
   module off and passes its block dry. **Why:** anyone can write and install modules. A bad one must cost its own
   block, never the pedal.
 - **Relocation.** A module is linked at address 0. The loader patches its relocations (`relocate`) for where its code
   and data were placed. **Why:** modules load into whatever room is free in the code pool and module RAM.
+- **Two pools.** The slots share the code pool (the ITCM after the app) and, since build 169, the 4 MB of module RAM:
+  first fit, with 1 KB free above each module's RAM, where the next one's stack would overflow to. Before, each slot
+  had a fixed part of the RAM. **Why:** most of it sat unused while modules that needed a little more than their slot's
+  part were refused ([#103](https://github.com/JackMechem/open-stomp-firmware/issues/103)).
+  - Every slot that is asked for something else gives its parts back before anything loads. **Why:** a preset's new
+    modules must not need room beside its old ones.
+  - If a pool has the room but only in pieces, every slot loads again, packed from the start: a short silence in
+    them, and what rang on is cut. **Why:** what fits must not depend on what was loaded before.
+  - A module that found no room is tried again once there is enough.
+  - A limit per kind (`fxmods_ram_room`), checked at install, keeps one module from filling the pool.
 - **Cost.** A module's header states its cost in instructions per block, which the overload guard uses (see above).
   `tools/osfx.py` measures it.

@@ -235,8 +235,11 @@ effect not in the chain takes no RAM, no code space and no CPU time.
   - The rest (every OD/FX type, Vibrato, Flanger, Phaser, Uni-Vibe, Env Filter, Detune) are mono blocks.
 - **Memory**: the code pool is the ITCM after the firmware (77 KB; all 11 slots at their largest need about 60 KB).
   The modules' RAM is 4 MB of SDRAM from 0x80300000 (MPU region 15), which pushes the looper to 0x80700000.
+  Since build 169 it is a pool too: one module may take up to 128 KB (OD/FX, Mod), 512 KB (Reverb) or 1,056 KB (Delay),
+  all of its memory counted (`tools/osfx.py build` prints it).
 - **When one fails**: the block plays dry and the screen names the effect and why. The `mods` USB command lists
-  each slot's module, its size and how many times it has loaded, plus where a failed one stopped.
+  each slot's module, its size and how many times it has loaded, plus where a failed one stopped, and how much of both
+  pools is in use.
 - **Tested** by `tests/fxdsp_check.py`. It runs the pedal's DSP chain on QEMU's Cortex-M7 twice, with the pedal's
   MPU and interrupt layout: once with every engine a module from the pack, once with them compiled in. The session
   covers every type of every block, On / Off, moving knobs, a free chain's extra instances, a preset change and

@@ -2,8 +2,10 @@
  * the resource area), loaded when a block plays it. This is dsp/fx_host.h's host on the pedal:
  *   - the DSP asks for an engine (fxh_want) and runs it (fxh_process: modfx_process, in the sandbox);
  *   - the main loop (fxmods_poll) loads what was asked: the file out of flash into RAM, its code into the code pool
- *     (the ITCM after the app: app.ld __modcode_start), its RAM in the slot's part of the module RAM, then starts
- *     it (modfx_start: from the main loop, the DSP running meanwhile).
+ *     (the ITCM after the app: app.ld __modcode_start), its RAM into the module RAM, a pool too (build 169), then
+ *     starts it (modfx_start: from the main loop, the DSP running meanwhile). What the slots no longer play is given
+ *     back before anything loads; if a pool has room only in pieces, every slot loads again, packed; one that found
+ *     no room is dry (FXH_WHY_ROOM) and loads by itself once there is.
  * A module that can't be loaded or fails (modfx: a fault, too long, NaN) leaves its block dry: the pedal plays on. */
 #pragma once
 #include <stdint.h>
@@ -15,6 +17,9 @@
 #define FXMODS_MPU_LOG2 23
 #define FXMODS_MPU_SRD  0x87u
 #endif
+#ifndef FXMODS_RAM_SIZE
+#define FXMODS_RAM_SIZE 0x400000u
+#endif
 
 int fxmods_init(void);                                     /* the sandbox (the MPU set up first): 0 if it worked */
 int fxmods_poll(void);                                     /* the main loop: 1 if it loaded something */
@@ -22,12 +27,13 @@ void fxmods_reload(void);                                  /* v77: the modules c
 
 struct fxmods_info {
     int state, type, why;                                  /* fx_host.h FXH_*, FXH_WHY_* */
-    uint32_t code, ram, loads, pc, cfsr, addr;
+    uint32_t code, ram, ram_at, loads, pc, cfsr, addr;     /* (ram_at: where in the module RAM) */
     const char *name;
 };
 void fxmods_slot(int slot, struct fxmods_info *o);
 const char *fxmods_why(int why);
 uint32_t fxmods_code_free(void), fxmods_code_size(void);
+uint32_t fxmods_ram_free(void);                            /* of FXMODS_RAM_SIZE */
 extern volatile uint32_t fxmods_fails;                     /* counts failures (the UI shows the newest) */
 extern volatile float fxmods_bpm;                          /* v77: the tempo the modules get (beats per minute) */
 extern volatile int fxmods_fail_slot;
