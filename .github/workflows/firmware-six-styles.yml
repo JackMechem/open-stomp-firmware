@@ -1,0 +1,29 @@
+name: Firmware (six UI styles)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: firmware
+    steps:
+      - uses: actions/checkout@v5
+      - uses: cachix/install-nix-action@v31
+
+      - name: Build custom UI firmware
+        run: nix develop -c make -j2 CUSTOM_HOME=1 OUT=build-custom build-custom/v7-ui.bin
+
+      - name: Package firmware update
+        run: nix develop -c python3 -I ../tools/mkupdate.py solo build-custom/v7-ui.bin -o build-custom/open-stomp-custom-styles.bin
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: open-stomp-custom-styles
+          path: firmware/build-custom/open-stomp-custom-styles.bin
+          if-no-files-found: error
