@@ -12,6 +12,9 @@
  * Each part is redrawn only when what it shows changes (the strobe while it moves). */
 #include "ui.h"
 #include "lcd.h"
+#ifdef OPENSTOMP_CUSTOM_HOME
+#include "ui_custom_screens.h"
+#endif
 
 #define GREEN   RGB565(70, 210, 110)
 #define YELLOW  RGB565(255, 200, 40)
@@ -211,6 +214,35 @@ void ui_tuner_open(void) { fresh = 1; }
 
 void ui_tuner_draw(const struct ui_tuner *t, uint32_t ms)
 {
+#ifdef OPENSTOMP_CUSTOM_HOME
+    static const char *const note_nm[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+    static const int16_t str_midi[6] = {40, 45, 50, 55, 59, 64}; /* E2, A2, D3, G3, B3, E4 */
+    ui_custom_tuner_t tn;
+    for (unsigned i = 0; i < sizeof(tn); i++) ((uint8_t *)&tn)[i] = 0;
+    tn.valid = t->valid != 0;
+    tn.live = t->live != 0;
+    tn.mute = t->mute != 0;
+    tn.cents = (int16_t)ui_iround(t->cents);
+    tn.hz_x10 = (uint16_t)ui_iround(t->hz * 10.0f);
+    tn.a4_hz = (uint16_t)ui_iround(t->a4);
+    tn.theme_idx = ui_custom_theme_of(ui_theme_now());
+    ui_custom_get_chrome(&tn.is_tiny_stomp, &tn.battery_pct);
+    if (t->valid) {
+        int m = ((int)t->note % 12 + 12) % 12;
+        ui_put(tn.note, note_nm[m]);
+        int best = 0, best_d = 999;
+        for (int s = 0; s < 6; s++) {
+            int d = (int)t->note - (int)str_midi[s];
+            if (d < 0) d = -d;
+            if (d < best_d) { best_d = d; best = s; }
+        }
+        tn.string_idx = (uint8_t)best;
+    }
+    ui_custom_tuner_present(&tn, fresh != 0);
+    fresh = 0;
+    (void)ms;
+    return;
+#endif
     const struct ui_theme *T = ui_theme_now();
     uint32_t th = ui_hash(ui_hash(ui_hash(ui_hash(ui_hash(ui_hash(2166136261u, T->bg), T->panel), T->accent), T->text), T->dim), T->track);
     static uint32_t th_drawn;

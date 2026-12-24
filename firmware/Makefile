@@ -32,6 +32,14 @@ OUT     = build
 
 APPS    = v0-lights v1-display v2-meters v3-passthrough v4-volume v5-drive v6-usb v7-ui
 DRIVERS = $(patsubst drivers/%.c,$(OUT)/drivers/%.o,$(wildcard drivers/*.c)) $(OUT)/drivers/ui.o $(OUT)/drivers/tuner_ui.o
+ifeq ($(CUSTOM_HOME),1)
+CFLAGS  += -DOPENSTOMP_CUSTOM_HOME
+DRIVERS += $(OUT)/drivers/ui_home_custom.o $(OUT)/drivers/ui_home_custom_adapter.o $(OUT)/drivers/ui_custom_screens.o
+UI_CUSTOM_H = ui/ui_home_custom.h ui/ui_custom_screens.h ui/ui_custom_snapshot.inc
+# Literals would land in ITCM (app.ld puts every .rodata there); move them to .res like the rest of the custom UI
+RES_STR = --rename-section .rodata.str1.1=.res.rodata.str1.1,alloc,load,readonly,data,contents \
+          --rename-section .rodata.str1.4=.res.rodata.str1.4,alloc,load,readonly,data,contents
+endif
 COMMON  = apps/common/startup.c apps/common/mini_libc.c
 
 all: $(OUT)/selector.bin $(foreach a,$(APPS),$(OUT)/$(a).bin)
@@ -58,7 +66,20 @@ $(OUT)/drivers/%.o: drivers/%.c $(wildcard drivers/*.h include/*.h)
 	@mkdir -p $(OUT)/drivers
 	$(CC) $(CFLAGS) -c $< -o $@
 
-$(OUT)/drivers/ui.o: ui/ui.c ui/ui.h drivers/lcd.h
+$(OUT)/drivers/ui.o: ui/ui.c ui/ui.h $(UI_CUSTOM_H) drivers/lcd.h
+	@mkdir -p $(OUT)/drivers
+	$(CC) $(CFLAGS) -Iui -c $< -o $@
+
+$(OUT)/drivers/ui_home_custom.o: ui/ui_home_custom.c ui/ui_home_custom.h ui/ui.h drivers/lcd.h
+	@mkdir -p $(OUT)/drivers
+	$(CC) $(CFLAGS) -Iui -c $< -o $@
+
+$(OUT)/drivers/ui_home_custom_adapter.o: ui/ui_home_custom_adapter.c ui/ui_home_custom.h ui/ui.h
+	@mkdir -p $(OUT)/drivers
+	$(CC) $(CFLAGS) -Iui -c $< -o $@
+	$(OBJCOPY) $(RES_STR) $@
+
+$(OUT)/drivers/ui_custom_screens.o: ui/ui_custom_screens.c ui/ui_custom_screens.h ui/ui_home_custom.h ui/ui.h
 	@mkdir -p $(OUT)/drivers
 	$(CC) $(CFLAGS) -Iui -c $< -o $@
 

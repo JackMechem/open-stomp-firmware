@@ -558,6 +558,17 @@ UI_COLD static void command(const char *c)
         o = put(o, "ok perf "); o = perf_state(o);
         goto done;
     }
+    if ((r = word(c, "bright"))) {                         /* bright [0-100]: software RGB565 dimming */
+        float pct;
+        if (*r == ' ' && parse_float(r + 1, &pct)) {
+            if (pct < 0) pct = 0;
+            if (pct > 100) pct = 100;
+            lcd_set_bright((uint8_t)((pct * 255.0f + 50.0f) / 100.0f));
+        }
+        uint32_t cur = ((uint32_t)lcd_get_bright() * 100u + 127u) / 255u;
+        o = put(o, "ok bright "); o = fmt_u(o, cur);
+        goto done;
+    }
     /* v64: screen mirroring (tools/osscreen.py), USB only, read-only. 'fbsum': one checksum per 8-line band (30), so
      * the computer fetches only bands that changed; 'fb <band> <count>': those bands' pixels (RGB565, little-endian,
      * rows top to bottom) in base64, streamed: "fb <band> <count> <base64>". "fbsum off": no framebuffer; "fbsum

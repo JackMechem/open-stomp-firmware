@@ -355,9 +355,30 @@ static void flush_dma(void)
     lcd_st.dma_px += (uint32_t)(h * LCD_W);
 }
 
+static uint8_t lcd_br = 255;
+
+static inline uint16_t dim565(uint16_t c, uint8_t br)
+{
+    uint32_t r = ((c >> 11) & 0x1Fu) * br >> 8;
+    uint32_t g = ((c >> 5)  & 0x3Fu) * br >> 8;
+    uint32_t b = ( c        & 0x1Fu) * br >> 8;
+    return (uint16_t)((r << 11) | (g << 5) | b);
+}
+
+void lcd_set_bright(uint8_t br)
+{
+    if (br == lcd_br) return;
+    while (dma_busy()) { }
+    lcd_br = br;
+    for (int b = 0; b < NBANDS; b++) { dx0[b] = 0; dx1[b] = LCD_W - 1; }
+}
+
+uint8_t lcd_get_bright(void) { return lcd_br; }
+
 static void flush_cpu(void)
 {
     uint32_t t0 = DWT_CYCCNT;
+    uint8_t br = lcd_br;
     for (int b = 0; b < NBANDS; ) {
         if (dx0[b] > dx1[b]) { b++; continue; }
         int e = b, x0 = dx0[b], x1 = dx1[b];             /* neighbouring changed bands: one window */
@@ -370,7 +391,11 @@ static void flush_cpu(void)
         window(x0, y0, w, h);
         for (int r = 0; r < h; r++) {
             const volatile uint16_t *p = FB + (y0 + r) * LCD_W + x0;
-            for (int i = 0; i < w; i++) LCD_DATA16 = p[i];
+            if (br == 255) {
+                for (int i = 0; i < w; i++) LCD_DATA16 = p[i];
+            } else {
+                for (int i = 0; i < w; i++) LCD_DATA16 = dim565(p[i], br);
+            }
         }
         for (int k = b; k <= e; k++) { dx0[k] = LCD_W; dx1[k] = -1; }
         lcd_st.cpu_px += (uint32_t)(w * h);
@@ -383,7 +408,7 @@ static void flush_cpu(void)
 void lcd_flush(void)
 {
     if (!fbm) return;
-    if (dma_ok && dma_on) flush_dma();
+    if (dma_ok && dma_on && lcd_br == 255) flush_dma();
     else flush_cpu();
 }
 
