@@ -815,7 +815,7 @@ UI_CUSTOM_FN int draw_dsp_text(uint16_t *fb, int x, uint8_t load, const ui_custo
     return dx + dw + pw;
 }
 
-static __attribute__((noinline)) const ui_custom_theme_t *stock_auto_theme(void)
+UI_CUSTOM_COLD static const ui_custom_theme_t *stock_auto_theme(void)
 {
     static ui_custom_theme_t palette;
     const struct ui_theme *t = ui_theme_now();
@@ -1181,7 +1181,7 @@ __attribute__((noinline)) void fb_rframe_aa(uint16_t *fb, int x, int y, int w, i
     fb_rbox_aa(fb, x + t, y + t, w - 2 * t, h - 2 * t, (r > t ? r - t : 0), fill);
 }
 
-static void draw_perf_gear_btn(uint16_t *fb, int gx, int gy, bool gfoc, const ui_custom_theme_t *t)
+UI_CUSTOM_COLD static void draw_perf_gear_btn(uint16_t *fb, int gx, int gy, bool gfoc, const ui_custom_theme_t *t)
 {
     static const uint16_t ic14_g[14] = {
         0x0180, 0x0180, 0x13C8, 0x1FF8, 0x0E70, 0x0C30, 0x381C,
