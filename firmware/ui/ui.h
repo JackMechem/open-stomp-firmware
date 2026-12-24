@@ -294,8 +294,10 @@ struct ui_presets {
 };
 void ui_set_presets(const struct ui_presets *p);
 #ifdef OPENSTOMP_CUSTOM_HOME
-int ui_home_save_chord_ok(void);  /* the custom UI only: quick save (its dialog is drawn there), a double press = Home */
-void ui_qsave_open(void);
+int ui_naming(void);             /* a preset's name is being typed */
+int ui_quick_save(void);         /* the custom UI only: save to the preset in use, nothing asked; 0: not possible here */
+int ui_hold_is_back(void);       /* a hold of the knob here is one step back (held on: Home) */
+void ui_hold_progress(int pct, const char *label);   /* 0..100 % of a hold's wait, on a strip at the bottom; 0: none */
 int ui_at_perf_home(void);
 void ui_go_home(void);
 #endif

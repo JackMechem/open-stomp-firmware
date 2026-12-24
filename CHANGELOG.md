@@ -10,6 +10,19 @@ New features come out first in betas: pre-releases like `1.1.0-beta.1`, for tryi
 
 ## [Unreleased]
 
+### Changed (the six-style UI, `CUSTOM_HOME=1`)
+
+- **Hold gestures**: HOME held half a second goes Home from any screen (a tap: one step back, as before); SAVE held
+  saves to the preset in use, a tap asks (Save, Save as..., Cancel). On the Tiny Stomp the knob held goes back, held on
+  goes Home, and with the knob held the right footswitch saves. A strip shows how long is left. They replace the double
+  press and the quick save's button chord. Holding the knob on Home opens the menu.
+- **Brutal, Soft and Glass** share one new Home: larger preset name, readable scenes and footswitches.
+- **Preset Name Size, Edited Mark and Footswitch Bar** work in every style.
+- **Pages**: every EQ band can be chosen and says what it changes, graphic EQs are sliders, the cab's curve follows its
+  cuts, the looper, the drums and the mixer have pages with all their controls and real values, Settings show each row's
+  help. A footswitch asks before it leaves a page's unsaved edits.
+- **Colours**: 8 palettes with more contrast instead of 28; an old choice becomes the nearest one.
+
 ## [1.2.1] - 2026-12-17
 
 Build 161: 1.2.1-beta.1 as a stable release. Use it with Open Stomp Manager 0.13.1 (it doesn't show the new

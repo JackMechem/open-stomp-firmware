@@ -1,12 +1,8 @@
-/* Custom pixel-crisp RGB565 renderer for all remaining screens (320x240), matching the exact
- * geometry, colours and layout of the 6 reference screens:
- *   1. Block Edit (NAM Amp 2x3 grid / IR Cab filter curve + 2x2 grid / generic blocks)
- *   2. Parametric EQ (frequency response curve + 4 band pills + 3 FREQ/GAIN/Q cards with bipolar bar)
- *   3. Chromatic Tuner (6x note + 21-segment cents meter + 6 string pills)
- *   4. Looper & Drums (looper card with progress/playhead + UNDO/REDO/CLEAR + drum 4-beat card)
- *   5. Mixer & Audio I/O (28-segment L/R VU meters with peak hold + 2x2 channel cards)
- *   6. Preset & Settings (4-tab pill row + 6 rows + 2px right scrollbar)
- * Plus Preset Load/Save lists, Name page and Splash in the same pixel-crisp style. */
+/* The custom UI's screens other than Home and the chain (320x240), from a snapshot of ui.c's state:
+ *   - a page (a block, the looper, the drums, the mixer): a panel when it has one, then its controls as cards
+ *     (2 x 2; 3 x 2 without a panel and with more than 4);
+ *   - an EQ: the response, its bands and the band's controls, or a graphic EQ's sliders;
+ *   - rows (Settings, lists, pickers), the name page, the tuner, the splash. */
 #pragma once
 
 #include <stdbool.h>
@@ -16,26 +12,26 @@
 #define UI_SCR_MAX_PARAMS 6     /* 2x3 grid per page on Block Edit */
 #define UI_SCR_MAX_ROWS   6     /* 6 rows visible on Settings / Lists / Pickers */
 #define UI_SCR_EQ_PTS     152   /* EQ response curve samples across 308 px (step 2 px) */
-#define UI_SCR_EQ_BANDS   4
+#define UI_SCR_EQ_BANDS   10    /* (graphic; the parametric one has 7) */
 #define UI_SCR_NAME_LEN   23    /* presets.h PRESET_NAME - 1 */
 
 enum ui_scr_kind {
     UI_SCR_NONE = 0,
-    UI_SCR_BLOCK,       /* Screen 1: Amp / Generic 2x3 grid, or IR Cab curve + 2x2 grid */
-    UI_SCR_EQ,          /* Screen 2: Parametric EQ curve + 4 band pills + 3 cards */
-    UI_SCR_LOOPER_DRUM, /* Screen 4: Looper + Drum Machine */
-    UI_SCR_MIXER,       /* Screen 5: Stereo L/R 28-seg VU + 2x2 channel cards */
+    UI_SCR_BLOCK,       /* a page: a panel (enum ui_scr_panel), cards */
+    UI_SCR_EQ,          /* an EQ with a response curve */
     UI_SCR_SETTINGS,    /* Screen 6: 4 tabs + 6 rows + 2px scrollbar */
     UI_SCR_LIST,        /* Preset Load / Save list (6 crisp rows) */
     UI_SCR_PICK,        /* Picker list (6 crisp rows) */
     UI_SCR_NAME_PAGE    /* Preset Name editor */
 };
 
+enum ui_scr_panel { UI_SCR_P_NONE, UI_SCR_P_CAB, UI_SCR_P_LOOPER, UI_SCR_P_DRUMS, UI_SCR_P_MIXER };
+
 typedef struct {
-    char label[16];
-    char value[16];
-    char badge[6];      /* optional amber badge ("EXP", "SC", etc.) */
+    char label[18];
+    char value[20];
     uint8_t pct;        /* 0..100 */
+    bool bar;           /* a slider: its bar shows */
     bool selected;
     bool editing;
     bool readonly;
@@ -51,7 +47,7 @@ typedef struct {
     bool editing;
     bool current;       /* active preset / active picker choice */
     bool dimmed;
-    bool is_remove;
+    bool head;          /* a heading */
 } ui_scr_row_t;
 
 typedef struct {
@@ -80,65 +76,46 @@ typedef struct {
     uint16_t cat_bg;
     bool has_on;
     bool block_active;
-    bool is_cab_mode;           /* Screen 1: true = IR Cab curve + 2x2, false = 2x3 grid */
-    bool has_amp_cab_toggle;    /* Screen 1: show AMP|CAB pill */
-    char amp_cab_label[10];     /* "AMP|CAB" or "CAB|AMP" */
-    bool has_model_row;         /* Screen 1: prominent type/model selector row below top bar */
-    char model_lbl[12];         /* e.g. "TYPE", "MODEL", "IR" */
-    char model_val[28];         /* e.g. "RED COMP", "JCM800" */
+    uint8_t panel;              /* enum ui_scr_panel */
+    bool has_model_row;         /* the type / model on a row of its own */
+    char model_lbl[12];         /* "TYPE", "MODEL", "IR" */
+    char model_val[28];
 
-    /* Screen 1: Block Edit params (up to 6 visible per page) */
-    ui_scr_param_t params[UI_SCR_MAX_PARAMS];
+    ui_scr_param_t params[UI_SCR_MAX_PARAMS];   /* the cards of this page of them (an EQ's: the band's) */
     uint8_t nparams;
-    uint8_t param_page;
-    uint8_t param_pages;
-    uint16_t lcut_hz;
-    uint8_t hcut_khz_x10;       /* e.g. 65 = 6.5 kHz */
+    bool wide;                  /* 2 x 2 (else 3 x 2) */
 
-    /* Screen 2: Parametric EQ */
-    int16_t eq_curve_y[UI_SCR_EQ_PTS]; /* pixel Y in [32..120], mid = 76 */
-    uint8_t eq_band_x[UI_SCR_EQ_BANDS];
-    int16_t eq_band_y[UI_SCR_EQ_BANDS];
-    char eq_band_tags[UI_SCR_EQ_BANDS][10];
-    uint8_t eq_band;            /* 0..3 */
-    uint8_t eq_param_sel;       /* 0: FREQ, 1: GAIN, 2: Q, 0xFF: none */
-    char eq_vals[3][10];        /* formatted FREQ, GAIN, Q */
-    uint8_t eq_pcts[3];         /* 0..100; GAIN maps 0..100 around 50 = 0 dB */
-    int8_t eq_gain_norm;        /* -100..+100 for bipolar bar */
+    /* a cab: its cuts */
+    int16_t cut_x[2];           /* 0..288, log frequency; -1: off */
+    char cut_txt[2][10];
 
-    /* Screen 4: Looper & Drums */
+    /* an EQ */
+    ui_scr_param_t hdr[3];      /* its Type, Preset, Level */
+    uint8_t nhdr;
+    bool eq_graphic;
+    uint8_t eq_n, eq_band;      /* its bands, the one shown */
+    bool eq_in;                 /* the knob is on that band */
+    int16_t eq_curve_y[UI_SCR_EQ_PTS];
+    int16_t eq_x[UI_SCR_EQ_BANDS];
+    char eq_tag[UI_SCR_EQ_BANDS][8];
+    char eq_val[UI_SCR_EQ_BANDS][8];   /* graphic: its dB */
+    uint8_t eq_pct[UI_SCR_EQ_BANDS];
+
+    /* the looper, the drums */
     uint8_t lp_state;           /* 0 empty, 1 rec, 2 play, 3 dub, 4 stopped, 5 armed */
-    bool lp_post;               /* POST vs PRE */
-    uint16_t lp_cur_tenths;
-    uint16_t lp_max_secs;
-    uint8_t lp_pos_pct;         /* 0..100 */
-    uint8_t lp_lvl_pct;         /* 0..100 */
-    uint8_t lp_layers;
+    uint8_t lp_pos;             /* 0..255 */
+    uint16_t lp_tenths, lp_max;
+    uint16_t lp_gen;            /* (the waveform changed) */
+    const uint8_t *lp_peak;
+    uint16_t lp_npeak;
     bool dr_run;
-    uint8_t dr_pat_idx;         /* 1..15 */
-    uint8_t dr_pat_total;
-    char dr_pat_name[18];
-    uint8_t dr_beat;            /* 0..3 */
-    uint8_t dr_vol_pct;         /* 0..100 */
-    bool is_drums_page;
-    bool ld_editing;
-    uint8_t ld_focus;           /* 0:none, 1:lp_on, 2:lp_lvl, 3:lp_pos, 4:lp_extra, 5:dr_on, 6:dr_pat, 7:dr_bpm, 8:dr_vol, 9:dr_extra */
-    char ld_extra_lbl[18];
-    char ld_extra_val[14];
+    uint8_t dr_beat, dr_beats;
+    char dr_name[20];
 
-    /* Screen 5: Mixer & Audio I/O */
-    bool mix_stereo;
-    bool mix_usb_wet;
-    uint8_t mix_vu_l;           /* 0..28 segments */
-    uint8_t mix_vu_r;           /* 0..28 segments */
-    uint8_t mix_pk_l;           /* 0..27 */
-    uint8_t mix_pk_r;           /* 0..27 */
+    /* the mixer's meters (out, USB): 0..28 lit, the peak */
+    uint8_t mtr[2], mtr_pk[2];
 
     /* Screen 6 / Lists / Pickers */
-    char tabs[4][10];
-    uint8_t ntabs;
-    uint8_t active_tab;
-    bool show_save_pill;
     ui_scr_row_t rows[UI_SCR_MAX_ROWS];
     uint8_t nrows;
     uint16_t sel_row;
@@ -151,9 +128,12 @@ typedef struct {
     uint8_t nm_len;
 
     /* Bottom Hint & Transient Popup */
-    char hint[56];
-    char popup_text[40];
+    char hint[72];
+
+    char popup_text[48];
     uint8_t popup_level;
+    uint8_t hold_pct;
+    char hold_label[20];
 } ui_scr_t;
 
 typedef struct {
@@ -216,9 +196,11 @@ int fb_aa_vcenter_y(int by, int bh, const struct lcd_font *f);
 void fb_draw_icon8(uint16_t *fb, int x, int y, const uint8_t rows[8], uint16_t c);
 void fb_draw_battery_big(uint16_t *fb, int x, int y, int8_t pct, bool chg, const ui_custom_theme_t *t);
 void fb_scanlines(uint16_t *fb);
+void fb_draw_rle_aa(uint16_t *fb, int x, int y, const char *s, uint16_t fg, const struct lcd_font *f, int max_px);
 void fb_dim_screen(uint16_t *fb, bool is_light);
 void draw_top_bar_frame(uint16_t *fb, const ui_custom_theme_t *t);
 void draw_bottom_hint(uint16_t *fb, const ui_custom_theme_t *t, const char *txt);
+uint16_t ink_on(const ui_custom_theme_t *t);
 int draw_dsp_text(uint16_t *fb, int x, uint8_t load, const ui_custom_theme_t *t, bool center);
 uint16_t dsp_load_color(uint8_t load, const ui_custom_theme_t *t);
 uint16_t *ui_custom_framebuffer(void);

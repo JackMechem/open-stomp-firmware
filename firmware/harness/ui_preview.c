@@ -685,15 +685,14 @@ int main(int argc, char **argv)
     }
 #ifdef OPENSTOMP_CUSTOM_HOME
     {
-        static const struct { int idx; int style; const char *pfx; } modes[4] = {
+        static const struct { int idx; int style; const char *pfx; } modes[3] = {
             {UI_CTHEME_OBSIDIAN_CYAN, UI_CSTYLE_AEON,   "dark"},
             {UI_CTHEME_DAYLIGHT_PURE, UI_CSTYLE_AEON,   "light"},
-            {UI_CTHEME_COZY_CRT,      UI_CSTYLE_GHIBLI, "ghibli"},
-            {UI_CTHEME_DMG_OLIVE,     UI_CSTYLE_GHIBLI, "ghibli-dmg"}
+            {UI_CTHEME_COZY_CRT,      UI_CSTYLE_GHIBLI, "ghibli"}
         };
         static const struct ui_chain fixed = {0, 0, 0, 0, 0, -1, 0};
         pnames[3] = "Heaven's Drive"; pgen++;
-        for (int m = 0; m < 4; m++) {
+        for (int m = 0; m < 3; m++) {
             char nm[48];
             ui_custom_force_theme(modes[m].idx);
             ui_custom_force_style(modes[m].style);

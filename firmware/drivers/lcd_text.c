@@ -1,7 +1,9 @@
 /* Anti-aliased text on the LCD primitives (lcd_window / lcd_put), shared with the desktop preview. */
 #include "lcd.h"
 #ifdef __arm__
-#define FONT_PX __attribute__((section(".res.font")))   /* v48: in flash, not ITCM (app.ld) */
+#define FONT_S2(n) ".res.font." #n                          /* (a section each: the linker drops a font nothing uses) */
+#define FONT_S1(n) FONT_S2(n)
+#define FONT_PX __attribute__((section(FONT_S1(__LINE__))))   /* v48: in flash, not ITCM (app.ld) */
 #endif
 #include "font_data.h"
 
