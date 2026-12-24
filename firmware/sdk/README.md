@@ -72,7 +72,7 @@ Knobs go by name, ignoring case and spaces. Percent knobs take `30%` or `0.3`; l
 
 - **Knobs.** Declare them in the order the pedal shows them, up to 8. Each has a name, range, default and unit, a
   taper, and optionally `os::Glide::None` (a time knob the effect glides itself). For a switch, give a list of
-  labels instead.
+  labels instead (at most 32 labels per effect, over all its list knobs).
   - A knob reads as a float: the value glided once per block toward where the knob is.
   - `ramp(knob)` slides from the last block's value to this one's across the samples, for gains that must not
     step.
