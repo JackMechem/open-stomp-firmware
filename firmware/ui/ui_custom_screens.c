@@ -233,6 +233,11 @@ UI_CUSTOM_COLD static void draw_looper_panel(uint16_t *fb, const ui_scr_t *s, in
     /* the loop's waveform, where it plays */
     const int x0 = 16, w = 288, my = y + (h + 26) / 2, amp = (h - 34) / 2;
     int at = x0 + w * s->lp_pos / 255;
+    if (!st) {                                             /* empty: how to begin */
+        fb_draw_aa_centered(fb, UI_CUSTOM_W / 2, my - font_small.height / 2,
+                            s->lp_fs[0] ? s->lp_fs : "TURN IT ON TO USE THE FOOTSWITCHES", t->text, &font_small);
+        return;
+    }
     fb_hline(fb, x0, my, w, t->dim);
     if (st && s->lp_peak && s->lp_npeak)
         for (int i = 0; i < w; i += 2) {

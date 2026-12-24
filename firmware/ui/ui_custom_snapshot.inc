@@ -59,6 +59,19 @@ UI_COLD static void cs_fill_chrome(ui_scr_t *s)
     cs_copy_up(s->hold_label, (int)sizeof(s->hold_label), ui_custom_hold_label());
 }
 
+UI_COLD static int cs_same(const char *a, const char *b)
+{
+    while (*a && *a == *b) { a++; b++; }
+    return *a == *b;
+}
+/* a row's own help instead of the knob's hint */
+UI_COLD static void cs_help(ui_scr_t *s, const char *h)
+{
+    int i = 0;
+    for (; h[i] && i < (int)sizeof(s->hint) - 1; i++) s->hint[i] = h[i];
+    s->hint[i] = 0;
+}
+
 /* what the knob does here, for the bottom bar: turning; pressing (press); going back */
 UI_COLD static void cs_hint(ui_scr_t *s, const char *press, bool edit)
 {
@@ -218,6 +231,7 @@ UI_COLD static void cs_fill_block(ui_scr_t *s)
         d->selected = s->rm_sel;
         d->is_remove = d->valid = true;
     }
+    if (pages > 1 && cs_same(s->top_sub, s->top_pill)) s->top_sub[0] = 0;   /* (LOOPER 1/3) */
     if (pages > 1) {                                       /* which of them, after the name */
         char *o = s->top_sub;
         int k = 0;
@@ -229,16 +243,15 @@ UI_COLD static void cs_fill_block(ui_scr_t *s)
         *o++ = '/';
         put_u(o, (uint32_t)pages);
     }
-    if (s->on_sel && s->panel >= UI_SCR_P_LOOPER) verb = s->block_active ? "STOP" : "START";
+    if (s->on_sel && s->panel >= UI_SCR_P_LOOPER) verb = s->panel == UI_SCR_P_LOOPER ? (s->block_active ? "TURN OFF" : "TURN ON")
+                                                             : s->block_active ? "STOP" : "START";
+    if (s->panel == UI_SCR_P_LOOPER && s->block_active) {  /* (Looper mode: the footswitches are its) */
+        char l[48];
+        put(put(put(put(l, "FS1: "), loop_label(0)), "    FS2: "), loop_label(1));
+        cs_copy_up(s->lp_fs, (int)sizeof(s->lp_fs), l);
+        if (LPU.state && !editing) { cs_help(s, s->lp_fs); return; }
+    }
     cs_hint(s, verb, editing != 0);
-}
-
-/* a row's own help instead of the knob's hint */
-UI_COLD static void cs_help(ui_scr_t *s, const char *h)
-{
-    int i = 0;
-    for (; h[i] && i < (int)sizeof(s->hint) - 1; i++) s->hint[i] = h[i];
-    s->hint[i] = 0;
 }
 
 UI_COLD static void cs_fill_settings(ui_scr_t *s)

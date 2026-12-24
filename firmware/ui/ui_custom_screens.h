@@ -108,6 +108,7 @@ typedef struct {
     uint16_t lp_gen;            /* (the waveform changed) */
     const uint8_t *lp_peak;
     uint16_t lp_npeak;
+    char lp_fs[48];             /* what the footswitches do in Looper mode; empty: another mode */
     bool dr_run;
     uint8_t dr_beat, dr_beats;
     char dr_name[20];
