@@ -79,6 +79,7 @@ Not a stable release yet: these changes are in 1.2.2-beta.3 (build 171). The ear
   how long is left.
 - **Unsaved edits**: a preset footswitch pressed away from Home asks for a second press. **Compare with saved** plays the
   saved preset and goes back to your changes; **Discard changes** drops them.
+- **Volume**: turning the volume knob shows its level.
 - **Live view** (Home View): the preset's name, the scene and the footswitches, large.
 - **Scene names**: a name from a list for each scene, kept in the preset.
 - **Split**: the knob goes through both rows from the chain itself, with a "+" at the end of each.

@@ -3887,12 +3887,15 @@ static void volume_poll(void)
 {
     int k = adc_read(vol_ch) >> 4;
     if (k >= 0 && (k - IN.vol_kv > 2 || IN.vol_kv - k > 2 || k == 0 || k == 255)) {
+#ifdef OPENSTOMP_CUSTOM_HOME
         int prev_k = IN.vol_kv;
+#endif
         IN.vol_kv = k;
         int set = (IN.vol_kv + 1) * 100 / 255;
         if (set > 100) set = 100;
         level = volume_curve[set];
-        if (prev_k >= 0 && k != prev_k) {
+#ifdef OPENSTOMP_CUSTOM_HOME
+        if (prev_k >= 0 && k != prev_k) {                  /* the volume in the message strip, as it turns */
             int prev_set = (prev_k + 1) * 100 / 255;
             if (prev_set > 100) prev_set = 100;
             if (set != prev_set) {
@@ -3901,6 +3904,7 @@ static void volume_poll(void)
                 ui_message("Volume ", buf);
             }
         }
+#endif
     }
 }
 static void footswitch_poll(uint32_t ms)                    /* the footswitches, and their lights */
