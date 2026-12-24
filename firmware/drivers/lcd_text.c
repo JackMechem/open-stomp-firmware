@@ -50,7 +50,63 @@ int lcd_text_width(const char *s, const struct lcd_font *f)
     return w;
 }
 
-#ifndef OPENSTOMP_CUSTOM_HOME                               /* (the custom UI draws text itself: fb_draw_aa_max) */
+/* the 16 colours of text, by coverage */
+static void text_pal(uint16_t *pal, uint16_t fg, uint16_t bg)
+{
+    int fr = fg >> 11, fgc = (fg >> 5) & 63, fb = fg & 31, br = bg >> 11, bgc = (bg >> 5) & 63, bb = bg & 31;
+    for (int a = 0; a < 16; a++)
+        pal[a] = (uint16_t)(((br + (fr - br) * a / 15) << 11) | ((bgc + (fgc - bgc) * a / 15) << 5) | (bb + (fb - bb) * a / 15));
+}
+#ifdef OPENSTOMP_CUSTOM_HOME
+/* The fonts, unpacked before the first text (~30 ms). */
+uint8_t font_ready;
+#ifdef FONT_PX
+#include "unlz.h"
+void font_load(void)
+{
+    if (!res_ok() || unlz(font_z, sizeof font_z, font_ram, FONT_RAM) != FONT_RAM)
+        for (int i = 0; i < FONT_RAM; i++) font_ram[i] = 0;   /* (the resource area is another build's: main says so) */
+    font_ready = 1;
+}
+#else
+void font_load(void) { font_ready = 1; }
+#endif
+/* They are stored column by column: the text's coverage first, then its pixels row by row. */
+#define TEXT_H 128                             /* (the highest font: font_note, 121) */
+#ifdef __arm__
+__attribute__((section(".sdram"), aligned(8)))
+#endif
+static uint8_t text_cov[LCD_W * TEXT_H];
+int lcd_text_aa(int x, int y, const char *s, uint16_t fg, uint16_t bg, const struct lcd_font *f)
+{
+    int w = lcd_text_width(s, f), h = f->height;
+    int end = x + w, pen = x < 0 ? x : 0;      /* pen: the text's start relative to the clipped window */
+    if (x < 0) { w += x; x = 0; }              /* (text starting off-screen is clipped, not shifted) */
+    if (x + w > LCD_W) w = LCD_W - x;
+    if (y < 0 || y + h > LCD_H || w <= 0 || h > TEXT_H) return end;
+    uint16_t pal[16];
+    text_pal(pal, fg, bg);
+    for (int i = 0; i < w * h; i++) text_cov[i] = 0;
+    for (; *s && pen < w; s++) {
+        const struct lcd_glyph *g = glyph(f, *s);
+        const uint8_t *q = font_glyph(f, g);
+        for (int gx = 0, k = 0; gx < g->w; gx++) {
+            int px = pen + g->x0 + gx;
+            for (int gy = 0; gy < g->h; gy++, k++) {
+                int a = q[k >> 1] >> ((k & 1) * 4) & 15, row = gy + g->y0;
+                if (!a || px < 0 || px >= w || row < 0 || row >= h) continue;
+                uint8_t *c = &text_cov[row * w + px];
+                int t = *c + a;
+                *c = (uint8_t)(t > 15 ? 15 : t);
+            }
+        }
+        pen += g->adv;
+    }
+    lcd_window(x, y, w, h);
+    for (int i = 0; i < w * h; i++) lcd_put(pal[text_cov[i]]);
+    return end;
+}
+#else
 /* a run-length coded glyph (tools/mkfont.py), read pixel by pixel in row order */
 struct rl { const uint8_t *p; uint16_t done; uint8_t n, v; };
 static inline int rl_get(struct rl *r)
@@ -74,9 +130,7 @@ int lcd_text_aa(int x, int y, const char *s, uint16_t fg, uint16_t bg, const str
     if (x + w > LCD_W) w = LCD_W - x;
     if (y < 0 || y + h > LCD_H || w <= 0) return end;
     uint16_t pal[16];                          /* coverage 0..15 -> colour */
-    int fr = fg >> 11, fgc = (fg >> 5) & 63, fb = fg & 31, br = bg >> 11, bgc = (bg >> 5) & 63, bb = bg & 31;
-    for (int a = 0; a < 16; a++)
-        pal[a] = (uint16_t)(((br + (fr - br) * a / 15) << 11) | ((bgc + (fgc - bgc) * a / 15) << 5) | (bb + (fb - bb) * a / 15));
+    text_pal(pal, fg, bg);
     lcd_window(x, y, w, h);
     uint8_t cov[LCD_W];
     struct rl rs[RL_MAX];

@@ -210,11 +210,9 @@ static void draw_chips(const struct ui_tuner *t)           /* build 104: Output,
     }
 }
 
-void ui_tuner_open(void) { fresh = 1; }
-
-void ui_tuner_draw(const struct ui_tuner *t, uint32_t ms)
-{
 #ifdef OPENSTOMP_CUSTOM_HOME
+UI_COLD static void draw_new(const struct ui_tuner *t)     /* the new UI's */
+{
     static const char *const note_nm[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
     static const int16_t str_midi[6] = {40, 45, 50, 55, 59, 64}; /* E2, A2, D3, G3, B3, E4 */
     ui_custom_tuner_t tn;
@@ -240,8 +238,14 @@ void ui_tuner_draw(const struct ui_tuner *t, uint32_t ms)
     }
     ui_custom_tuner_present(&tn, fresh != 0);
     fresh = 0;
-    (void)ms;
-    return;
+}
+#endif
+void ui_tuner_open(void) { fresh = 1; }
+
+void ui_tuner_draw(const struct ui_tuner *t, uint32_t ms)
+{
+#ifdef OPENSTOMP_CUSTOM_HOME
+    if (UI_NEW) { draw_new(t); return; }
 #endif
     const struct ui_theme *T = ui_theme_now();
     uint32_t th = ui_hash(ui_hash(ui_hash(ui_hash(ui_hash(ui_hash(2166136261u, T->bg), T->panel), T->accent), T->text), T->dim), T->track);

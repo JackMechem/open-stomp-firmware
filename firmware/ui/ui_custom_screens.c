@@ -26,10 +26,10 @@ UI_CUSTOM_COLD static void fb_draw_pill_hl(uint16_t *fb, int x, int y, int w, in
 {
     uint8_t sty = ui_custom_get_style();
     s = ui_case(s);
-    int r = (sty == UI_CSTYLE_BRUTAL) ? 0 : (sty == UI_CSTYLE_SOFT || sty == UI_CSTYLE_GLASS) ? (h / 2) : (sty == UI_CSTYLE_STOCK ? 5 : 3);
+    int r = (sty == UI_CSTYLE_BRUTAL) ? 0 : (sty == UI_CSTYLE_SOFT || sty == UI_CSTYLE_GLASS) ? (h / 2) : 3;
     if (hl || edge != fill)
         fb_card_box(fb, x, y, w, h, r, fill, edge, hl ? 2 : 1);
-    else if (sty == UI_CSTYLE_STOCK || sty == UI_CSTYLE_SOFT)
+    else if (sty == UI_CSTYLE_SOFT)
         fb_rbox_aa(fb, x, y, w, h, r, fill);
     else if (sty == UI_CSTYLE_GLASS)
         fb_glass_panel(fb, x, y, w, h, r, fill, 235, true, false, fill);
@@ -83,7 +83,7 @@ UI_CUSTOM_COLD static void draw_bar_pct(uint16_t *fb, int x, int y, int w, int h
     int r = (sty == UI_CSTYLE_SOFT || sty == UI_CSTYLE_GLASS) ? (h / 2) : 2;
     int fw = (w * p + 50) / 100;
     if (p > 0 && fw < 2) fw = 2;
-    if (sty == UI_CSTYLE_STOCK || sty == UI_CSTYLE_SOFT || sty == UI_CSTYLE_GLASS) {
+    if (sty == UI_CSTYLE_SOFT || sty == UI_CSTYLE_GLASS) {
         fb_rbox_aa(fb, x, y, w, h, r, bg);
         if (fw > 0) {
             fb_rbox_aa(fb, x, y, fw, h, r, fg);
@@ -130,8 +130,8 @@ UI_CUSTOM_FN static void draw_top_bar(uint16_t *fb, const ui_scr_t *s, const ui_
     int pw = fb_measure_aa(pill_txt, &font_small) + 12;
     if (pw < 26) pw = 26;
     uint8_t sty = ui_custom_get_style();
-    int pr = (sty == UI_CSTYLE_BRUTAL) ? 0 : (sty == UI_CSTYLE_SOFT || sty == UI_CSTYLE_GLASS) ? 9 : (sty == UI_CSTYLE_STOCK ? 5 : 3);
-    if (sty == UI_CSTYLE_STOCK || sty == UI_CSTYLE_SOFT)
+    int pr = (sty == UI_CSTYLE_BRUTAL) ? 0 : (sty == UI_CSTYLE_SOFT || sty == UI_CSTYLE_GLASS) ? 9 : 3;
+    if (sty == UI_CSTYLE_SOFT)
         fb_rbox_aa(fb, px, 5, pw, 19, pr, pill_col);
     else if (sty == UI_CSTYLE_GLASS)
         fb_glass_panel(fb, px, 5, pw, 19, pr, pill_col, 240, true, false, pill_col);

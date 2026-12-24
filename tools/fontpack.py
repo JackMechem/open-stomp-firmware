@@ -1,23 +1,21 @@
 #!/usr/bin/env python3
-"""Pack the pedal's fonts tighter for the custom UI (CUSTOM_HOME=1): firmware/drivers/font_data.h -> OUT.
+"""Pack the pedal's fonts tighter for the build with both UIs (CUSTOM_HOME=1): firmware/drivers/font_data.h -> OUT.
 
     python3 -I tools/fontpack.py firmware/drivers/font_data.h OUT/font_packed.h      (run by make)
 
-Lossless: the same 4-bit coverage, in about 60 % of the size. Per glyph, its pixels column by column (long vertical
-strokes make long runs) as tokens: a coverage 1..14 is one pixel; 0 and 15 are followed by a run length - 1 (0..15).
-The tokens are Huffman coded, least significant bit first, with one code for coverages, one for the runs of 0 and one
-for the runs of 15, shared by the fonts. font_huff[code][next 7 bits] = code length << 4 | token. The decoder is
-fb_draw_aa_max (firmware/ui/ui_home_custom.c); every glyph is decoded and compared here before the file is written.
+Lossless: the same 4-bit coverage, each glyph column by column, two pixels a byte (the first in the low half). In the
+firmware all of it is one LZMA stream (font_z) in the resource area, less than half of font_data.h's size, unpacked
+into font_ram (SDRAM) before the first text (lcd_text.c font_load); elsewhere (the preview, the browser demo) font_ram
+is the data itself.
 """
-import heapq
+import lzma
 import re
 import sys
-from collections import Counter
 from pathlib import Path
 
 FONTS = ("font_note", "font_huge", "font_big", "font_title", "font_body", "font_small")
-UNUSED = ("font_note",)                     # not drawn by the custom UI (the linker drops it): not counted for the codes
-BITS = 7                                    # the longest code
+LZMA = [{"id": lzma.FILTER_LZMA1, "dict_size": 1 << 20, "lc": 0, "lp": 1, "pb": 1, "nice_len": 273,
+         "mode": lzma.MODE_NORMAL, "mf": lzma.MF_BT4, "depth": 1000}]      # (as fxmods.py: drivers/unlz.c)
 
 
 def read_font(src, name):
@@ -41,99 +39,33 @@ def read_font(src, name):
     return glyphs, cols, f"{height}, {base}"
 
 
-def tokens(col):
-    i = 0
-    while i < len(col):
-        v = col[i]
-        yield 0, v
-        n = 1
-        if v in (0, 15):
-            while i + n < len(col) and col[i + n] == v and n < 16:
-                n += 1
-            yield (1 if v == 0 else 2), n - 1
-        i += n
-
-
-def huffman(count):
-    """token -> (code with its first bit lowest, length)"""
-    heap = [(n, t, (t,)) for t, n in sorted(count.items())]
-    heapq.heapify(heap)
-    length, tie = Counter(), 16
-    while len(heap) > 1:
-        a, b = heapq.heappop(heap), heapq.heappop(heap)
-        for t in a[2] + b[2]:
-            length[t] += 1
-        heapq.heappush(heap, (a[0] + b[0], tie, a[2] + b[2]))
-        tie += 1
-    assert len(length) == 16 and max(length.values()) <= BITS, "the decoder's table is too small"
-    codes, code, last = {}, 0, 0
-    for n, t in sorted((n, t) for t, n in length.items()):
-        code <<= n - last
-        codes[t] = int(f"{code:0{n}b}"[::-1], 2), n
-        code, last = code + 1, n
-    return codes
-
-
-def decode(data, off, size, table):
-    out, acc, bits = [], 0, 0
-
-    def token(c):
-        nonlocal off, acc, bits
-        if bits < BITS:
-            acc, bits, off = acc | data[off] << bits, bits + 8, off + 1
-        e = table[c][acc & (1 << BITS) - 1]
-        acc, bits = acc >> (e >> 4), bits - (e >> 4)
-        return e & 15
-
-    while len(out) < size:
-        v = token(0)
-        out += [v] * (token(1 if v == 0 else 2) + 1 if v in (0, 15) else 1)
-    return out
-
-
 def main():
     src = Path(sys.argv[1]).read_text()
-    fonts = {name: read_font(src, name) for name in FONTS}
-    count = [Counter() for _ in range(3)]
-    for name, (_, cols, _) in fonts.items():
-        if name not in UNUSED:
-            for c, t in (x for col in cols for x in tokens(col)):
-                count[c][t] += 1
-    codes = [huffman(c) for c in count]
-    table = [[0] * (1 << BITS) for _ in codes]
-    for c, code in enumerate(codes):
-        for t, (v, n) in code.items():
-            for i in range(v, 1 << BITS, 1 << n):
-                table[c][i] = n << 4 | t
+    data, fonts = bytearray(), []
+    for name in FONTS:
+        glyphs, cols, metrics = read_font(src, name)
+        base, offs = len(data), []
+        for col in cols:
+            offs.append(len(data) - base)
+            col = col + [0] * (len(col) & 1)
+            data += bytes(a | b << 4 for a, b in zip(col[::2], col[1::2]))
+        assert offs[-1] < 65536
+        fonts.append((name, base, offs, glyphs, metrics))
+    z = lzma.compress(bytes(data), lzma.FORMAT_RAW, filters=LZMA)
+    assert lzma.decompress(z, lzma.FORMAT_RAW, filters=LZMA)[:len(data)] == data
 
-    def rows(data):
-        return ["    " + ", ".join(f"0x{b:02x}" for b in data[i:i + 24]) + "," for i in range(0, len(data), 24)]
+    def rows(d):
+        return ["    " + ", ".join(f"0x{b:02x}" for b in d[i:i + 24]) + "," for i in range(0, len(d), 24)]
 
     lines = ["/* Generated by tools/fontpack.py from drivers/font_data.h. Do not edit. */",
-             "#pragma once", '#include "lcd.h"',
-             "#ifndef FONT_PX                 /* the firmware: the resource area in flash (lcd_text.c) */",
-             "#define FONT_PX", "#endif",
-             f"const uint8_t font_huff[3][{1 << BITS}] FONT_PX = {{"]
-    for t in table:
-        lines += ["  {"] + rows(t) + ["  },"]
-    lines.append("};")
-    for name, (glyphs, cols, metrics) in fonts.items():
-        data, offs = bytearray(), []
-        for col in cols:
-            offs.append(len(data))
-            acc = bits = 0
-            for c, t in tokens(col):
-                v, n = codes[c][t]
-                acc, bits = acc | v << bits, bits + n
-            data += acc.to_bytes((bits + 7) // 8, "little")
-        data.append(0)                      # (the decoder may read one byte ahead)
-        assert len(data) < 65536
-        for off, col in zip(offs, cols):
-            assert decode(data, off, len(col), table) == col, name
-        lines.append(f"static const uint8_t {name}_px[{len(data)}] FONT_PX = {{")
-        lines += rows(data) + ["};", f"static const struct lcd_glyph {name}_g[95] = {{"]
+             "#pragma once", '#include "lcd.h"', f"#define FONT_RAM {len(data)}", "#ifdef FONT_PX",
+             f"static const uint8_t font_z[{len(z)}] FONT_PX = {{", *rows(z), "};",
+             '__attribute__((section(".sdram"), aligned(8))) static uint8_t font_ram[FONT_RAM];', "#else",
+             "#define FONT_PX", "static const uint8_t font_ram[FONT_RAM] = {", *rows(data), "};", "#endif"]
+    for name, base, offs, glyphs, metrics in fonts:
+        lines += [f"static const struct lcd_glyph {name}_g[95] FONT_PX = {{"]
         lines += [f"    {{{off}, {', '.join(map(str, g[1:]))}}}," for off, g in zip(offs, glyphs)]
-        lines += ["};", f"const struct lcd_font {name} = {{{name}_g, {name}_px, {metrics}, 1}};"]
+        lines += ["};", f"const struct lcd_font {name} = {{{name}_g, font_ram + {base}, {metrics}, 1}};"]
     Path(sys.argv[2]).write_text("\n".join(lines) + "\n")
 
 

@@ -343,9 +343,7 @@ UI_COLD static const char *act_pset_cancel(int run)
     ui_settings_up();
     return "Add a Pedal: cancelled";
 }
-#ifndef OPENSTOMP_CUSTOM_HOME
 UI_COLD static const char *act_none(int run) { (void)run; return ""; }
-#endif
 
 /* ---- build 125: Calibrate (g_pcal): rock the pedal, Done keeps the lowest and highest readings as its ends. Opened
  * from its page or the Preset page (Done / Cancel: back there), and by Add a Pedal (then its Footswitch step) ---- */
@@ -481,11 +479,9 @@ UI_COLD static void pd_exp_build(void)
         exp_rows[n++] = (struct ui_param){pd_name(d), &pd_scope[d], 0, 0, 0, UI_ACTION, 0, act_pd_open};
     }
     if (!any) {
-#ifndef OPENSTOMP_CUSTOM_HOME
         exp_help[n] = tiny ? "Add one: an expression pedal or a footswitch, on MIDI or the Exp / Ctrl jack."
                            : "Add one: an expression pedal or a footswitch that sends MIDI.";
         exp_rows[n++] = (struct ui_param){"No pedals configured", 0, 0, 0, 0, UI_ACTION, UI_RO, act_none};
-#endif
     }
     exp_help[n] = "Then move the pedal or press the footswitch.";
     exp_rows[n++] = (struct ui_param){"Add a Pedal", &pd_addv[0], 0, 0, 0, UI_ACTION, 0, act_pd_add};
@@ -651,11 +647,7 @@ UI_COLD static int pd_pp_rows(struct ui_param *rows, int n, int own)   /* own: t
             }
     }
     rows[n++] = (struct ui_param)HEAD("Pedals");
-#ifndef OPENSTOMP_CUSTOM_HOME
-    if (!any) rows[n++] = (struct ui_param){"No pedals configured", 0, 0, 0, 0, UI_ACTION, UI_RO, act_none};
-#else
-    (void)any;
-#endif
+    if (!any && !UI_NEW) rows[n++] = (struct ui_param){"No pedals configured", 0, 0, 0, 0, UI_ACTION, UI_RO, act_none};
     rows[n++] = (struct ui_param){"Add a Pedal", &pd_addv[1], 0, 0, 0, UI_ACTION, 0, act_pd_add};
     return n;
 }

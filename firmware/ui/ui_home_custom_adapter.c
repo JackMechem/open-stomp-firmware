@@ -79,7 +79,7 @@ UI_CUSTOM_FN static char *a_put_up_n(char *dst, int cap, const char *src)
     int i = 0;
     if (cap <= 0) return dst;
     if (src) {
-        bool upper = ui_custom_get_style() < UI_CSTYLE_STOCK;
+        bool upper = ui_custom_get_style() < UI_CSTYLE_BRUTAL;
         while (src[i] && src[i] != '\t' && i < cap - 1) {
             char c = src[i];
             /* Keep 'x' lowercase in speaker ratios such as 4x12 or 2x12 for legibility */
@@ -370,7 +370,6 @@ UI_CUSTOM_FN static uint8_t map_theme(const struct ui_theme *t)
 {
     if (adp.forced_theme_plus1 > 0u)
         return (uint8_t)((adp.forced_theme_plus1 - 1u) % UI_CTHEME_COUNT);
-    if (ui_custom_get_style() == UI_CSTYLE_STOCK) return UI_CTHEME_STOCK_AUTO;
     if (!t || !t->name) return UI_CTHEME_OBSIDIAN_CYAN;
     if (a_starts(t->name, "Daylight") || a_starts(t->name, "Light"))
         return UI_CTHEME_DAYLIGHT_PURE;
@@ -424,13 +423,6 @@ UI_CUSTOM_FN static const struct ui_param *fw_params(const ui_fw_view_t *fw, int
     return blk->params;
 }
 
-static __attribute__((noinline)) uint16_t stock_block_color(const struct ui_block *block,
-                                                           const struct ui_theme *theme, int cat)
-{
-    if (theme && cat < 8 && theme->block[cat]) return theme->block[cat];
-    return block->color ? block->color : ui_theme_now()->accent;
-}
-
 /* Skip slot number prefix ("10 SVT-VR Normal" -> "SVT-VR NORMAL") when reading slot lists */
 UI_CUSTOM_FN static const char *strip_slot_num(const char *s)
 {
@@ -467,8 +459,7 @@ UI_CUSTOM_FN static void populate_block(const ui_fw_view_t *fw, int b, uint8_t l
     }
 
     a_put_up_n(dst->name, (int)sizeof(dst->name), ub->name ? ub->name : ui_case(bc->title));
-    dst->color   = theme == UI_CTHEME_STOCK_AUTO ? stock_block_color(ub, fw->theme, cat)
-                 : th->is_mono ? th->text : bc->color;
+    dst->color   = th->is_mono ? th->text : bc->color;
     dst->bg      = th->is_mono ? th->surface2 : bc->bg;
     dst->icon    = bc->icon;
     dst->lane    = lane;
@@ -645,7 +636,7 @@ UI_CUSTOM_FN static void build_footswitch_card(const ui_fw_view_t *fw, int side,
     int target = step_preset_from(fw->presets, pf->wrap != 0, a ? 1 : -1);
     if (target < 0) {
         a_put(out->label, "-");
-        out->led_color = ui_custom_get_style() == UI_CSTYLE_STOCK ? out->led_color : t->dim;
+        out->led_color = t->dim;
         return;
     }
     char *o = a_put_pad2(out->label, target + 1);
@@ -1034,8 +1025,6 @@ UI_CUSTOM_COLD void ui_custom_block_look(const ui_fw_view_t *fw, int b, uint16_t
     const block_cat_t *bc = th->is_light ? &block_cats_light[cat] : &block_cats[cat];
     if (color) {
         *color = th->is_mono ? th->text : bc->color;
-        if (theme == UI_CTHEME_STOCK_AUTO && fw && fw->blocks && b >= 0 && b < fw->ni)
-            *color = stock_block_color(&fw->blocks[b], fw->theme, cat);
     }
     if (bg)    *bg = th->is_mono ? th->surface2 : bc->bg;
     if (icon)  *icon = bc->icon;
@@ -1049,7 +1038,7 @@ UI_CUSTOM_COLD void ui_custom_force_theme(int idx)
 
 UI_CUSTOM_COLD void ui_custom_force_style(int idx)
 {
-    ui_custom_set_style((idx >= 0 && idx < UI_CSTYLE_COUNT) ? (uint8_t)idx : UI_CSTYLE_AEON);
+    ui_custom_set_style((idx >= 0 && idx < UI_CSTYLE_COUNT && idx != 2) ? (uint8_t)idx : UI_CSTYLE_AEON);
     adp.last_frame_hash = 0u;
 }
 

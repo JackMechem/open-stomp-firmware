@@ -28,6 +28,16 @@ int lcd_text_width(const char *s, const struct lcd_font *f);
 int res_ok(void);              /* v48: the fonts' flash area is the one this app was built with (lcd_text.c) */
 /* Returns the x after the text. */
 int lcd_text_aa(int x, int y, const char *s, uint16_t fg, uint16_t bg, const struct lcd_font *f);
+#ifdef OPENSTOMP_CUSTOM_HOME
+extern uint8_t font_ready;                                 /* the fonts are unpacked (tools/fontpack.py) */
+void font_load(void);
+/* a glyph's coverages, column by column, two a byte (the first in the low half) */
+static inline const uint8_t *font_glyph(const struct lcd_font *f, const struct lcd_glyph *g)
+{
+    if (!font_ready) font_load();
+    return f->px + g->off;
+}
+#endif
 /* the primitives under it: set the write window, then push its pixels row by row */
 void lcd_window(int x, int y, int w, int h);
 void lcd_put(uint16_t c);

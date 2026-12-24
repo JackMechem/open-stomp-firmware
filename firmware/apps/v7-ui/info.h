@@ -11,7 +11,7 @@ static void put_cut(char *o, const char *s)               /* build 106: a name, 
     for (; s[i] && i < 31; i++) o[i] = s[i];
     o[i] = 0;
 }
-static int info_line(int i, char *l, char *v)
+UI_BOTH static int info_line(int i, char *l, char *v)
 {
     const struct power_status *ps = power_get();
     char *o = v;
@@ -147,7 +147,7 @@ static void loop_hold(int a)                               /* a looper footswitc
 static void fs_do(int a, int side)
 {
 #ifdef OPENSTOMP_CUSTOM_HOME
-    if (a < 2 && side >= 0 && !ui_at_home() && p_edited()) {   /* editing, not saved: a second press within 2.5 s goes */
+    if (UI_NEW && a < 2 && side >= 0 && !ui_at_home() && p_edited()) {   /* editing, not saved: a second press within 2.5 s goes */
         static uint32_t asked;
         uint32_t was = asked;
         asked = main_ms | 1u;

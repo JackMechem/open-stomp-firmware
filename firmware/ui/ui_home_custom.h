@@ -55,15 +55,13 @@ enum ui_custom_theme_id {   /* (28 before; saved choices move to the nearest one
     UI_CTHEME_SOLARIZED_LIGHT = 17,
     UI_CTHEME_BRAUN_LAB       = 18,
     UI_CTHEME_RETRO_LCD       = 19,
-    UI_CTHEME_COUNT           = 20,
-    UI_CTHEME_STOCK_AUTO      = UI_CTHEME_COUNT /* internal, never saved as a palette */
+    UI_CTHEME_COUNT           = 20
 };
 
 enum ui_custom_style_id {
     UI_CSTYLE_AEON   = 0,
     UI_CSTYLE_GHIBLI = 1,
-    UI_CSTYLE_STOCK  = 2,
-    UI_CSTYLE_BRUTAL = 3,
+    UI_CSTYLE_BRUTAL = 3,        /* (2: a copy of the original UI; now that UI itself, "new_ui" 0) */
     UI_CSTYLE_SOFT   = 4,
     UI_CSTYLE_GLASS  = 5,
     UI_CSTYLE_COUNT  = 6

@@ -21,9 +21,6 @@ UI_COLD __attribute__((noipa)) static void groups_order(void)
         groups[GR_FS].n = (uint8_t)(groups[GR_FS].n - 2); /* (the last two: Lights) */
         groups[GR_KB].p = g_kb_tiny; groups[GR_KB].n = sizeof g_kb_tiny / sizeof g_kb_tiny[0]; groups[GR_KB].help = h_kb_tiny;
     }
-#ifdef OPENSTOMP_CUSTOM_HOME
-    for (int g = 0; g < GR_TPLAY; g++) groups[g].icon = 0;   /* (inside the home's five: not cards) */
-#endif
     groups_was = o;
     ui_set_settings(groups, NGROUPS);
 }
@@ -67,7 +64,7 @@ UI_COLD static int set_isdef(volatile float *v, float x)
     for (int i = 0; i < 7; i++) if (v == &s_mo[i]) return (x > 0.5f) == (79 >> i & 1);
     for (int i = 0; i < 3; i++) if (v == &s_mport[i]) return (x > 0.5f) == (3 >> i & 1);
 #ifdef OPENSTOMP_CUSTOM_HOME
-    if (v == &s_style_row) return x == 1;                  /* (AEON) */
+    if (v == &s_style_row) return x == 0;                  /* (AEON) */
 #endif
     for (unsigned k = 0; k < NSKEYS; k++) if (skeys[k].v == v) return x == set_default[k];
     return -1;
@@ -307,7 +304,13 @@ static int pd_pp_rows(struct ui_param *rows, int n, int own);   /* (pedals.h: ea
 UI_COLD static void pp_rows_build(void)
 {
     int n = 0, own = s_pp_follow < 0.5f;
-    for (unsigned i = 0; i < PP_FIXED; i++) pp_rows[n++] = g_preset[i];
+    const struct ui_param *fix = g_preset;
+    unsigned nfix = sizeof g_preset / sizeof g_preset[0];
+#ifdef OPENSTOMP_CUSTOM_HOME
+    _Static_assert(sizeof g_preset_new / sizeof g_preset_new[0] <= PP_FIXED, "PP_FIXED");
+    if (UI_NEW) { fix = g_preset_new; nfix = sizeof g_preset_new / sizeof g_preset_new[0]; }
+#endif
+    for (unsigned i = 0; i < nfix; i++) pp_rows[n++] = fix[i];
     pp_rows[n++] = (struct ui_param)HEAD("Mappings");
     pp_rows[n++] = (struct ui_param)SW("Follow Global", &s_pp_follow);
     own = own && preset_cur >= 0;
@@ -328,7 +331,7 @@ UI_COLD static void pp_rows_build(void)
         pp_rows[n++] = (struct ui_param)ACT("Add MIDI Mapping", act_pp_add_cc);
     }
 #ifdef OPENSTOMP_CUSTOM_HOME
-    for (unsigned i = 0; i < sizeof g_pdel / sizeof g_pdel[0]; i++) pp_rows[n++] = g_pdel[i];
+    if (UI_NEW) for (unsigned i = 0; i < sizeof g_pdel / sizeof g_pdel[0]; i++) pp_rows[n++] = g_pdel[i];
 #endif
     preset_page[0].n = (uint8_t)n;
     pp_built = own | (preset_cur >= 0) << 1;

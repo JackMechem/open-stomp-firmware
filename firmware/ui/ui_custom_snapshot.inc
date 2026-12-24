@@ -12,7 +12,7 @@ UI_COLD static void cs_copy_up(char *dst, int cap, const char *src)
 {
     int i = 0;
     if (src && cap > 0) {
-        bool upper = ui_custom_get_style() < UI_CSTYLE_STOCK;   /* (AEON, LOFI) */
+        bool upper = ui_custom_get_style() < UI_CSTYLE_BRUTAL;   /* (AEON, LOFI) */
         for (; src[i] && i < cap - 1; i++) {
             char c = src[i];
             bool ratio = c == 'x' && i && src[i - 1] >= '0' && src[i - 1] <= '9' && src[i + 1] >= '0' && src[i + 1] <= '9';   /* 4x12 */
@@ -257,7 +257,7 @@ UI_COLD static void cs_fill_block(ui_scr_t *s)
 
     /* the cards: four to a page with a panel or when four are all (Remove then on a page of its own); else six */
     int nc = np - start, rm = has_rm(b) != 0;
-    s->wide = s->panel || (nc <= 4 && ui_custom_get_style() != UI_CSTYLE_STOCK);
+    s->wide = s->panel || nc <= 4;
     int per = s->wide ? 4 : UI_SCR_MAX_PARAMS, rel = sp - start;
     int pg = rel > 0 ? rel / per : 0, pages = (nc + rm + per - 1) / per;
     for (int i = pg * per; i < (pg + 1) * per && i < nc + rm; i++) {
@@ -441,7 +441,7 @@ UI_COLD static void custom_other_draw(int full)             /* (every view ui_cu
     ui_custom_screen_present(&scr, full != 0);
 }
 
-UI_COLD void custom_splash_draw(const char *line)
+UI_COLD static void custom_splash_draw(const char *line)
 {
     ui_custom_splash_present(line, ui_custom_theme_of(&T));
 }

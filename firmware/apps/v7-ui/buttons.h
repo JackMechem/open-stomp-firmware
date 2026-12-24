@@ -196,7 +196,7 @@ static void bind_press(int a, uint32_t bit, uint32_t held, uint32_t ms)
 {
     int save = a == BA_SAVE, hold = !tun_on && (held & bit) && !ui_naming();
     if (a == BA_BACK || save) bhold.act = 0;
-    if (!hold || (a != BA_BACK && !save)) { bind_fire(a); return; }
+    if (!UI_NEW || !hold || (a != BA_BACK && !save)) { bind_fire(a); return; }
     bhold.act = a + 1; bhold.bit = bit; bhold.t0 = ms;
     if (!save) bind_fire(a);
 }

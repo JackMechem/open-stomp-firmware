@@ -18,6 +18,13 @@
 #define UI_OCRAM
 #endif
 
+/* UI_BOTH: code that only moves to flash in the build with both UIs, to make room */
+#ifdef OPENSTOMP_CUSTOM_HOME
+#define UI_BOTH UI_COLD
+#else
+#define UI_BOTH
+#endif
+
 enum ui_fmt { UI_TENTH, UI_PCT, UI_DB, UI_MS, UI_LIST, UI_HZ, UI_ONOFF, UI_ACTION, UI_Q, UI_LCUT, UI_HCUT, UI_CENT,
               UI_NUM, UI_SEMI, UI_PAN,     /* v77: a number (3 figures), semitones; build 83: -1..1, "L 40" / "C" / "R 40" */
               UI_DBH, UI_DBOFF,            /* build 92: dB to the half ("-2.5 dB"); whole dB, "Off" at min */
@@ -303,12 +310,17 @@ struct ui_presets {
 };
 void ui_set_presets(const struct ui_presets *p);
 #ifdef OPENSTOMP_CUSTOM_HOME
+extern uint8_t ui_new;           /* the new UI (ui_home_custom.c) is on; else the original */
+#define UI_NEW (ui_new != 0)
+void ui_set_new(int on);
 int ui_naming(void);             /* a preset's name is being typed */
 int ui_quick_save(void);         /* the custom UI only: ask to save over the preset in use; 0: not possible here */
 int ui_hold_is_back(void);       /* a hold of the knob here is one step back (held on: Home) */
 void ui_hold_progress(int pct, const char *label);   /* 0..100 % of a hold's wait, on a strip at the bottom; 0: none */
 int ui_at_perf_home(void);
 void ui_go_home(void);
+#else
+#define UI_NEW 0
 #endif
 void ui_home_button(void);       /* v56: straight to Home (Settings > Buttons > Home page) */
 int ui_settings_group(int set);  /* v56: the Settings group open (-1: the list, or not in Settings); set >= 0: open that one */
