@@ -189,7 +189,7 @@ static void bind_fix(void)
     }
 }
 #ifdef OPENSTOMP_CUSTOM_HOME
-/* Back held goes on to Home; Save held saves to the preset in use, nothing asked, so its tap acts on release. A strip
+/* Back held goes on to Home; Save held asks to save over the preset in use, so its tap acts on release. A strip
  * shows how long is left; let go early: only the tap. Buttons set to other actions keep them (this follows the action). */
 static struct { int act; uint32_t bit, t0; } bhold;       /* (act: 1 + the action; 0: none) */
 static void bind_press(int a, uint32_t bit, uint32_t held, uint32_t ms)

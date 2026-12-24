@@ -65,39 +65,25 @@ Not a stable release yet: these changes are in 1.2.2-beta.3 (build 171). The ear
   Settings > Sound > Normalize Level; quiet models are no longer capped. Use it with Open Stomp Manager 0.13.2-beta.1,
   which shows Normalize on the Amp block.
 
-### Changed (the six-style UI, `CUSTOM_HOME=1`)
+### Added (custom UI: only in builds made with `CUSTOM_HOME=1`)
 
-- **Hold gestures**: HOME held half a second goes Home from any screen (a tap: one step back, as before); SAVE held
-  asks to save over the preset in use (Yes, No), a tap opens Save, Save as..., Cancel. On the Tiny Stomp the knob held goes back, held on
-  goes Home, and with the knob held the right footswitch saves. A strip shows how long is left. They replace the double
-  press and the quick save's button chord. Holding the knob on Home opens the menu.
-- **Brutal, Soft and Glass** share one new Home: larger preset name, readable scenes and footswitches.
-- **Preset Name Size, Edited Mark and Footswitch Bar** work in every style.
-- **Pages**: every EQ band can be chosen and says what it changes, graphic EQs are sliders, the cab's curve follows its
-  cuts, the looper, the drums and the mixer have pages with all their controls and real values, Settings show each row's
-  help. A footswitch asks before it leaves a page's unsaved edits.
-- **Colours**: 20 themes, 10 dark and 10 light, with checked contrast, instead of 28; an old choice becomes the nearest
-  one. Tokyo Neon keeps its pink; Tokyo Night is new. The blocks' colours are easier to
-  tell apart, in dark and light themes.
-- **Split**: the knob goes through both rows from the chain itself, with a "+" at the end of each; a press on Split opens
-  its own controls. A block being moved goes through the rows too.
-- **First install**: AEON with Tokyo Neon. Saved choices stay. The Stock style is now called Original, first in the list.
-- **Quick menu**: Settings, then the tuner, the looper and the drums, and words for what each row is set to. **Settings** come in
-  five groups: Playing, Sound, Screen, Connections and This Pedal.
-- **Preset page**: Delete is last and red. The bottom line names the action (Save, Delete, Compare...).
-- An Amp with no model or a Cab with no IR says so, and how to load one. Home shows when the drums or a loop play.
-- **Brutal, Soft and Glass** write in sentence case, in one typeface.
-- **Normalize** and **Learn** on the Amp's page, as cards in the six styles: Learn shows how far it is, and the bottom
-  line says that Normalize is saved to the model.
-- **Screen Brightness** is now the firmware's own (1.2.2-beta.3); the level you had set is kept. The `bright` USB command
-  is now that setting, 0.1 to 1.
-
-### Added (the six-style UI, `CUSTOM_HOME=1`)
-
-- **Compare with saved** (quick menu and preset page): hear the saved preset, then go back to your changes.
-  **Discard changes**, there and in the Save question, goes back to the saved preset.
+- **Six styles** (Settings > Screen > Style): Original, AEON, LOFI, BRUTAL, SOFT and GLASS. Original keeps the look of
+  the usual Home and its themes. A first install starts in AEON.
+- **20 colour themes** (Settings > Screen > Colours) for the five new styles, 10 dark and 10 light, with checked contrast.
+- **New pages** for the chain, the blocks, the EQ, the cab, the looper, the drums, the mixer and the tuner. A line at the
+  bottom says what the knob does. An Amp with no model or a Cab with no IR says so, and Home shows when the drums or a
+  loop play.
+- **Hold gestures**: HOME held half a second goes Home from any screen (a tap: one step back). SAVE held asks to save
+  over the preset in use; a tap opens Save, Save as..., Cancel. On the Tiny Stomp the knob held goes back, held on goes
+  Home, and with the knob held the right footswitch asks to save. The knob held on Home opens the menu. A strip shows
+  how long is left.
+- **Unsaved edits**: a preset footswitch pressed away from Home asks for a second press. **Compare with saved** plays the
+  saved preset and goes back to your changes; **Discard changes** drops them.
 - **Live view** (Home View): the preset's name, the scene and the footswitches, large.
-- **Scene names** (preset page): a name from a list for each scene, kept in the preset.
+- **Scene names**: a name from a list for each scene, kept in the preset.
+- **Split**: the knob goes through both rows from the chain itself, with a "+" at the end of each.
+- **Settings** in five groups (Playing, Sound, Screen, Connections, This Pedal), and a quick menu with Settings, the
+  tuner, the looper and the drums first.
 
 ### Changed
 
