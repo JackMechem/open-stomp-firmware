@@ -2818,7 +2818,7 @@ static void pg_open(const struct ui_group *g, int which)   /* the Preset page (1
 }
 static void pp_open(void) { pg_open(PG, 1); }
 #ifdef OPENSTOMP_CUSTOM_HOME
-enum { MENU_COMPARE = 3 };                                 /* (its row: main.c g_menu) */
+enum { MENU_COMPARE = 4 };                                 /* (its row: main.c g_menu) */
 static void menu_open(void) { pg_open(MG, 2); if (PF.compare) ssel = MENU_COMPARE; }   /* (comparing: again at hand) */
 #else
 static void menu_open(void) { pg_open(MG, 2); }

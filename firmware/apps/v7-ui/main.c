@@ -1644,7 +1644,7 @@ static const char *theme_label(int i) { return i >= 0 && i < UI_THEMES ? ui_them
 static volatile float s_lcd_bright = 1.0f;                 /* Settings > Appearance > Screen Brightness */
 #ifdef OPENSTOMP_CUSTOM_HOME
 #include "ui_home_custom.h"
-static volatile float s_palette = 0;
+static volatile float s_palette = 1 + UI_CTHEME_TOKYO_NEON;
 static const char *lab_palette(int i)
 {
     if (i <= 0 || i > UI_CTHEME_COUNT) return i ? "?" : "Auto";
@@ -1658,10 +1658,13 @@ UI_COLD static float palette_migrate(float v, int n28)
     int i = (int)(v + 0.5f);
     return i > 0 && i < (n28 ? 29 : 12) ? (float)(n28 ? a[i] : b[i]) : 0.0f;
 }
-static volatile float s_ui_style = 0;
+static volatile float s_ui_style = UI_CSTYLE_AEON;         /* (saved: enum ui_custom_style_id, whatever the list's order) */
+static volatile float s_style_row = 1;                     /* its row in the list: style_rows (theme_apply) */
+static const uint8_t style_rows[UI_CSTYLE_COUNT] = {UI_CSTYLE_STOCK, UI_CSTYLE_AEON, UI_CSTYLE_GHIBLI, UI_CSTYLE_BRUTAL,
+                                                    UI_CSTYLE_SOFT, UI_CSTYLE_GLASS};
 static const char *lab_ui_style(int i)
 {
-    static const char *const nm[UI_CSTYLE_COUNT] = {"AEON", "LOFI", "Stock", "BRUTAL", "SOFT", "GLASS"};
+    static const char *const nm[UI_CSTYLE_COUNT] = {"Original", "AEON", "LOFI", "BRUTAL", "SOFT", "GLASS"};
     return (i >= 0 && i < UI_CSTYLE_COUNT) ? nm[i] : "?";
 }
 #endif
@@ -2097,8 +2100,9 @@ static volatile int menu_go;
 #define MENU_ROW(i) static const char *act_menu##i(int k) { if (k) menu_go = i + 1; return k ? 0 : ""; }
 #ifdef OPENSTOMP_CUSTOM_HOME
 MENU_ROW(0) MENU_ROW(1) MENU_ROW(2) MENU_ROW(3) MENU_ROW(4) MENU_ROW(5) MENU_ROW(6) MENU_ROW(7) MENU_ROW(8) MENU_ROW(9)
-/* (as ui_draw_floating_menu lists them: what is used while playing first) */
+/* (as ui_draw_floating_menu lists them: Settings, then what is used while playing) */
 static const struct ui_param g_menu[] = {
+    {"Settings",           0, 0, 0, 0, UI_ACTION, 0, act_menu0},
     {"Tuner",              0, 0, 0, 0, UI_ACTION, 0, act_menu3},
     {"Looper",             0, 0, 0, 0, UI_ACTION, 0, act_menu4},
     {"Drum machine",       0, 0, 0, 0, UI_ACTION, 0, act_menu5},
@@ -2108,7 +2112,6 @@ static const struct ui_param g_menu[] = {
     {"Home view",          0, 0, 0, 0, UI_ACTION, 0, act_menu8},
     {"Mixer",              0, 0, 0, 0, UI_ACTION, 0, act_menu6},
     {"Global EQ",          0, 0, 0, 0, UI_ACTION, 0, act_menu2},
-    {"Settings",           0, 0, 0, 0, UI_ACTION, 0, act_menu0},
 };
 #else
 MENU_ROW(0) MENU_ROW(2) MENU_ROW(3) MENU_ROW(4) MENU_ROW(5) MENU_ROW(6)   /* (v62b: no Save preset: it is the gear's
@@ -2293,7 +2296,7 @@ static const char *const h_dsp[] = {
 };
 static const struct ui_param g_look[] = {
 #ifdef OPENSTOMP_CUSTOM_HOME
-    HEAD("Look"), LST("Style", &s_ui_style, UI_CSTYLE_COUNT - 1, lab_ui_style),
+    HEAD("Look"), LST("Style", &s_style_row, UI_CSTYLE_COUNT - 1, lab_ui_style),
     LST("Colours", &s_palette, UI_CTHEME_COUNT, lab_palette),
     {"Auto Colours", &set_theme, 0, UI_THEMES, 1, UI_LIST, 0, theme_label},
 #else
@@ -2731,8 +2734,11 @@ __attribute__((noipa)) static void theme_apply(void)       /* noipa: tests call 
         ui_custom_force_theme((int)(s_palette + 0.5f) - 1);
         changed = 1;
     }
+    int row = (int)(s_style_row + 0.5f) % UI_CSTYLE_COUNT;
+    if (s_ui_style == last_style) s_ui_style = style_rows[row];   /* (the list was turned) */
     if (s_ui_style != last_style) {
         last_style = s_ui_style;
+        for (int i = 0; i < UI_CSTYLE_COUNT; i++) if (style_rows[i] == (int)(s_ui_style + 0.5f)) s_style_row = (float)i;
         ui_custom_force_style((int)(s_ui_style + 0.5f));
         changed = 1;
     }

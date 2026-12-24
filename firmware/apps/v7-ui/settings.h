@@ -66,6 +66,9 @@ UI_COLD static int set_isdef(volatile float *v, float x)
 {
     for (int i = 0; i < 7; i++) if (v == &s_mo[i]) return (x > 0.5f) == (79 >> i & 1);
     for (int i = 0; i < 3; i++) if (v == &s_mport[i]) return (x > 0.5f) == (3 >> i & 1);
+#ifdef OPENSTOMP_CUSTOM_HOME
+    if (v == &s_style_row) return x == 1;                  /* (AEON) */
+#endif
     for (unsigned k = 0; k < NSKEYS; k++) if (skeys[k].v == v) return x == set_default[k];
     return -1;
 }

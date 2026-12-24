@@ -26,7 +26,8 @@ New features come out first in betas: pre-releases like `1.1.0-beta.1`, for tryi
   tell apart, in dark and light themes.
 - **Split**: the knob goes through both rows from the chain itself, with a "+" at the end of each; a press on Split opens
   its own controls. A block being moved goes through the rows too.
-- **Quick menu**: the tuner, the looper and the drums first, and words for what each row is set to. **Settings** come in
+- **First install**: AEON with Tokyo Neon. Saved choices stay. The Stock style is now called Original, first in the list.
+- **Quick menu**: Settings, then the tuner, the looper and the drums, and words for what each row is set to. **Settings** come in
   five groups: Playing, Sound, Screen, Connections and This Pedal.
 - **Preset page**: Delete is last and red. The bottom line names the action (Save, Delete, Compare...).
 - An Amp with no model or a Cab with no IR says so, and how to load one. Home shows when the drums or a loop play.

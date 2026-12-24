@@ -972,16 +972,16 @@ UI_CUSTOM_COLD void ui_custom_adapter_build(const ui_fw_view_t *fw, ui_custom_ho
     {
         /* (only what is true and changes; no made-up values) */
         for (int i = 0; i < UI_CUSTOM_MENU_ITEMS; i++) out->menu_pills[i][0] = '\0';
-        if (fw->looper && fw->looper->state) a_put(out->menu_pills[1], fw->looper->state == 1u ? "Recording" : "Loop");
+        if (fw->looper && fw->looper->state) a_put(out->menu_pills[2], fw->looper->state == 1u ? "Recording" : "Loop");
         if (fw->drums && fw->drums->run) {
-            char *o = a_put_u(out->menu_pills[2], fw->drums->bpm);
+            char *o = a_put_u(out->menu_pills[3], fw->drums->bpm);
             a_put(o, " BPM");
         }
-        if (fw->prefs && fw->prefs->compare) a_put(out->menu_pills[3], "Saved");
-        else if (out->preset_edited) a_put(out->menu_pills[3], "Edited");
-        a_put_pad2(a_put(out->menu_pills[4], "P"), out->preset_num ? out->preset_num : 1);
-        a_put(out->menu_pills[5], out->free_chain ? "Free chain" : "Fixed chain");
-        a_put(out->menu_pills[6], out->live ? "Live" : out->is_perf_mode ? "Performance" : "Chain");
+        if (fw->prefs && fw->prefs->compare) a_put(out->menu_pills[4], "Saved");
+        else if (out->preset_edited) a_put(out->menu_pills[4], "Edited");
+        a_put_pad2(a_put(out->menu_pills[5], "P"), out->preset_num ? out->preset_num : 1);
+        a_put(out->menu_pills[6], out->free_chain ? "Free chain" : "Fixed chain");
+        a_put(out->menu_pills[7], out->live ? "Live" : out->is_perf_mode ? "Performance" : "Chain");
     }
 
     /* Popup Toast (explicit ui_message takes priority if active, else adapter toast) */
