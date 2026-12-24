@@ -1103,7 +1103,11 @@ if "command" in sym and "accept_upload" in sym:
     for i, v in enumerate([1, 2, 3, 4, 5, 0x10175, 0xFE72, 0x21000048]):
         wr(FR + 4 * i, v)
     CR = 0x00F5A000
-    rec = lambda: struct.unpack_from("<32I", flash, CR)
+    def rec():                                              # (#40: the log's newest record)
+        n_ = 0
+        while n_ < 16 and struct.unpack_from("<I", flash, CR + 256 * n_)[0] != 0xFFFFFFFF: n_ += 1
+        return struct.unpack_from("<32I", flash, CR + 256 * max(n_ - 1, 0))
+    flash[CR:CR + 0x1000] = b"\xff" * 0x1000
     call("app_fault_report", FR, 3)
     r = rec()
     import re                                               # (the build number: firmware/version.mk's BUILD)
@@ -1118,6 +1122,14 @@ if "command" in sym and "accept_upload" in sym:
           r[27] == 1 and r[28] == 0xFE70 and r[29] == 0xFE70 and r[30] == 0xDEADBEEF and r[31] == old,
           f"bad {r[27]} first {r[28]:#x} last {r[29]:#x} is {r[30]:#x} was {r[31]:#x}")
     wr(0xFE70, old)
+    ln = [struct.unpack_from("<I", flash, CR + 256 * i_)[0] for i_ in range(16)]
+    for _ in range(14): call("app_fault_report", FR, 3)
+    lf = [struct.unpack_from("<I", flash, CR + 256 * i_)[0] for i_ in range(16)]
+    call("app_fault_report", FR, 3)
+    lo_ = [struct.unpack_from("<I", flash, CR + 256 * i_)[0] for i_ in range(16)]
+    M_, F_ = 0x3243534F, 0xFFFFFFFF
+    check("crash log (#40): records are appended; full (16), the next one starts it over",
+          ln == [M_] * 2 + [F_] * 14 and lf == [M_] * 16 and lo_ == [M_] + [F_] * 15, f"{ln.count(M_)} {lf.count(M_)} {lo_.count(M_)}")
     flash[CR:CR + 0x1000] = FLASH0[CR:CR + 0x1000]
     flash[0x40000:0x40000 + len(app)] = FLASH0[0x40000:0x40000 + len(app)]
 
@@ -2085,12 +2097,12 @@ if "command" in sym and "accept_upload" in sym:
     wf_("s_dial_pos", 1.0); call("prefs_apply"); db_ = labels_(2); bfit = [fits_(b_) for b_ in range(8)]
     wf_("s_dials", 1.0); wf_("s_dial_pos", 0.0); call("prefs_apply"); ds = labels_(2)
     call("ui_block_button", 2, 0); call("ui_refresh"); doff = dl_()[0]; call("ui_home_button")
-    dials_ = ["Amp: Input", "Amp: Output"]
-    check("app (build 154): block pages' dials: the knob goes to the card, the dials (Input, Output), then the rows; "
+    dials_ = ["Amp: Input", "Amp: Output", "Amp: Normalize"]   # (build 163: Normalize, #98)
+    check("app (build 154): block pages' dials: the knob goes to the card, the dials (Input, Output, Normalize), then the rows; "
           "Dial Position Bottom: the rows, then the dials; a press edits a dial (a turn moves its value; a press: done, "
           "the knob moves on); the strip and the rows fit every block's page, top and bottom (build 155: too many to fit, the EQs: sliders); Sliders: as before (no "
           "dials, the rows in their order)",
-          da[0] == "Amp" and da[1:3] == dials_ and len(da) > 3 and db_[0] == "Amp" and db_[-2:] == dials_
+          da[0] == "Amp" and da[1:4] == dials_ and len(da) > 4 and db_[0] == "Amp" and db_[-3:] == dials_
           and sorted(da) == sorted(db_) == sorted(ds) and ds != da and v1_ != v0_ and de == "Amp:" + str(int(de[4:]))
           and de2 != de and all(dfit) and all(bfit) and doff == 0 and dfit.count(True) >= 4 and "s" in dfit,
           f"{da} {db_} {ds} {v0_} {v1_} {de} {de2} {dfit} {bfit} {doff}")
@@ -2842,7 +2854,7 @@ if "command" in sym and "accept_upload" in sym:
     call("flash_erase_4k", 0xF5A000)
     check("app (v69): flash reads count as progress for the hang watch; a record made while the flash is in use reads "
           "and writes nothing (code 'not checked'), and is saved as before when it isn't",
-          fb1 - fb0 == 32 and busy0 == 0 and cb == 0xFFFFFFFF and quiet and saved == [("erase", 0xF5A000)],
+          fb1 - fb0 == 32 and busy0 == 0 and cb == 0xFFFFFFFF and quiet and saved == [("program", 0xF5A000)],
           f"{fb1 - fb0} {busy0} {cb:#x} {quiet} {saved}")
     reply("chain fixed"); reply("chain " + EIGHT)
     for k_ in EIGHT.split(","): setf(k_, 1)
@@ -3024,30 +3036,41 @@ if "command" in sym and "accept_upload" in sym:
           and p1 == "Delay 1:0" and p2 == "Delay 2:0" and p3 == "Delay 1:0" and "not in the chain" in nr,
           f"{hs} {h0} {pk} {h1} {h2} {p1} {p2} {p3} {nr!r}")
     # the overload guard: a block switched on that would pass 92 % stays off, and says so; with it off, it goes on
-    reply("chain delay,delay2"); mu.mem_write(sym["PF"] + 9, pf9); mu.mem_write(sym["ovl_pend"], bytes(8))
+    reply("chain delay,delay2"); mu.mem_write(sym["PF"] + 9, pf9); mu.mem_write(sym["ovl_pend"], bytes(16))
     mu.mem_write(sym["preset_cut"], bytes(4))   # (v59h: an earlier preset load left it set; the DSP clears it)
     setf("delay2", 0); call("ovl_guard", rd(sym["chain_len"]) & 0xFF)
-    mu.mem_write(sym["ovl_load10"], struct.pack("<I", 915)); setf("delay2", 1)
+    mu.mem_write(sym["ovl_guard10"], struct.pack("<I", 915)); setf("delay2", 1)
     call("ovl_guard", rd(sym["chain_len"]) & 0xFF); g1 = getf("delay2"); call("chain_poll"); gm = um()
-    mu.mem_write(sym["ovl_load10"], struct.pack("<I", 500)); setf("delay2", 1)
+    mu.mem_write(sym["ovl_guard10"], struct.pack("<I", 500)); setf("delay2", 1)
     call("ovl_guard", rd(sym["chain_len"]) & 0xFF); g2 = getf("delay2")
     setf("delay2", 0); call("ovl_guard", rd(sym["chain_len"]) & 0xFF)
-    mu.mem_write(sym["ovl_load10"], struct.pack("<I", 915)); wf(sym["s_ovl_guard"], 0.0); setf("delay2", 1)
+    mu.mem_write(sym["ovl_guard10"], struct.pack("<I", 915)); wf(sym["s_ovl_guard"], 0.0); setf("delay2", 1)
     call("ovl_guard", rd(sym["chain_len"]) & 0xFF); g3 = getf("delay2"); wf(sym["s_ovl_guard"], 1.0)
-    mu.mem_write(sym["ovl_load10"], struct.pack("<I", 0))
+    mu.mem_write(sym["ovl_guard10"], struct.pack("<I", 0))
     # build 101: Settings > Chain > Guard: limit (index 0: 80 %): at 80 % a block stays off, at 50 % it goes on; 92 % again
     wf(sym["s_ovl_lim"], 0.0); setf("delay2", 0); call("ovl_guard", rd(sym["chain_len"]) & 0xFF)
-    mu.mem_write(sym["ovl_load10"], struct.pack("<I", 800)); setf("delay2", 1)
+    mu.mem_write(sym["ovl_guard10"], struct.pack("<I", 800)); setf("delay2", 1)
     call("ovl_guard", rd(sym["chain_len"]) & 0xFF); l80 = getf("delay2"); setf("delay2", 0); call("ovl_guard", rd(sym["chain_len"]) & 0xFF)
-    mu.mem_write(sym["ovl_load10"], struct.pack("<I", 500)); setf("delay2", 1)
+    mu.mem_write(sym["ovl_guard10"], struct.pack("<I", 500)); setf("delay2", 1)
     call("ovl_guard", rd(sym["chain_len"]) & 0xFF); l50 = getf("delay2"); setf("delay2", 0); call("ovl_guard", rd(sym["chain_len"]) & 0xFF)
-    wf(sym["s_ovl_lim"], 4.0); mu.mem_write(sym["ovl_load10"], struct.pack("<I", 800)); setf("delay2", 1)
-    call("ovl_guard", rd(sym["chain_len"]) & 0xFF); l92 = getf("delay2"); mu.mem_write(sym["ovl_load10"], struct.pack("<I", 0))
+    wf(sym["s_ovl_lim"], 4.0); mu.mem_write(sym["ovl_guard10"], struct.pack("<I", 800)); setf("delay2", 1)
+    call("ovl_guard", rd(sym["chain_len"]) & 0xFF); l92 = getf("delay2"); mu.mem_write(sym["ovl_guard10"], struct.pack("<I", 0))
     check("app (build 101): Guard: limit 80 %: at 80 % a Delay stays off, at 50 % it goes on; at 92 % (the default) 80 % goes on",
           l80 == 0 and l50 == 1 and l92 == 1, f"{l80} {l50} {l92}")
     check("app (v58): overload guard: at 91.5 % a Delay switched on stays off ('Delay 2: kept off, the DSP would be at "
           "9x %'); at 50 % it goes on; guard off: on", g1 == 0 and "kept off, the DSP would be at 9" in gm and g2 == 1 and g3 == 1,
           f"{g1} {gm!r} {g2} {g3}")
+    # #94: ... and the status line says so too (note=<count>:<text>); one switched on and off again leaves nothing counted
+    nt = bytes(mu.mem_read(sym["note_t"], 80)).split(b"\0")[0].decode()
+    check("app (#94): the message is kept for the status line (note=)", rd(sym["note_n"]) >= 1 and
+          nt.startswith("Delay_2:_kept_off,_the_DSP_would_be_at_9") and " " not in nt, f"{rd(sym['note_n'])} {nt!r}")
+    mu.mem_write(sym["ovl_pend"], bytes(16)); mu.mem_write(sym["ovl_guard10"], struct.pack("<I", 905))
+    togg = []
+    for _ in range(6):                                     # (each on: 90.5 % + its own cost, however often)
+        setf("delay2", 0); call("ovl_guard", rd(sym["chain_len"]) & 0xFF)
+        setf("delay2", 1); call("ovl_guard", rd(sym["chain_len"]) & 0xFF); togg.append(getf("delay2"))
+    mu.mem_write(sym["ovl_pend"], bytes(16)); mu.mem_write(sym["ovl_guard10"], bytes(4))
+    check("app (#94): overload guard: a block switched on and off again and again counts once", togg == [1.0] * 6, f"{togg}")
     # overload relief: copies too (a kind's last copy first)
     setf("amp", 0); setf("cab", 0); setf("rev", 0); setf("mod", 0)
     call("overload_relief"); r1 = (getf("delay"), getf("delay2"))
@@ -3698,9 +3721,21 @@ if "command" in sym and "accept_upload" in sym:
     call("crash_show_saved")
     mu.hook_del(hk_)
     gone_ = struct.unpack_from("<I", bytes(flash[0xF5A000:0xF5A004]))[0]
+    seen_ = struct.unpack_from("<I", bytes(flash[0xF5A0FC:0xF5A100]))[0]
     check("app (build 93): on the Tiny Stomp a saved crash record goes away with its own knob press (GPIO1_20), not "
-          "the Lite's pin (low there)", saved_ == 0x3243534F and knob_["n"] >= 40 and gone_ == 0xFFFFFFFF,
-          f"saved {saved_:#x} reads {knob_['n']} after {gone_:#x}")
+          "the Lite's pin (low there)", saved_ == 0x3243534F and knob_["n"] >= 40 and gone_ == 0x3243534F and seen_ == 0,
+          f"saved {saved_:#x} reads {knob_['n']} after {gone_:#x} seen {seen_:#x}")
+    # #40: seen, it stays in the log but isn't shown again (no wait for the knob); crashlog reads it, clear empties it
+    wr(sym["crash_new"], 0); knob_["n"] = 0
+    hk_ = mu.hook_add(UC_HOOK_MEM_READ, knob_read, begin=G1, end=G1 + 3)
+    call("crash_show_saved"); mu.hook_del(hk_)
+    hc_ = stub("usb_write", grab_write)
+    cl = [reply(c__) for c__ in ("crashlog", "crashlog 1", "crashlog 2", "crashlog clear", "crashlog")]
+    mu.hook_del(hc_)
+    check("app (#40): a record seen stays in the log and isn't shown again; crashlog lists, reads and clears it",
+          knob_["n"] == 0 and rd(sym["crash_new"]) == 0 and cl[0] == "crashlog n=1" and cl[1].startswith("crashlog i=1 kind=hang build=")
+          and " pc=" in cl[1] and " code=" in cl[1] and cl[2].startswith("err") and cl[3] == "ok crashlog clear" and cl[4] == "crashlog n=0",
+          f"{knob_['n']} {cl}")
     # 8n. v62: knob only (the Tiny): Settings shows Menu after Footswitches, not Buttons / Footswitch lights; Home's
     # menu icon (after the preset name) opens the menu; a row picked closes it, then does it; a hold is Back (Home: the
     # menu; a block tile: still moves it); the Name page's hold: Store / Delete letter / Back to the list (on its slot);
@@ -3895,6 +3930,122 @@ if "command" in sym and "accept_upload" in sym:
           and bytes(flash[S7 + 24:S7 + 72]).rstrip(b"\0") == b"Renamed Amp | Crunch"
           and not st["ops"] and label(pk_nam, 7) == "8 (empty)" and label(pk_nam, 6) == lab7,
           f"{rn1} {lab7!r} {ops_rn} {rn2} {rn3} {rn4} {rn5} {st['ops']}")
+    # build 163 (#98) Normalize: the Amp's level match = the file's (-18 - loudness) + its model's Normalize (by the slot
+    # header's CRC, in its sector 0x00F5C000). Learn Normalize ends after 8 s of playing (the DSP's totals, written
+    # here as the audio interrupt would) and sets it; turning it applies at once and saves once it rests 1 s; 0 dB
+    # drops the entry; both Amps playing the model follow; a double press resets it to 0; a model change or 30 s
+    # without playing stops learning
+    LVL = 0x00F5C000
+    LRN = sym["_ZN12_GLOBAL__N_1L5learnE"]                # (struct AmpLearn: on, two filters, e_in 36, e_out 40, n 44)
+    NZ = sym["amp_nz"]
+    nd_ = lambda: fl(sym["amp_norm_db"])
+    eng_ = lambda: bytes(mu.mem_read(sym["lv_eng"], 1))[0]
+    def rows_():                                      # the Amp page's row names
+        a_ = call("amp_variant", BUF); n_ = bytes(mu.mem_read(BUF, 1))[0]
+        return [lstr(rd(a_ + 28 * i_)) for i_ in range(n_)]
+    def played(g_db):                                 # 8 s counted, the model's gain g_db
+        mu.mem_write(LRN + 36, struct.pack("<ffI", 1.0, 10 ** (g_db / 10), 8 * 48000))
+    def entries():                                    # magic, version, the entries (and the level they are at: lvl_at_())
+        h_ = bytes(flash[LVL:LVL + 20])
+        n_ = struct.unpack("<I", h_[8:12])[0] if h_[:4] == b"OSLV" else 0
+        return h_[:4], struct.unpack("<I", h_[4:8])[0], [struct.unpack("<If", bytes(flash[LVL + 20 + 8 * i_:LVL + 28 + 8 * i_])) for i_ in range(min(n_, 8))]
+    lvl_at_ = lambda: struct.unpack("<f", bytes(flash[LVL + 16:LVL + 20]))[0]
+    later = lambda ms_: wr(sym["main_ms"], rd(sym["main_ms"]) + ms_)
+    hk_lv = [stub("usb_write", grab_write)]
+    wf(sym["amp_model"], 6.0); wf(sym["amp_on"], 1.0); call("pk_update", pk_nam)
+    crc7 = struct.unpack("<I", bytes(flash[S7 + 16:S7 + 20]))[0]
+    file7 = -18 - struct.unpack("<f", bytes(flash[S7 + 20:S7 + 24]))[0]
+    lv0, nd0, rw0 = reply("normalize"), nd_(), rows_()
+    st["ops"].clear()
+    lv1 = reply("normalize 1 learn"); e1_ = eng_()
+    played(-6.0); call("lv_poll")
+    ops_l, m1_ = list(st["ops"]), um()
+    nz1, nd1, lv2, en1 = fl(NZ), nd_(), reply("normalize"), entries()
+    wr(sym["lvl_n"], 0); call("lvl_init"); wf(NZ, 0.0)   # (as after a restart: the sector read, the model loaded again)
+    wr(pk_nam + 88, rd(pk_nam + 88) + 1); call("pk_update", pk_nam)   # (struct picker: slot_gen 88)
+    nz2 = fl(NZ)
+    check("app (build 163): Normalize: 0 dB (the file's level match) until set; Learn Normalize with 8 s of playing at "
+          "-6 dB gain sets the level match to 5.8 + 6 = 11.8 dB (Normalize = 9.8 - the file's), saved in its own sector, "
+          "kept after a restart; the Amp page's last rows: Normalize, Learn Normalize",
+          lv0.startswith("amp1 file=%.1f normalize=0.0 learning=- crc=%d " % (file7, crc7)) and abs(nd0 - file7) < 1e-4
+          and rw0[-2:] == ["Normalize", "Learn Normalize"]
+          and lv1 == "ok normalize learning" and e1_ == 0 and abs(nd1 - 11.8) < 1e-4 and abs(nz1 - (11.8 - file7)) < 1e-4
+          and "normalize=%.1f learning=-" % (11.8 - file7) in lv2 and m1_.startswith("Normalize learned: +")
+          and ops_l and all(LVL <= a_ and a_ + n_ <= LVL + 0x1000 for _, a_, n_, _w in ops_l)
+          and en1[:2] == (b"OSLV", 3) and lvl_at_() == 0.0 and len(en1[2]) == 1 and en1[2][0][0] == crc7 and abs(en1[2][0][1] - nz1) < 1e-6
+          and abs(nz2 - nz1) < 1e-6,
+          f"{lv0!r} {nd0} {rw0} {lv1!r} {e1_} {nd1} {nz1} {lv2!r} {m1_!r} {ops_l[:2]} {en1} {nz2}")
+    # turned on the pedal: used at once (both Amps, the second plays the same model), saved once it rests
+    crc2_ = rd(sym["amp_crc"] + 4)
+    st["ops"].clear()
+    wf(NZ, 3.0); call("lv_poll")
+    nd3, nz2b, ops_a = nd_(), fl(NZ + 4), list(st["ops"])
+    later(1100); call("lv_poll")
+    ops_b, en3, m3a_ = list(st["ops"]), entries(), um()
+    ok_def = call("ctl_default", NZ, BUF); def_ = fl(BUF)
+    wf(NZ, 0.0); call("lv_poll"); later(1100); call("lv_poll"); en4, nd4 = entries(), nd_()
+    check("app (build 163): Normalize turned to +3 dB: the level match follows at once (the second Amp too, same model), "
+          "saved 1 s after it rests (a message says: to the model); a double press's default is 0 dB; 0 dB drops the entry",
+          abs(nd3 - (file7 + 3.0)) < 1e-4 and (crc2_ != crc7 or abs(nz2b - 3.0) < 1e-6) and not ops_a and ops_b
+          and m3a_ == "Normalize saved to the model (all presets)"
+          and en3[2] == [(crc7, 3.0)] and ok_def == 1 and def_ == 0.0 and en4[2] == [] and abs(nd4 - file7) < 1e-4,
+          f"{nd3} {crc2_} {nz2b} {ops_a} {len(ops_b)} {en3} {m3a_!r} {ok_def} {def_} {en4} {nd4}")
+    # USB: set, back to 0; stopped: a model change, 30 s without playing, 'stop'; refused: no Amp 3, the Amp off
+    u1_ = reply("normalize 1 -2.5"); nd5 = nd_(); en5a = entries(); later(1100); call("lv_poll"); en5, nz5 = entries(), fl(NZ)
+    u2_ = reply("normalize 1 +0"); later(1100); call("lv_poll"); en6 = entries()
+    reply("normalize 1 learn"); wr(sym["amp_crc"], crc7 ^ 1); call("lv_poll"); s1_, m2_ = eng_(), um()
+    wr(sym["amp_crc"], crc7)
+    reply("normalize 1 learn"); later(31000); call("lv_poll"); s2_, m3_ = eng_(), um()
+    reply("normalize 1 learn"); mu.mem_write(LRN + 44, struct.pack("<I", 4 * 48000))   # (half way)
+    mu.mem_write(BUF, b"\0" * 64); call("nz_status", BUF); stl_ = bytes(mu.mem_read(BUF, 64)).split(b"\0")[0].decode()
+    s3_ = reply("normalize 1 stop"); s4_ = eng_(); on_ = bytes(mu.mem_read(LRN, 1))[0]
+    mu.mem_write(BUF, b"\0" * 64); call("nz_status", BUF); stl2_ = bytes(mu.mem_read(BUF, 64)).split(b"\0")[0].decode()
+    e3_ = reply("normalize 3 learn")
+    wf(sym["amp_on"], 0.0); e4_ = reply("normalize 1 learn"); wf(sym["amp_on"], 1.0)
+    check("app (build 163): 'normalize 1 -2.5' sets it (used at once, saved once it rests 1 s, as the knob), '+0' drops it; Learn Normalize stops when the model "
+          "changes, after 30 s without playing and on 'stop' (the DSP no longer measures); Amp 3 and an Amp that is "
+          "off are refused; the status line's nz= nz_learn= (for the Manager)",
+          u1_ == "ok normalize" and abs(nd5 - (file7 - 2.5)) < 1e-4 and en5a[2] == [] and en5[2] == [(crc7, -2.5)] and nz5 == -2.5 and u2_ == "ok normalize" and en6[2] == []
+          and s1_ == 0xFF and m2_ == "Learn Normalize stopped: the model changed" and s2_ == 0xFF
+          and m3_ == "Learn Normalize stopped: nothing played" and s3_ == "ok normalize stopped" and s4_ == 0xFF
+          and on_ == 0 and e3_.startswith("err normalize") and e4_ == "err normalize Turn the Amp on first"
+          and stl_ == " nz=0.0,0.0 nz_learn=1:50" and stl2_ == " nz=0.0,0.0 nz_learn=-",
+          f"{u1_!r} {en5} {nz5} {u2_!r} {en6} {s1_} {m2_!r} {s2_} {m3_!r} {s3_!r} {s4_} {on_} {e3_!r} {e4_!r} {stl_!r} {stl2_!r}")
+    # Settings > Sound > Normalize Level: changed, it waits for the setting to rest 1 s, then every model's Normalize
+    # moves by the change (one landing on 0 dB: dropped) and the table keeps the level; a learn aims 1 dB louder per dB
+    other_ = crc7 ^ 0x55
+    reply("normalize 1 1.5"); later(1100); call("lv_poll"); from unicorn.arm_const import UC_ARM_REG_S0
+    def lvl_put_(c_, d_):                             # (a float argument: in s0, hard-float)
+        mu.reg_write(UC_ARM_REG_S0, struct.unpack("<I", struct.pack("<f", d_))[0]); return call("lvl_put", c_)
+    lvl_put_(other_, -1.0); en6b = entries()
+    SNZ = sym["s_nz_level"]
+    st["ops"].clear(); wf(SNZ, 1.0); call("lv_poll"); later(500); call("lv_poll"); ops_w = list(st["ops"])
+    later(600); call("lv_poll")
+    en7, at7, nz7, nd7 = entries(), lvl_at_(), fl(NZ), nd_()
+    reply("normalize 1 learn"); played(-6.0); call("lv_poll"); nz8 = fl(NZ)
+    wr(sym["lvl_n"], 0); call("lvl_init"); at8 = fl(sym["lvl_at"])
+    check("app (build 163): Normalize Level +1 dB: after it rests 1 s every model's Normalize moves 1 dB (+1.5 -> +2.5, "
+          "-1 -> 0: dropped), the level match follows at once, the table keeps the level; a learn then aims 1 dB louder",
+          en6b[2] == [(crc7, 1.5), (other_, -1.0)] and not ops_w and en7[2] == [(crc7, 2.5)] and at7 == 1.0 and nz7 == 2.5 and abs(nd7 - (file7 + 2.5)) < 1e-4
+          and abs(nz8 - (12.8 - file7)) < 1e-4 and at8 == 1.0,
+          f"{en6b} {ops_w[:1]} {en7} {at7} {nz7} {nd7} {nz8} {at8}")
+    # build 165's table (version 2: no level, entries at 16; its target 2 dB lower) is read as at -2 dB, so at Normalize
+    # Level 0 its models move up 2 dB once
+    old_ = bytearray(b"\xff" * 0x1000)
+    ent_ = struct.pack("<If", crc7, 1.5)
+    old_[:16] = b"OSLV" + struct.pack("<III", 2, 1, zlib.crc32(ent_) & 0xFFFFFFFF); old_[16:24] = ent_
+    flash[LVL:LVL + 0x1000] = old_
+    wf(SNZ, 0.0); wf(sym["nzl_seen"], 0.0)
+    wr(sym["lvl_n"], 0); call("lvl_init"); at9, n9 = fl(sym["lvl_at"]), rd(sym["lvl_n"])
+    call("lv_poll"); later(1100); call("lv_poll")
+    en10, nz10 = entries(), fl(NZ)
+    check("app (build 163): build 165's Normalize table (version 2) is read as at -2 dB: at Normalize Level 0 its models "
+          "move up 2 dB once (+1.5 -> +3.5), saved as version 3",
+          at9 == -2.0 and n9 == 1 and en10[:2] == (b"OSLV", 3) and en10[2] == [(crc7, 3.5)] and lvl_at_() == 0.0 and nz10 == 3.5,
+          f"{at9} {n9} {en10} {nz10}")
+    reply("normalize 1 0")
+    for h in hk_lv:
+        mu.hook_del(h)
     # build 139: 'upload .. keep' and 'save N keep' leave the Amp's pick alone; without keep they select, as before
     wf(sym["amp_model"], 6.0)
     wr(up + 32, 1); k1 = upload(img2); p1 = fl(sym["amp_model"]); wr(up + 32, 0)
@@ -3966,6 +4117,27 @@ if "command" in sym and "accept_upload" in sym:
     check("app (v77): fxinfo: a factory module (Chorus: Mod, type 0)", i10.get("where") == "factory" and i10.get("kind") == "5"
           and i10.get("val") == "0" and i10.get("name") == "Chorus", str(i10)[:160])
     chorus = (fxdir / "mod-0.osfx").read_bytes()
+    # build 169 (#103): the module RAM is a pool: a module may take up to its kind's limit of it
+    def big(f, id_, total=None, **fields):                 # ... with this much RAM in all, or raw header fields
+        h = list(struct.unpack_from(HDR1, f))
+        a64 = lambda v: (v + 63) & ~63
+        if total is not None: h[11] = total - a64(a64(h[10] + 4 * (12 + 8 + 64 + 64)) + h[6] + h[7])
+        for k_, v in fields.items(): h[dict(bss=7, stack=10, arena=11)[k_]] = v
+        return osfx2(struct.pack(HDR1, *h) + f[struct.calcsize(HDR1):], id_)
+    hall, dly = (fxdir / "rev-1.osfx").read_bytes(), (fxdir / "dly-0.osfx").read_bytes()
+    drv = (fxdir / "od-6.osfx").read_bytes()
+    took = [(k_, n_, fxput(big(f, "test.big", n_))) for k_, f, n_ in
+            (("OD/FX", drv, 35456), ("OD/FX", drv, 0x20000), ("Mod", chorus, 0x20000), ("Reverb", hall, 475392),
+             ("Reverb", hall, 0x80000), ("Delay", dly, 0x108000)) if fxcmd(f"fxdel {fnv('test.big')}") is not None]
+    fxcmd(f"fxdel {fnv('test.big')}")
+    check("app (build 169): modules that need more RAM than a slot's old part install, up to 128 KB (OD/FX, Mod), "
+          "512 KB (Reverb), 1,056 KB (Delay)", all(r.startswith("ok fxput") for _, _, r in took), str(took))
+    over = [fxput(big(f, "test.big", n_ + 64)) for f, n_ in ((drv, 0x20000), (chorus, 0x20000), (hall, 0x80000), (dly, 0x108000))]
+    over += [fxput(big(chorus, "test.big", **kw)) for kw in (dict(arena=0xFFFFFFC0), dict(stack=0xFFFFFF00), dict(bss=0xFFFFFFC0))]
+    check("app (build 169): one that needs more is refused, also where the sum of its parts would wrap",
+          all(r == "err fxput needs too much memory" for r in over) and call("fxreg_count") == n0, str(over))
+    mods = fxcmd("mods")
+    check("app (build 169): 'mods' gives the module RAM in use and its size", " ram=" in mods and "/4194304 " in mods, mods[:200])
     m2 = osfx2(chorus, "test.chorus-two", "Chorus Two")
     st["ops"].clear()
     r_ = fxput(m2)
@@ -4075,6 +4247,21 @@ if "command" in sym and "accept_upload" in sym:
         d_ = fxcmd(f"fxdel {fnv(fid)}")
         check("app (v77): deleting the replacement brings the factory one back", d_ == "ok fxdel" and
               fxinfo(10).get("where") == "factory" and call("fxreg_count") == 29, d_)
+        # #95: every factory Mod uninstalled: none comes back into the Type list (before, all of them did), and a Mod
+        # added then starts as one that is there
+        mods_ = [i_ for i_ in range(call("fxreg_count")) if fxinfo(i_).get("kind") == "5" and fxinfo(i_).get("where") == "factory"]
+        ids_ = [fxinfo(i_)["id"] for i_ in mods_]
+        r_ = [fxcmd(f"fxdel {fnv(x_)}") for x_ in ids_]; call("tv_poll")
+        n0_ = rd(sym["tv_n"] + 4)
+        fxput(m2); call("tv_poll"); n1_ = rd(sym["tv_n"] + 4)
+        fc_ = fl(sym["chain_free"]); cp_ = bytes(mu.mem_read(sym["chain_pos"], 4 * 24)); wf(sym["chain_free"], 1.0)
+        for i_ in range(8): wf(sym["chain_pos"] + 4 * i_, -1.0)
+        setf("mod_type", 0); add_ = call("chain_add", 5, 0); ty_ = getf("mod_type")
+        mu.mem_write(sym["chain_pos"], cp_); wf(sym["chain_free"], fc_)
+        fxcmd(f"fxdel {num}"); fxcmd("fxrestore"); setf("mod_type", 0); call("tv_poll")
+        check("app (#95): every built-in Mod uninstalled: the Type list holds only what is installed; a Mod added is one of those",
+              len(ids_) == 9 and set(r_) == {"ok fxdel"} and n0_ == 0 and n1_ == 1 and add_ == 5 and ty_ == num
+              and rd(sym["tv_n"] + 4) == 9, f"{len(ids_)} {set(r_)} {n0_} {n1_} {add_} {ty_} {rd(sym['tv_n'] + 4)}")
     else:
         print("SKIP  app (v77): hiding a factory module (the pack has no ids yet: format 1)")
     setf("mod_type", 0); setf("mod_m0", 0.0); call("tv_poll")
@@ -4105,4 +4292,31 @@ if "command" in sym and "accept_upload" in sym:
         wf(sym[k], v)
     check("app (v74): read-only data in flash: the audio processor (every block on), the input tick and the overload "
           "guard read nothing from the resource area", not hits, " ".join(hex(x) for x in sorted(set(hits))[:8]))
+    # #94: an effect that stopped (failed) stays silent while it is on; switched off and on again, it is asked for once more
+    asked = []
+    hw = mu.hook_add(UC_HOOK_CODE, lambda uc, a_, sz_, d_: asked.append(uc.reg_read(UC_ARM_REG_R0)), begin=sym["fxh_want"] & ~1, end=sym["fxh_want"] & ~1)
+    def blocks_(on_, n_=2):
+        wf(sym["drive_on"], on_)
+        asked.clear()
+        for _ in range(n_): call("app_proc", IOB, IOB + 0x1000, IOB + 0x2000, 32)
+        return asked.count(0)
+    drv_ = fl(sym["drive_on"]); hc_ = stub("usb_write", grab_write)
+    cmd("chain free"); cmd("chain drive"); mu.hook_del(hc_); call("chain_poll")
+    blocks_(1.0, 4)
+    wr(sym["S"] + 0xAC, 3)                                 # (slot 0's state: FXH_FAILED)
+    q_ = [blocks_(1.0), blocks_(0.0), blocks_(1.0)]
+    mu.hook_del(hw); wf(sym["drive_on"], drv_)
+    check("app (#94): an effect that stopped is started again when its block is switched off and on (once), not before",
+          q_ == [0, 0, 1], f"{q_} chain {rd(sym['chain_len'])}")
+    # #104: Screen Brightness: what is sent is darker, the picture itself unchanged; 100 %: sent as drawn
+    px_ = [0xFFFF, 0xF800, 0x07E0, 0x001F, 0x0000, 0x8410, 0x1234, 0xFFFF]
+    mu.mem_write(0x80000000, struct.pack("<8H", *px_))
+    call("lcd_set_bright", 50); d50 = call("dimmed", 0, 8) & 0xFFFFFFFF; g50 = struct.unpack("<8H", bytes(mu.mem_read(d50, 16)))
+    call("lcd_set_bright", 100); d100 = call("dimmed", 0, 8) & 0xFFFFFFFF
+    def half(c_):
+        r_, g__, b_ = c_ >> 11, c_ >> 5 & 63, c_ & 31
+        return (r_ * 16 + 16) >> 5 << 11 | (g__ * 16 + 16) >> 5 << 5 | (b_ * 16 + 16) >> 5
+    check("app (#104): Screen Brightness 50 %: half of each colour is sent, the framebuffer unchanged; 100 %: sent as drawn",
+          list(g50) == [half(c_) for c_ in px_] and struct.unpack("<8H", bytes(mu.mem_read(0x80000000, 16))) == tuple(px_)
+          and d50 == 0x80040000 and d100 == 0x80000000, f"{[hex(x) for x in g50]} {d50:#x} {d100:#x}")
     sys.exit(0 if ok else 1)

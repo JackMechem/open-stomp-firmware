@@ -35,6 +35,7 @@
  * interrupt leaves ~15 % of) doesn't wait on the panel's bus (lcd_set_dma). FB is volatile 16-bit: the SDRAM may be
  * Device memory (mem.h), where only aligned accesses work. */
 #define FB        ((volatile uint16_t *)0x80000000u)
+#define DIM       ((volatile uint16_t *)0x80040000u)      /* #104: what is sent when dimmed (the same 1 MB, past FB) */
 #define BAND      LCD_BAND
 #define NBANDS    (LCD_H / BAND)
 static int fbm;                                          /* framebuffer mode on */
@@ -317,6 +318,30 @@ uint32_t lcd_band_sum(int band)                          /* FNV-1a over the band
     return h;
 }
 
+/* #104: Screen Brightness. The backlight has no control the firmware knows of, so the picture itself is darkened: lcd_flush
+ * sends the changed bands from a darker copy (DIM), so the DMA still does the sending. The crash screen isn't dimmed. */
+static int bright = 32;                                  /* 32: as drawn */
+void lcd_set_bright(int pct)
+{
+    int b = pct >= 100 ? 32 : ((pct < 10 ? 10 : pct) * 32 + 50) / 100;
+    if (b == bright) return;
+    bright = b;
+    if (fbm) mark(0, 0, LCD_W, LCD_H);
+}
+/* rows y0 .. y0 + h - 1 as sent */
+static const volatile uint16_t *dimmed(int y0, int h)
+{
+    int at = y0 * LCD_W;
+    if (bright == 32) return FB + at;
+    uint32_t k = (uint32_t)bright;
+    for (int i = at; i < at + h * LCD_W; i++) {          /* (green moved up: the three in one product, rounded) */
+        uint32_t c = FB[i];
+        c = (((c | c << 16) & 0x07E0F81Fu) * k + 0x02008010u) >> 5 & 0x07E0F81Fu;
+        DIM[i] = (uint16_t)(c | c >> 16);
+    }
+    return DIM + at;
+}
+
 void lcd_set_diff(int on) { diff = on != 0; }
 void lcd_set_whole(int on) { whole = on != 0; }
 void lcd_set_dma(int on)
@@ -346,7 +371,7 @@ static void flush_dma(void)
     while (e + 1 < NBANDS && dx0[e + 1] <= dx1[e + 1]) e++;
     for (int k = b; k <= e; k++) { dx0[k] = LCD_W; dx1[k] = -1; }
     int y0 = b * BAND, h = (e - b + 1) * BAND;
-    const volatile uint16_t *src = FB + y0 * LCD_W;
+    const volatile uint16_t *src = dimmed(y0, h);
     dcache_clean(src, (uint32_t)(h * LCD_W * 2));      /* the DMA reads the SDRAM, not the cache */
     window(0, y0, LCD_W, h);
     dma_t0 = DWT_CYCCNT;
@@ -355,30 +380,9 @@ static void flush_dma(void)
     lcd_st.dma_px += (uint32_t)(h * LCD_W);
 }
 
-static uint8_t lcd_br = 255;
-
-static inline uint16_t dim565(uint16_t c, uint8_t br)
-{
-    uint32_t r = ((c >> 11) & 0x1Fu) * br >> 8;
-    uint32_t g = ((c >> 5)  & 0x3Fu) * br >> 8;
-    uint32_t b = ( c        & 0x1Fu) * br >> 8;
-    return (uint16_t)((r << 11) | (g << 5) | b);
-}
-
-void lcd_set_bright(uint8_t br)
-{
-    if (br == lcd_br) return;
-    while (dma_busy()) { }
-    lcd_br = br;
-    for (int b = 0; b < NBANDS; b++) { dx0[b] = 0; dx1[b] = LCD_W - 1; }
-}
-
-uint8_t lcd_get_bright(void) { return lcd_br; }
-
-static void flush_cpu(void)
+static void flush_cpu(int dim)
 {
     uint32_t t0 = DWT_CYCCNT;
-    uint8_t br = lcd_br;
     for (int b = 0; b < NBANDS; ) {
         if (dx0[b] > dx1[b]) { b++; continue; }
         int e = b, x0 = dx0[b], x1 = dx1[b];             /* neighbouring changed bands: one window */
@@ -389,13 +393,10 @@ static void flush_cpu(void)
         }
         int y0 = b * BAND, h = (e - b + 1) * BAND, w = x1 - x0 + 1;
         window(x0, y0, w, h);
+        const volatile uint16_t *src = dim ? dimmed(y0, h) : FB + y0 * LCD_W;
         for (int r = 0; r < h; r++) {
-            const volatile uint16_t *p = FB + (y0 + r) * LCD_W + x0;
-            if (br == 255) {
-                for (int i = 0; i < w; i++) LCD_DATA16 = p[i];
-            } else {
-                for (int i = 0; i < w; i++) LCD_DATA16 = dim565(p[i], br);
-            }
+            const volatile uint16_t *p = src + r * LCD_W + x0;
+            for (int i = 0; i < w; i++) LCD_DATA16 = p[i];
         }
         for (int k = b; k <= e; k++) { dx0[k] = LCD_W; dx1[k] = -1; }
         lcd_st.cpu_px += (uint32_t)(w * h);
@@ -408,8 +409,8 @@ static void flush_cpu(void)
 void lcd_flush(void)
 {
     if (!fbm) return;
-    if (dma_ok && dma_on && lcd_br == 255) flush_dma();
-    else flush_cpu();
+    if (dma_ok && dma_on) flush_dma();
+    else flush_cpu(1);
 }
 
 /* everything, before returning (start-up, a crash screen; also from an interrupt): the CPU sends */
@@ -417,5 +418,5 @@ void lcd_flush_sync(void)
 {
     if (!fbm) return;
     while (dma_busy()) { }
-    flush_cpu();
+    flush_cpu(0);
 }

@@ -30,10 +30,12 @@ static int tv_nfactory(int kind) { return kind == 1 ? OD_TYPES : kind == 5 ? MOD
 
 static void tv_lists(void)
 {
+    int has = 0;                                           /* kinds the registry has factory types of, deleted or not */
     for (int k = 0; k < 4; k++) tv_n[k] = 0;
     for (int pass = 0; pass < 2; pass++)                   /* the factory types (or what replaces them), then the rest */
         for (int j = 0; j < fxreg_count(); j++) {
             const struct fxreg *g = fxreg_at(j);
+            if (g->where != FXR_INSTALLED) has |= 1 << tv_k(g->kind);
             if (g->where == FXR_HIDDEN || g->where == FXR_REPLACED) continue;
             if ((g->val < (int32_t)OSFX_NUM_BASE) != (pass == 0)) continue;
             int k = tv_k(g->kind);
@@ -44,8 +46,9 @@ static void tv_lists(void)
                 tv_n[k]++;
             } else tv_list[k][tv_n[k]++] = g->val;
         }
-    for (int k = 0; k < 4; k++)                            /* (no factory modules listed: the browser build) */
-        if (!tv_n[k] || tv_list[k][0] >= (int32_t)OSFX_NUM_BASE) {
+    for (int k = 0; k < 4; k++)                            /* (no factory modules at all: the browser build. All of a
+                                                              kind deleted: they stay out of the list, #95) */
+        if (!(has >> k & 1)) {
             int nf = tv_nfactory(tv_kinds[k]);
             for (int j = tv_n[k] - 1; j >= 0; j--) tv_list[k][j + nf] = tv_list[k][j];
             for (int j = 0; j < nf; j++) tv_list[k][j] = j;

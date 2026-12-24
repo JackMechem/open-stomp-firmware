@@ -157,6 +157,12 @@ What a new Amp or Cab starts with: in a new preset, or when you add one to a Fre
   model without a fitted filter plays Native either way.
 - **New Cab Length** [Full]: Full, 43 ms, 21 ms, 11 ms or 5 ms (see [Cab](blocks.md#cab-irs)).
 
+**Amp Models**
+
+- **Normalize Level** [0 dB]: -12 to +12 dB. How loud **Learn Normalize** sets models (see
+  [Amp](blocks.md#amp-nam-models)). Changing it moves every model that has a Normalize by the same amount, so they stay
+  level with each other; models at 0 dB (the file's level) don't move.
+
 **Presets and Chains**
 
 - **Tails Across Presets** [Ring out]: what delay repeats and reverb tails do when you load another preset.
@@ -224,6 +230,8 @@ What the pedal does when a preset needs more of the processor than there is. All
   ![Midnight](images/theme-midnight.png) ![Graphite](images/theme-graphite.png) ![Ocean](images/theme-ocean.png) ![Forest](images/theme-forest.png)
   ![Ember](images/theme-ember.png) ![Violet](images/theme-violet.png) ![Amber Terminal](images/theme-amber-terminal.png) ![Slate](images/theme-slate.png)
 
+- **Screen Brightness** [100%]: 10 to 100 %, darker for dark stages. The picture is darkened, not the light behind it, so
+  black stays as it is and the battery lasts no longer.
 - **Preset Name Size** [Auto]: Auto, Large, Medium.
 - **Edited Mark** [\* by the name]: or **The word (as before)**: "Edited" in the status bar, "edited" in the preset list.
 - **Chain Tiles Show** [Setting]: Setting, On / Off, Name only.
@@ -448,7 +456,8 @@ bug report. Normal use doesn't need this card.
 - **MIDI and USB Monitor**: the same page as **MIDI > MIDI Monitor**.
 - **Battery and Power**: the battery (its level, and its **Voltage** to the millivolt: a load such as the amp or
   Bluetooth shows as a small dip), charging and USB power.
-- **Crash Log**: the crash or hang the last start showed, if there was one (**No crash since the last start**).
+- **Crash Log**: the newest crash or hang the pedal has saved, if any (**No crashes saved**). It keeps the last ones, up to
+  16; over USB, `crashlog` lists them and `crashlog clear` empties the log.
 
 **Settings**
 

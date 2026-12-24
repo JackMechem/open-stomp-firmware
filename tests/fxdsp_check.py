@@ -6,6 +6,8 @@ moving, a free chain's extra instances, a preset change's cut) run once with the
 match sample for sample, every module must load and none may fail. Build 77: the same session again with the stereo
 output (both sides: modules = built in), and Mono as it was before stereo, bit for bit (MONO_SHA256), its right side
 the left.
+Build 169: the module RAM as a pool (the harness's pool_check, with a small one): no room, room again, a preset change
+with it nearly full, room only in pieces.
 Build 80: then one module hidden and shown again: only the slots playing it load again (the harness's reload_check).
 
 Run from the repository's top, in firmware/'s nix shell (needs qemu-system-arm)."""
@@ -25,7 +27,7 @@ OUT = os.path.abspath(os.path.join(FW, sys.argv[1] if len(sys.argv) > 1 else "bu
 # or to the session changes it: then (and only then) update it.
 MONO_SHA256 = "f5a720f9552c8dee51c906ab783c4abd04fb6ef6027222e0c989b4a02fd74b98"
 RAM = ["-DFXMODS_RAM_BASE=0x60400000u", "-DFXMODS_MPU_BASE=0x60000000u", "-DFXMODS_MPU_LOG2=23",
-       "-DFXMODS_MPU_SRD=0x0Fu"]                       # (qemu.ld: 0x60400000..0x60800000)
+       "-DFXMODS_MPU_SRD=0x0Fu", "-DFXMODS_NO_COLD"]                       # (qemu.ld: 0x60400000..0x60800000)
 
 
 def step(msg):
@@ -60,6 +62,12 @@ for out in ("mono", "stereo"):
          "drivers/fxstore.c", "drivers/modfx.c", *link, "-o", elves[("modules", out)]], "the modules' test firmware")
     run(["arm-none-eabi-gcc", *cflags, "-Idsp", "-DBUILTIN", *st, os.path.join(q, "main.c"), f"{OUT}/fx_host_builtin.o",
          *link, "-o", elves[("built in", out)]], "the built-in test firmware")
+
+
+elves[("pool", "")] = f"{OUT}/fxdsp_pool.elf"
+run(["arm-none-eabi-gcc", *cflags, "-Idsp", *RAM, "-DMODULES", "-DPOOL_CHECK", "-DFXMODS_RAM_SIZE=0x280000u",
+     "-Wno-unused-function", os.path.join(q, "main.c"), "drivers/fxmods.c", "drivers/fxstore.c", "drivers/modfx.c", *link,
+     "-o", elves[("pool", "")]], "the pool's test firmware")
 
 
 def qemu(key):
@@ -111,7 +119,11 @@ def same(a, b, what):
           + (f", first at {diff[0]} = block {diff[0] // 32}: {fa[diff[0]]} vs {fb[diff[0]]}" if diff else "") + ")")
 
 
+pool = logs[("pool", "")]
+check("pool checked" in pool and "FAIL" not in pool and "CRASH" not in pool, f"the module RAM pool ({pool.count('pool ok')} cases)")
 for key in elves:
+    if key[0] == "pool":
+        continue
     check("done" in logs[key] and "CRASH" not in logs[key] and "FAIL" not in logs[key], f"{key[0]}, {key[1]}: ran to the end")
 for out in ("mono", "stereo"):
     m = re.search(r"loads (\d+) fails (\d+)", logs[("modules", out)])

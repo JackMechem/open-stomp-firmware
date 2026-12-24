@@ -39,17 +39,23 @@ built, so this works without a network too. To add your own effect to the librar
 [Contribute](https://open-stomp.dev/contribute/effects).
 
 The pedal checks a file before it stores it and refuses one that is damaged, made for another firmware version, or
-needs more memory than its block has. It doesn't ask who made an effect: anyone can install anything. A module runs
+needs more memory than an effect of its kind may have. It doesn't ask who made an effect: anyone can install anything. A module runs
 in a sandbox, so a faulty one can't crash the pedal. If one misbehaves (it crashes, takes too long or makes no
 sense), the pedal switches it off, its block plays dry, and the screen says which effect stopped and why: **NAME
 stopped** with **it crashed**, **took too long**, **bad output** or **refused to start**, or **NAME can't load** with
 **no room** or **damaged**.
 
+**No room** means the preset's effects together need more memory than the pedal has for them (4 MB, or their code's
+part of the fast memory). The built-in effects' memory always fits; large installed ones may not, for example three delays and two
+large reverbs in one chain. Take an effect out of the chain, or pick a smaller one, and the block that had no room
+plays by itself.
+
 | Limit | |
 |---|---|
 | Installed effects | 63 |
 | A module file | up to 32 KB |
-| Memory, per block | OD/FX and Mod 32 KB, Delay about 1 MB, Reverb 224 KB |
+| Memory, one effect | OD/FX and Mod up to 128 KB, Reverb 512 KB, Delay about 1 MB (before build 169: 32 KB, 224 KB, about 1 MB) |
+| Memory, all of a preset's | 4 MB together (before build 169, each block had its own part) |
 | Knobs | up to 8 |
 
 ## Deleting, and the built-in effects

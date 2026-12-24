@@ -98,7 +98,9 @@ screen. A hang means the main loop showed no sign of life for 2 s while the SAI 
 - the DSP load at the time;
 - a word-by-word comparison of the running code in ITCM against the app's copy in flash.
 
-The next start shows a saved record until the edit knob is pressed, then erases it.
+The sector is a log of up to 16 records (issue #40): a new one is appended, and when the sector is full it is erased and
+started over. The next start shows the newest record until the edit knob is pressed, which marks it seen (a word programmed
+to 0, no erase). USB: `crashlog` (how many), `crashlog <n>` (one, 1 the oldest), `crashlog clear`.
 
 **Why:** a pedal has no debugger attached on stage. A photo of the screen is enough to find the cause later. The record
 is shown again at the next start because the screen may not work at the moment of the fault (a fault on the LCD bus).
@@ -115,8 +117,9 @@ audio, not stuck in a loop. For a hang it is the DSP's share of the last 0.5 s, 
 
 ### The overload guard
 
-Before switching a block on, the audio interrupt (`ovl_guard` in `main.c`) adds the block's cost to the load the main
-loop last measured. If the sum would pass 92 % (`OVL_LIMIT`), the block stays off and the screen says why. Factory
+Before switching a block on, the audio interrupt (`ovl_guard` in `main.c`) adds the block's cost to the lowest of the main
+loop's last three load measurements (`ovl_guard10`; each the worst block of 100 ms, so one slow block doesn't count) and to
+the cost of what was switched on since (`ovl_pend`). If the sum would pass 92 % (`OVL_LIMIT`), the block stays off and the screen says why, as does the status line (`note=<count>:<text>`, `dsp_message`; issue #94). Factory
 blocks' costs are measured constants. An installed effect module is costed from its own header's `cost` field
 (`ovl_mcost`, filled by `tv_sync` in `fxtypes.h`).
 
@@ -435,11 +438,21 @@ costs no code space.
   treatment, and every pedal exercises the loader with the built-ins.
 - **Install is two writes.** The file is written first, then its 64-byte record. The record is the commit. **Why:** a
   power loss mid-install leaves a file with no record, which is simply an empty place.
-- **The sandbox.** A module runs unprivileged on its own stack, with the MPU allowing writes only to its own RAM. A
+- **The sandbox.** A module runs unprivileged on its own stack, with the MPU allowing writes only to the module RAM. A
   fault, running too long (`modfx_tick` from the SAI1 interrupt), or NaN/infinite output ends the call, switches the
   module off and passes its block dry. **Why:** anyone can write and install modules. A bad one must cost its own
   block, never the pedal.
 - **Relocation.** A module is linked at address 0. The loader patches its relocations (`relocate`) for where its code
   and data were placed. **Why:** modules load into whatever room is free in the code pool and module RAM.
+- **Two pools.** The slots share the code pool (the ITCM after the app) and, since build 169, the 4 MB of module RAM:
+  first fit, with 1 KB free above each module's RAM, where the next one's stack would overflow to. Before, each slot
+  had a fixed part of the RAM. **Why:** most of it sat unused while modules that needed a little more than their slot's
+  part were refused ([#103](https://github.com/JackMechem/open-stomp-firmware/issues/103)).
+  - Every slot that is asked for something else gives its parts back before anything loads. **Why:** a preset's new
+    modules must not need room beside its old ones.
+  - If a pool has the room but only in pieces, every slot loads again, packed from the start: a short silence in
+    them, and what rang on is cut. **Why:** what fits must not depend on what was loaded before.
+  - A module that found no room is tried again once there is enough.
+  - A limit per kind (`fxmods_ram_room`), checked at install, keeps one module from filling the pool.
 - **Cost.** A module's header states its cost in instructions per block, which the overload guard uses (see above).
   `tools/osfx.py` measures it.

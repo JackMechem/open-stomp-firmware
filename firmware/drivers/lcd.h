@@ -45,9 +45,8 @@ int lcd_idle(void);                 /* nothing left to send, no transfer going *
 const volatile uint16_t *lcd_fb(void);
 uint32_t lcd_band_sum(int band);
 void lcd_set_whole(int on);         /* v44: drawing waits for a DMA send to end: whole frames (default on) */
+void lcd_set_bright(int pct);       /* #104: 10..100 (default): the picture sent darker (framebuffer mode; not lcd_flush_sync) */
 void lcd_set_dma(int on);           /* DMA used when it passed its start-up check (default on) */
-void lcd_set_bright(uint8_t br);    /* software RGB565 dimming 0..255 (default 255) */
-uint8_t lcd_get_bright(void);
 void lcd_set_diff(int on);          /* write and send only pixels that change (default on) */
 struct lcd_stats {
     int dma;                        /* 1: the DMA works, 0: not found (the CPU sends), -1: it failed and was dropped */

@@ -86,6 +86,35 @@ struct AmpS {
     volatile bool light_jump;             /* issue #49: the next change of Engine is a jump, not a crossfade */
 };
 AmpS amps[NAM_ENGINES];
+/* Learn Normalize (#98): while on, Amp e's input (after its Input gain) and output (before its Output gain), both
+ * K-weighted (ITU-R BS.1770, 48 kHz: a high shelf, then a high-pass), summed as energy over the blocks whose input is
+ * above -50 dBFS (pauses don't count). The main loop starts it, reads it, stops it (dsp_amp_learn*). */
+struct Kw {
+    float s[2][2];                                         /* (direct form II transposed: the two stages' state) */
+    float run(float x) {
+        float y = 1.53512486f * x + s[0][0];
+        s[0][0] = -2.69169619f * x + 1.69065929f * y + s[0][1];
+        s[0][1] = 1.19839281f * x - 0.73248077f * y;
+        float z = y + s[1][0];
+        s[1][0] = -2.0f * y + 1.99004745f * z + s[1][1];
+        s[1][1] = y - 0.99007225f * z;
+        return z;
+    }
+};
+struct AmpLearn {
+    volatile bool on;
+    Kw ki, ko;
+    volatile float e_in, e_out;                            /* energy summed over the counted blocks */
+    volatile uint32_t n;                                   /* samples counted */
+};
+AmpLearn learn[NAM_ENGINES];
+/* the K-weighted energy of x[0..n) through k */
+__attribute__((noinline)) float kw_energy(Kw &k, const float *x, int n)
+{
+    float e = 0.0f;
+    for (int i = 0; i < n; i++) { float y = k.run(x[i]); e += y * y; }
+    return e;
+}
 float pre[DSP_MAX_BLOCK], ampbuf[DSP_MAX_BLOCK], lightbuf[DSP_MAX_BLOCK];
 /* build 77, stereo (dsp_params.out_stereo): st, the chain is stereo at this point of this block: pre the left, preR the
  * right. Mono blocks take the mix (to_mono); a stereo engine where the chain is still mono copies pre (to_stereo). */
@@ -127,7 +156,7 @@ XMem *X;
  * out (8 ms), then asks for the new one; the host makes it (on the pedal: the main loop loads its module, the block
  * dry meanwhile) and it comes in by itself. An instance that leaves the chain gives its engine up: back, it starts
  * from scratch (empty lines, as before). */
-struct FxSlot { int kind; int32_t want; float g; bool out; float w; };   /* w: stereo, the width through it (1 both
+struct FxSlot { int kind; int32_t want; float g; bool out; float w; bool on; };   /* w: stereo, the width through it (1 both
                                                               sides as they are, 0 their mix: a mono engine) */
 FxSlot fxs[FXH_SLOTS];
 float fx_dry[DSP_MAX_BLOCK], fx_dry_r[DSP_MAX_BLOCK];
@@ -223,7 +252,7 @@ extern "C" __attribute__((cold)) void dsp_init(float fs)
     fxh_init(fs);
     static const int kinds[FXH_SLOTS] = {fxe::K_OD, fxe::K_OD, fxe::K_OD, fxe::K_MOD, fxe::K_MOD, fxe::K_MOD,
                                          fxe::K_DLY, fxe::K_DLY, fxe::K_DLY, fxe::K_REV, fxe::K_REV};
-    for (int i = 0; i < FXH_SLOTS; i++) fxs[i] = {kinds[i], -1, 1.0f, false, 0.0f};
+    for (int i = 0; i < FXH_SLOTS; i++) fxs[i] = {kinds[i], -1, 1.0f, false, 0.0f, false};
     fx_flags = 0;
     X->eq_r.init(fs); X->geq_r.init(fs);
     for (int i = 0; i < 2; i++) X->xeq_r[i].init(fs);
@@ -265,6 +294,28 @@ extern "C" void dsp_reset(void)
 
 extern "C" float dsp_amp_light_at(int a) { return amps[a].light; }
 extern "C" void dsp_amp_light_jump_at(int a) { amps[a].light_jump = true; }
+/* (#98: the main loop's, in flash as its UI_COLD code: ui.h) */
+#if defined(__arm__) && !defined(OS_SIM)
+#define DSP_COLD __attribute__((section(".res.code"), noinline))
+#else
+#define DSP_COLD
+#endif
+extern "C" DSP_COLD void dsp_amp_learn(int a, int on)
+{
+    AmpLearn &L = learn[a];
+    L.on = false;
+    if (!on) return;
+    L.ki = Kw{}; L.ko = Kw{};
+    L.e_in = 0.0f; L.e_out = 0.0f; L.n = 0;
+    L.on = true;
+}
+extern "C" DSP_COLD uint32_t dsp_amp_learn_read(int a, float *e_in, float *e_out)
+{
+    AmpLearn &L = learn[a];
+    uint32_t n;
+    do { n = L.n; *e_in = L.e_in; *e_out = L.e_out; } while (n != L.n);   /* (the audio interrupt may add a block) */
+    return n;
+}
 extern "C" float dsp_amp_light(void) { return dsp_amp_light_at(0); }
 extern "C" void dsp_amp_light_jump(void) { dsp_amp_light_jump_at(0); }
 
@@ -356,7 +407,9 @@ void fx_run(int inst, bool on, float type, const float *k, const Ctx &c)
     FxSlot &f = fxs[s];
     int32_t t = tval(type, fxe::types_of(f.kind));
     int st = fxh_state(s);
-    if (f.want < 0 || (st != FXH_READY && t != f.want)) {  /* none yet, or loading / failed another type: this one */
+    bool again = on && !f.on && st == FXH_FAILED;          /* (#94: it had stopped or found no room; switched on: once more) */
+    f.on = on;
+    if (f.want < 0 || (st != FXH_READY && t != f.want) || again) {   /* none yet, or loading / failed another type: this one */
         fxh_want(s, f.kind, t);
         f.want = t; f.out = false;
         st = fxh_state(s);
@@ -411,7 +464,7 @@ void fx_drop(int inst)                                     /* it left the chain 
     int s = slot_of(inst);
     if (s < 0) return;
     fxh_drop(s);
-    fxs[s].want = -1; fxs[s].out = false; fxs[s].w = 0.0f;
+    fxs[s].want = -1; fxs[s].out = false; fxs[s].w = 0.0f; fxs[s].on = false;
 }
 /* the knobs for what plays in a main block's slot (fading out: the old type's): an installed module's own (mk) */
 inline const float *knobs_for(int s, float type, int n, const float *own, const float *mk)
@@ -439,7 +492,9 @@ void amp_run(int e, float on, float in_db, float out_db, float light, const Ctx 
     const float inv = c.inv;
     float ao0 = A.on, ao1 = glide(ao0, onoff(on), c.k_ctl);
     float ai0 = A.in, ai1 = glide(ai0, osm::pow10(clampf(in_db, -24.0f, 24.0f) * 0.05f), c.k_ctl);
-    float aq0 = A.out, aq1 = glide(aq0, osm::pow10(clampf(out_db, -36.0f, 12.0f) * 0.05f), c.k_ctl);
+    /* (#98: the Output knob is -36..+12 dB; with a model's level match added, the sum may go past it: a quiet capture
+     * needs up to about +30 dB) */
+    float aq0 = A.out, aq1 = glide(aq0, osm::pow10(clampf(out_db, -60.0f, 40.0f) * 0.05f), c.k_ctl);
     /* v73: Native / Light, crossfaded over 20 ms; each runs only while it is heard, Light from silence when it starts
      * (Native's history is the app's: it prewarms it before asking for Native again, dsp_amp_light) */
     float lt = light > 0.5f ? 1.0f : 0.0f, l0 = A.light, st = (float)n / (fs_ * 0.02f);
@@ -451,6 +506,9 @@ void amp_run(int e, float on, float in_db, float out_db, float light, const Ctx 
     float l1 = l0 < lt ? (l0 + st < lt ? l0 + st : lt) : (l0 - st > lt ? l0 - st : lt);
     if (ao0 > 1e-4f || ao1 > 1e-4f) {
         for (int i = 0; i < n; i++) ampbuf[i] = pre[i] * (ai0 + (ai1 - ai0) * (float)(i + 1) * inv);
+        AmpLearn &L = learn[e];
+        const bool lrn = L.on && ao1 > 0.999f;               /* (#98: Learn Normalize, on the Amp fully in) */
+        const float lein = lrn ? kw_energy(L.ki, ampbuf, n) : 0.0f;
         const bool lig = l0 > 0.0f || l1 > 0.0f, nat = l0 < 1.0f || l1 < 1.0f;
         if (lig) {
             if (l0 <= 0.0f) light_reset_at(e);
@@ -464,6 +522,10 @@ void amp_run(int e, float on, float in_db, float out_db, float light, const Ctx 
             }
         else if (lig)
             for (int i = 0; i < n; i++) ampbuf[i] = lightbuf[i];
+        if (lrn) {
+            float eo = kw_energy(L.ko, ampbuf, n);
+            if (lein > 1e-5f * (float)n) { L.e_in = L.e_in + lein; L.e_out = L.e_out + eo; L.n = L.n + (uint32_t)n; }
+        }
         for (int i = 0; i < n; i++) {
             float f = (float)(i + 1) * inv, a = ao0 + (ao1 - ao0) * f, g = aq0 + (aq1 - aq0) * f;
             pre[i] = pre[i] * (1.0f - a) + ampbuf[i] * g * a;
