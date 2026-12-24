@@ -13,7 +13,7 @@ New features come out first in betas: pre-releases like `1.1.0-beta.1`, for tryi
 ### Changed (the six-style UI, `CUSTOM_HOME=1`)
 
 - **Hold gestures**: HOME held half a second goes Home from any screen (a tap: one step back, as before); SAVE held
-  saves to the preset in use, a tap asks (Save, Save as..., Cancel). On the Tiny Stomp the knob held goes back, held on
+  asks to save over the preset in use (Yes, No), a tap opens Save, Save as..., Cancel. On the Tiny Stomp the knob held goes back, held on
   goes Home, and with the knob held the right footswitch saves. A strip shows how long is left. They replace the double
   press and the quick save's button chord. Holding the knob on Home opens the menu.
 - **Brutal, Soft and Glass** share one new Home: larger preset name, readable scenes and footswitches.

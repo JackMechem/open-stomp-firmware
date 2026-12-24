@@ -29,7 +29,7 @@ Invoca este archivo junto con la descripción del nuevo estilo visual (nombre + 
 - **Textos**: escribe los literales en mayúsculas y pásalos por `ui_case()`: BRUTAL, SOFT y GLASS los muestran en minúscula con inicial, los demás tal cual. Fuente AA en esos tres.
 - **Split**: las filas se recorren desde la cadena; pulsar Split abre sus parámetros. No hay vista aparte.
 - **Vista Live** (`render_live_view`): común a los seis estilos.
-- **Gestos** (iguales en todos los estilos): HOME, un paso atrás, y mantenido 0,5 s, a Home; SAVE pregunta, y mantenido 0,6 s guarda; en el Tiny, encoder 0,5 s atrás y 1,2 s Home, y encoder + footswitch derecho guarda.
+- **Gestos** (iguales en todos los estilos): HOME, un paso atrás, y mantenido 0,5 s, a Home; SAVE pregunta, y mantenido 0,6 s, guardado rápido (confirma con Yes / No); en el Tiny, encoder 0,5 s atrás y 1,2 s Home, y encoder + footswitch derecho, guardado rápido.
 
 ## 4. Puntos exactos a editar (y nada más)
 1. `firmware/ui/ui_home_custom.h`

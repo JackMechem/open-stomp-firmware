@@ -2647,20 +2647,22 @@ UI_CUSTOM_COLD void ui_custom_qsave_present(uint8_t sel, int n, int slot, const 
     char buf[24];
     fb_dim_screen(fb, t->is_light);
     int r = cur_style == UI_CSTYLE_BRUTAL ? 0 : cur_style >= UI_CSTYLE_SOFT ? 12 : 6;
-    const int mx = 40, mw = 240, mh = 56 + 28 * n, my = (UI_CUSTOM_H - mh) / 2;
+    const int mx = 40, mw = 240, mh = n == 2 ? 106 : 56 + 28 * n, my = (UI_CUSTOM_H - mh) / 2;
     fb_rbox_aa(fb, mx, my, mw, mh, r, t->bg);
     fb_card_box(fb, mx, my, mw, mh, r, t->surface, t->accent, 2);
-    c_put_pad2(c_put(buf, ui_case("SAVE PRESET ")), (uint32_t)(slot + 1));
+    if (n == 2) c_put(c_put_pad2(c_put(buf, "Overwrite P"), (uint32_t)(slot + 1)), "?");   /* (the quick save) */
+    else c_put_pad2(c_put(buf, ui_case("SAVE PRESET ")), (uint32_t)(slot + 1));
     fb_draw_aa_centered(fb, 160, my + 8, buf, t->accent, &font_small);
     if (name && name[0])
         fb_draw_aa_max(fb, mx + (fb_measure_aa(name, &font_body) < mw - 24 ? (mw - fb_measure_aa(name, &font_body)) / 2 : 12),
                        my + 25, name, t->text, &font_body, mw - 24);
-    static const char *const UI_CUSTOM_RO lbl[4] = {"SAVE", "SAVE AS...", "DISCARD CHANGES", "CANCEL"};
+    static const char *const UI_CUSTOM_RO lbl[6] = {"SAVE", "SAVE AS...", "DISCARD CHANGES", "CANCEL", "YES", "NO"};
     for (int i = 0; i < n; i++) {
-        int by = my + 52 + i * 28;
+        int by = my + (n == 2 ? 66 : 52 + i * 28), bw = n == 2 ? 98 : mw - 28, bx = mx + 14 + (n == 2 ? i * 114 : 0);
         bool act = sel == (uint8_t)i;
-        fb_card_box(fb, mx + 14, by, mw - 28, 24, r ? 5 : 0, act ? t->accent : t->surface2, act ? t->accent : t->border, 1);
-        fb_draw_aa_centered(fb, 160, fb_aa_vcenter_y(by, 24, &font_small), ui_case(lbl[i == 2 && n == 3 ? 3 : i]), act ? ink_on_acc : t->text, &font_small);
+        fb_card_box(fb, bx, by, bw, 24, r ? 5 : 0, act ? t->accent : t->surface2, act ? t->accent : t->border, 1);
+        fb_draw_aa_centered(fb, bx + bw / 2, fb_aa_vcenter_y(by, 24, &font_small),
+                            ui_case(lbl[n == 2 ? 4 + i : i == 2 && n == 3 ? 3 : i]), act ? ink_on_acc : t->text, &font_small);
     }
     ui_custom_flush(true);
 }

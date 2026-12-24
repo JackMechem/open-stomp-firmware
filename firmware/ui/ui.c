@@ -3170,17 +3170,29 @@ static int page_input(int turn, int press)
 }
 
 #ifdef OPENSTOMP_CUSTOM_HOME
-static uint8_t qsave_open, qsave_sel, qsave_drawn;   /* SAVE's question: Save, Save as..., (Discard changes,) Cancel */
+/* The save questions: 1 SAVE's (Save, Save as..., (Discard changes,) Cancel), 2 the quick save's (Overwrite? Yes, No) */
+static uint8_t qsave_open, qsave_sel, qsave_drawn;
 
-/* Save to the preset in use, nothing asked (SAVE held; the question's Save). 0: not here (a name being typed) */
+static void qsave_ask(int kind) { qsave_open = (uint8_t)kind; qsave_sel = 0; qsave_drawn = 0xFF; need_full = 1; draw_all(); }
+
+/* The quick save (SAVE held; the Tiny Stomp's knob and footswitch): asks before it writes over the preset in use.
+ * 0: not here (a name being typed) */
 int ui_quick_save(void)
 {
     if (suspended || !P || mode == MODE_NAME) return 0;
+    if (qsave_open == 2) return 1;
     qsave_open = 0; need_full = 1;
     if (mode == MODE_MOVE || mode == MODE_SAVE) to_home();
     if (mode == MODE_SETTINGS && ppage == 2) settings_close();   /* (the menu a held knob opened) */
+    editing = 0;
+    if (P->current() < 0) list_open(MODE_SAVE);            /* (no preset in use: which slot?) */
+    else qsave_ask(2);
+    return 1;
+}
+static void qsave_write(void)                              /* the questions' Save and Yes */
+{
     int slot = P->current();
-    if (slot < 0) { list_open(MODE_SAVE); return 1; }     /* (no preset in use: which slot?) */
+    if (slot < 0) { list_open(MODE_SAVE); return; }
     const char *nm = P->name(slot);
     char buf[NAME_LEN + 9], num[8], m[48];
     put(buf, nm && nm[0] ? nm : "Preset");
@@ -3190,9 +3202,8 @@ int ui_quick_save(void)
     else if (e) message("Could not save to ", num);
     else { put(put(put(put(m, "Saved to "), num), ": "), buf); message(m, ""); }
     draw_all();
-    return 1;
 }
-static int qsave_n(void) { return P && P->edited && P->edited() ? 4 : 3; }
+static int qsave_n(void) { return qsave_open == 2 ? 2 : P && P->edited && P->edited() ? 4 : 3; }
 static void qsave_input(int turn, int press, int back)
 {
     int last = qsave_n() - 1;
@@ -3203,8 +3214,8 @@ static void qsave_input(int turn, int press, int back)
     if (press || back) {
         int k = back ? last : qsave_sel;
         qsave_open = 0; need_full = 1;
-        if (k == 0) { ui_quick_save(); return; }
-        if (k == 1) { list_open(MODE_SAVE); return; }
+        if (k == 0) { qsave_write(); return; }
+        if (k == 1 && last > 1) { list_open(MODE_SAVE); return; }
         if (k == 2 && last == 3) {                         /* the preset as saved */
             if (P->load(P->current())) message("Could not load the preset", "");
             else message("Changes discarded", "");
@@ -3650,8 +3661,7 @@ void ui_save_button(void)
     else if (qsave_open) qsave_input(0, 1, 0);             /* (SAVE twice: saved) */
     else if (mode != MODE_SAVE && P->current() >= 0) {
         editing = 0;
-        qsave_open = 1; qsave_sel = 0; qsave_drawn = 0xFF; need_full = 1;
-        draw_all();
+        qsave_ask(1);
     }
 #endif
     else if (mode == MODE_SAVE) { if (lsel >= 0) list_press(); }
