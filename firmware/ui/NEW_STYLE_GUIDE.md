@@ -35,7 +35,7 @@ Invoca este archivo junto con la descripción del nuevo estilo visual (nombre + 
 1. `firmware/ui/ui_home_custom.h`
    - Añadir `UI_CSTYLE_<NOMBRE>` con el siguiente ID libre antes de `UI_CSTYLE_COUNT` e incrementar el contador. Los IDs existentes se guardan en la configuración del pedal.
 2. `firmware/apps/v7-ui/main.c`
-   - Añadir etiqueta corta en `lab_ui_style()` (`nm[UI_CSTYLE_COUNT]`).
+   - Añadir etiqueta corta en `lab_ui_style()` (`nm[UI_CSTYLE_COUNT]`) y su id en `style_rows`, en el orden de la lista.
    - Actualizar texto de ayuda en `h_look` (`"UI style: ..."`).
    *(El rango `UI_CSTYLE_COUNT - 1` en `g_look`/`prefs` se actualiza solo.)*
 3. `firmware/ui/ui_home_custom.c` (concentrar aquí el 90% del estilo)

@@ -2520,8 +2520,8 @@ UI_CUSTOM_COLD void ui_draw_floating_menu(uint16_t *fb, const ui_custom_home_sta
                                           const ui_custom_theme_t *t)
 {
     static const char *const UI_CUSTOM_RO items[UI_CUSTOM_MENU_ITEMS] = {   /* (in main.c g_menu's order) */
-        "TUNER", "LOOPER", "DRUM MACHINE", "COMPARE WITH SAVED",
-        "SAVE PRESET", "PRESET OPTIONS", "HOME VIEW", "MIXER", "GLOBAL EQ", "SETTINGS"
+        "SETTINGS", "TUNER", "LOOPER", "DRUM MACHINE", "COMPARE WITH SAVED",
+        "SAVE PRESET", "PRESET OPTIONS", "HOME VIEW", "MIXER", "GLOBAL EQ"
     };
     fb_dim_screen(fb, t->is_light);
 
@@ -2537,12 +2537,12 @@ UI_CUSTOM_COLD void ui_draw_floating_menu(uint16_t *fb, const ui_custom_home_sta
 
     for (int i = 0; i < UI_CUSTOM_MENU_ITEMS; i++) {
         int rx = mx + 8;
-        int ry = my + 25 + i * 17 + (i >= 4 ? 4 : 0) + (i >= 7 ? 4 : 0);
+        int ry = my + 25 + i * 17 + (i >= 5 ? 4 : 0) + (i >= 8 ? 4 : 0);
         int rw = mw - 16;
         int rh = 16;
         bool sel = ((int)st->menu_idx == i);
 
-        if (i == 4 || i == 7) fb_hline(fb, mx + 12, ry - 3, mw - 24, t->border);
+        if (i == 5 || i == 8) fb_hline(fb, mx + 12, ry - 3, mw - 24, t->border);
 
         if (sel) {
             fb_card_box(fb, rx, ry, rw, rh, 4, t->surface2, t->accent, 1);
