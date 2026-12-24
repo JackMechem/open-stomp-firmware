@@ -37,13 +37,22 @@ enum ui_custom_theme_id {   /* (28 before; saved choices move to the nearest one
     UI_CTHEME_OLED_MONO       = 2,
     UI_CTHEME_EMERALD_STAGE   = 3,
     UI_CTHEME_MIDNIGHT_VIOLET = 4,
-    UI_CTHEME_DAYLIGHT_PURE   = 5,
-    UI_CTHEME_TWEED_PAPER     = 6,
-    UI_CTHEME_COZY_CRT        = 7,
-    UI_CTHEME_ABYSSAL_GOLD    = 8,
-    UI_CTHEME_TOKYO_NEON      = 9,
-    UI_CTHEME_EINK_MONO       = 10,
-    UI_CTHEME_COUNT           = 11,
+    UI_CTHEME_COZY_CRT        = 5,
+    UI_CTHEME_ABYSSAL_GOLD    = 6,
+    UI_CTHEME_TOKYO_NEON      = 7,
+    UI_CTHEME_TOKYO_NIGHT     = 8,
+    UI_CTHEME_CYBER_LIME      = 9,
+    UI_CTHEME_DAYLIGHT_PURE   = 10,
+    UI_CTHEME_TWEED_PAPER     = 11,
+    UI_CTHEME_EINK_MONO       = 12,
+    UI_CTHEME_STUDIO_MINT     = 13,
+    UI_CTHEME_LAVENDER_MIST   = 14,
+    UI_CTHEME_ROSE_QUARTZ     = 15,
+    UI_CTHEME_PORCELAIN       = 16,
+    UI_CTHEME_SOLARIZED_LIGHT = 17,
+    UI_CTHEME_BRAUN_LAB       = 18,
+    UI_CTHEME_RETRO_LCD       = 19,
+    UI_CTHEME_COUNT           = 20,
     UI_CTHEME_STOCK_AUTO      = UI_CTHEME_COUNT /* internal, never saved as a palette */
 };
 
@@ -106,6 +115,7 @@ typedef struct {
     uint8_t icon;    /* enum ui_custom_icon_id */
     uint8_t lane;    /* 0: main chain, 1: Split Row A, 2: Split Row B */
     bool active;
+    bool empty;      /* an Amp with no model, a Cab with no IR (active is false then) */
     bool is_post;    /* true when placed after the Split block on the main lane */
     ui_custom_param_t params[3];
 } ui_custom_block_t;
@@ -127,8 +137,7 @@ enum ui_custom_chain_focus {
     UI_CF_ADD0,
     UI_CF_ADD,
     UI_CF_ADDA,
-    UI_CF_ADDB,
-    UI_CF_BACK
+    UI_CF_ADDB
 };
 
 #define UI_CUSTOM_MAX_BLOCKS 12
@@ -145,12 +154,17 @@ typedef struct {
     char name[24];             /* the whole preset name */
     /* Settings > Appearance, every style */
     uint8_t name_size;         /* 0 auto (the largest that fits), 1 large, 2 medium */
+    const char *edited_txt;    /* the edited mark in words: "EDITED"; while the saved preset is compared, "SAVED" */
+    bool live;                 /* the Performance Home as the Live view */
+    char scene_name[4][12];    /* "Solo", or "Scene 2" */
     bool edited_word;          /* "EDITED" instead of the star by the name */
     bool show_bar, show_dsp;   /* the footswitch bar, the DSP load */
     uint16_t fs_tag_bg;
     char subtitle[48];         /* "NAM: ... | IR: ..." */
 
     uint16_t bpm;
+    uint8_t loop_state;        /* sounding or about to: ui_looper.state 1 recording, 2 playing, 3 overdub, 5 armed; else 0 */
+    bool drums_run;
     uint8_t dsp_load;          /* 0..100 % */
     bool bt_connected;
     bool usb_connected;
@@ -169,7 +183,6 @@ typedef struct {
     bool free_chain;           /* false: FIXED (8 blocks), true: FREE (up to 12 blocks + Split) */
     bool has_split;            /* true when Split routing is active in FREE mode */
     bool split_active;         /* false when Split block is bypassed (rows wait) */
-    bool split_view;           /* true while editing inside Split View (sv != 0) */
     bool has_add0;             /* '+' tile before chain in FREE mode */
     bool has_add;              /* '+' tile after chain in FREE mode */
     bool split_add_a;          /* '+' tile at end of Split Row A */
@@ -187,10 +200,10 @@ typedef struct {
     uint8_t theme_idx;         /* enum ui_custom_theme_id */
 
     /* Modal & transient RGB565 overlays */
-    #define UI_CUSTOM_MENU_ITEMS 9
+    #define UI_CUSTOM_MENU_ITEMS 10
     bool menu_open;
     uint8_t menu_idx;          /* 0..UI_CUSTOM_MENU_ITEMS-1 */
-    char menu_pills[UI_CUSTOM_MENU_ITEMS][10];
+    char menu_pills[UI_CUSTOM_MENU_ITEMS][14];
 
     char popup_text[48];       /* empty when hidden */
     uint8_t popup_level;       /* enum ui_custom_toast_level */
@@ -228,6 +241,10 @@ typedef struct {
     uint32_t ui_ticks;
     uint8_t has_preset_page;
 } ui_fw_view_t;
+
+/* The styles' own words: "PRESS: OPEN" as it is in AEON, LOFI and Stock; "Press: open" in BRUTAL, SOFT and GLASS (text
+ * with a small letter in it is left alone). One of a few buffers in turn: copy or draw it at once. */
+const char *ui_case(const char *s);
 
 /* Pure RGB565 rendering routines (ui_home_custom.c) */
 const ui_custom_theme_t *ui_custom_get_theme(uint8_t idx);

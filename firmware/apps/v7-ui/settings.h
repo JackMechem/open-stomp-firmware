@@ -21,6 +21,9 @@ UI_COLD __attribute__((noipa)) static void groups_order(void)
         groups[GR_FS].n = (uint8_t)(groups[GR_FS].n - 2); /* (the last two: Lights) */
         groups[GR_KB].p = g_kb_tiny; groups[GR_KB].n = sizeof g_kb_tiny / sizeof g_kb_tiny[0]; groups[GR_KB].help = h_kb_tiny;
     }
+#ifdef OPENSTOMP_CUSTOM_HOME
+    for (int g = 0; g < GR_TPLAY; g++) groups[g].icon = 0;   /* (inside the home's five: not cards) */
+#endif
     groups_was = o;
     ui_set_settings(groups, NGROUPS);
 }
@@ -321,6 +324,9 @@ UI_COLD static void pp_rows_build(void)
         }
         pp_rows[n++] = (struct ui_param)ACT("Add MIDI Mapping", act_pp_add_cc);
     }
+#ifdef OPENSTOMP_CUSTOM_HOME
+    for (unsigned i = 0; i < sizeof g_pdel / sizeof g_pdel[0]; i++) pp_rows[n++] = g_pdel[i];
+#endif
     preset_page[0].n = (uint8_t)n;
     pp_built = own | (preset_cur >= 0) << 1;
     ui_settings_changed();

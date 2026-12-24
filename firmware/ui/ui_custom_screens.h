@@ -48,6 +48,7 @@ typedef struct {
     bool current;       /* active preset / active picker choice */
     bool dimmed;
     bool head;          /* a heading */
+    bool danger;        /* it deletes something: in red */
 } ui_scr_row_t;
 
 typedef struct {
@@ -129,7 +130,7 @@ typedef struct {
     uint8_t nm_len;
 
     /* Bottom Hint & Transient Popup */
-    char hint[72];
+    char hint[112];
 
     char popup_text[48];
     uint8_t popup_level;
@@ -159,7 +160,7 @@ void ui_render_splash(uint16_t *fb, const char *line, const ui_custom_theme_t *t
 void ui_custom_screen_present(const ui_scr_t *s, bool force_full);
 void ui_custom_tuner_present(const ui_custom_tuner_t *tn, bool force_full);
 void ui_custom_splash_present(const char *line, uint8_t theme_idx);
-void ui_custom_qsave_present(uint8_t sel, int slot, const char *name, uint8_t theme_idx);
+void ui_custom_qsave_present(uint8_t sel, int n, int slot, const char *name, uint8_t theme_idx);
 
 /* Adapter helpers (ui_home_custom_adapter.c) */
 struct ui_theme;
