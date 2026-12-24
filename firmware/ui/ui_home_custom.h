@@ -40,7 +40,10 @@ enum ui_custom_theme_id {   /* (28 before; saved choices move to the nearest one
     UI_CTHEME_DAYLIGHT_PURE   = 5,
     UI_CTHEME_TWEED_PAPER     = 6,
     UI_CTHEME_COZY_CRT        = 7,
-    UI_CTHEME_COUNT           = 8,
+    UI_CTHEME_ABYSSAL_GOLD    = 8,
+    UI_CTHEME_TOKYO_NEON      = 9,
+    UI_CTHEME_EINK_MONO       = 10,
+    UI_CTHEME_COUNT           = 11,
     UI_CTHEME_STOCK_AUTO      = UI_CTHEME_COUNT /* internal, never saved as a palette */
 };
 

@@ -31,7 +31,7 @@ UI_CUSTOM_COLD static void fb_draw_pill_hl(uint16_t *fb, int x, int y, int w, in
     else if (sty == UI_CSTYLE_STOCK || sty == UI_CSTYLE_SOFT)
         fb_rbox_aa(fb, x, y, w, h, r, fill);
     else if (sty == UI_CSTYLE_GLASS)
-        fb_glass_panel(fb, x, y, w, h, r, fill, 150, true, false, fill);
+        fb_glass_panel(fb, x, y, w, h, r, fill, 235, true, false, fill);
     else
         fb_fill_rrect(fb, x, y, w, h, r, fill);
     if (h >= 15 && fb_measure_aa(s, &font_small) <= w - 4)
@@ -132,7 +132,7 @@ UI_CUSTOM_FN static void draw_top_bar(uint16_t *fb, const ui_scr_t *s, const ui_
     if (sty == UI_CSTYLE_STOCK || sty == UI_CSTYLE_SOFT)
         fb_rbox_aa(fb, px, 5, pw, 19, pr, pill_col);
     else if (sty == UI_CSTYLE_GLASS)
-        fb_glass_panel(fb, px, 5, pw, 19, pr, pill_col, 175, true, false, pill_col);
+        fb_glass_panel(fb, px, 5, pw, 19, pr, pill_col, 240, true, false, pill_col);
     else
         fb_fill_rrect(fb, px, 5, pw, 19, pr, pill_col);
     fb_draw_aa_centered(fb, px + pw / 2, fb_aa_vcenter_y(5, 19, &font_small), pill_txt,

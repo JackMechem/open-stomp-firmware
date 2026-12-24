@@ -25,7 +25,7 @@ Invoca este archivo junto con la descripción del nuevo estilo visual (nombre + 
 - **Selección**: `sel_edge(t)`; al editar, el fondo se rellena.
 - **Legibilidad**: usa fuentes AA (`&font_small`, `&font_body`, `&font_title`); respeta `t->is_light` y `t->is_mono` para contraste (`ink_on_acc`).
 
-- **Paletas**: ocho (`custom_themes`); `muted` con contraste ≥ 4.5:1 y `dim` ≥ 3:1 sobre `surface`.
+- **Paletas**: once (`custom_themes`; se guardan por índice: las nuevas, al final). Contraste mínimo sobre `bg`, `surface` y `surface2`: `text` 7:1; `muted`, `accent`, `amber`, `green` y `red` 4.5:1; `dim` (apagado) 3:1 sobre `bg` y `surface`. Los colores de bloque (`block_cats`, `block_cats_light`) cumplen 4.5:1 y se distinguen entre sí.
 - **Gestos** (iguales en todos los estilos): HOME, un paso atrás, y mantenido 0,5 s, a Home; SAVE pregunta, y mantenido 0,6 s guarda; en el Tiny, encoder 0,5 s atrás y 1,2 s Home, y encoder + footswitch derecho guarda.
 
 ## 4. Puntos exactos a editar (y nada más)

@@ -1596,10 +1596,10 @@ static const char *lab_palette(int i)
     if (i <= 0 || i > UI_CTHEME_COUNT) return i ? "?" : "Auto";
     return ui_custom_get_theme((uint8_t)(i - 1))->name;
 }
-/* "palette" (1..28 until the list was cut to 8) in saved settings: the nearest of today's ("colours") */
+/* "palette" (1..28 until the list was cut to 11) in saved settings: the nearest of today's ("colours") */
 UI_COLD static float palette_migrate(float v)
 {
-    static const uint8_t to[29] = {0, 1, 2, 3, 4, 2, 1, 6, 7, 6, 7, 7, 6, 5, 5, 2, 4, 2, 6, 6, 7, 6, 7, 6, 1, 1, 5, 8, 8};
+    static const uint8_t to[29] = {0, 1, 2, 3, 4, 10, 1, 6, 7, 6, 7, 7, 11, 5, 10, 2, 4, 9, 6, 6, 7, 6, 7, 6, 1, 1, 5, 8, 8};
     int i = (int)(v + 0.5f);
     return i > 0 && i < 29 ? (float)to[i] : 0.0f;
 }

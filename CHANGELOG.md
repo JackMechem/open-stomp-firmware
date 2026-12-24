@@ -21,7 +21,8 @@ New features come out first in betas: pre-releases like `1.1.0-beta.1`, for tryi
 - **Pages**: every EQ band can be chosen and says what it changes, graphic EQs are sliders, the cab's curve follows its
   cuts, the looper, the drums and the mixer have pages with all their controls and real values, Settings show each row's
   help. A footswitch asks before it leaves a page's unsaved edits.
-- **Colours**: 8 palettes with more contrast instead of 28; an old choice becomes the nearest one.
+- **Colours**: 11 palettes with checked contrast instead of 28; an old choice becomes the nearest one. The blocks'
+  colours are easier to tell apart, in dark and light palettes.
 
 ## [1.2.1] - 2026-12-17
 
