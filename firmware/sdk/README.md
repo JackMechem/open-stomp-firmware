@@ -72,7 +72,7 @@ Knobs go by name, ignoring case and spaces. Percent knobs take `30%` or `0.3`; l
 
 - **Knobs.** Declare them in the order the pedal shows them, up to 8. Each has a name, range, default and unit, a
   taper, and optionally `os::Glide::None` (a time knob the effect glides itself). For a switch, give a list of
-  labels instead.
+  labels instead (at most 32 labels per effect, over all its list knobs).
   - A knob reads as a float: the value glided once per block toward where the knob is.
   - `ramp(knob)` slides from the last block's value to this one's across the samples, for gains that must not
     step.
@@ -129,7 +129,7 @@ right side alone), `chans` 2 stereo (`x` left, `y` right, in place). Only a modu
 | `os/delay.h` | `Ring` (power of two, linear and cubic reads), `DelayLine` (fixed length with taps), `Comb`, `allpass()` |
 | `os/mod.h` | `Lfo` (sine, triangle, square, saw; phase offset), `Envelope`, `Smooth` |
 | `os/dynamics.h` | `Compressor` (peak follower, soft knee, make-up; `prime()` starts it at the playing level), `Gate` |
-| `os/pitch.h` | `Heads` (two crossfading read heads: reverse delays), `Shifter` (pitch by a ratio: detune and small intervals; at an octave its pitch wavers, see the header) |
+| `os/pitch.h` | `Heads` (two crossfading read heads: reverse delays), `Shifter` (pitch by a ratio: detune and small intervals; at an octave its pitch wavers, see the header), `PolyShift` (chords and single notes by any ratio, two octaves either way: drop tuning, octaves, whammy; about 2.5 % of the DSP and 20 KB) |
 | `os/reverb.h` | `Fdn<N>` (feedback delay network: Hadamard mixing, damping, decay time, wobbling lines), `hadamard<N>`, `decay_gain` |
 | `os/oversample.h` | `Oversample4`: 4x around a shaper, with the firmware's anti-alias filter |
 | `os/circuit.h` | Parts for effects written from a schematic, in volts: `DiodeClipper` (a resistor into a diode pair, solved exactly from the diode equation into a table), diode models (`diode::Si`, `Ge`, `LedRed`, or your own), `Curve<N>` (any curve, tabulated), `Slew` (an op-amp's slew rate) |

@@ -709,6 +709,8 @@ def pack(elf_path, inf, stack, cost):
         labels += b"".join(struct.pack("<12s", l.encode()[:11]) for l in k["labels"])
     arena = (inf["memory"] + 63) & ~63
     nlab = len(labels) // 12
+    if nlab > 32:                                              # (FXREG_LABELS, firmware/drivers/fxstore.h)
+        die(f"{nlab} list labels: the pedal keeps 32 per effect, over all its list knobs (whole steps in semitones: os::Unit::Semitones)")
     ident, author, version = identity(inf)
     flags = (FLAG_RING_OUT if inf["ring_out"] else 0) | (FLAG_STEREO if inf.get("stereo") else 0)
     body = knobs + labels + bytes(text) + bytes(data) + b"".join(struct.pack("<I", r) for r in relocs)
