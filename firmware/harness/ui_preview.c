@@ -54,7 +54,7 @@ void lcd_blit(int y, int h, const uint16_t *src)
     for (int i = 0; i < h * LCD_W; i++) lcd_put(src[i]);
 }
 #ifdef UI_CUSTOM_CHECK
-static int check_fails;
+static int check_fails, stale;
 static const char *check_at = "start";
 void ui_custom_check_failed(int x, int y)
 {
@@ -375,8 +375,8 @@ int main(int argc, char **argv)
     ui_power(&pw); ui_footer(712);
     ui_init(blocks, NBLOCKS); ui_set_presets(&ui_p); ui_set_chain(pos); ui_set_settings(groups, 8); ui_set_info(info);
     od_type = 8; amp_model = 9;
-#ifdef UI_CUSTOM_CHECK
-    if (getenv("UI_STYLE")) ui_custom_force_style(atoi(getenv("UI_STYLE")));
+#ifdef OPENSTOMP_CUSTOM_HOME                               /* UI_STYLE=n: all of it in the new UI, style n (else: the original UI) */
+    if (getenv("UI_STYLE")) { ui_custom_force_style(atoi(getenv("UI_STYLE"))); ui_set_new(1); }
 #endif
     p_load(3); drive_on = 0; ui_input(0, 0, 0);                            shot(dir, "01-home");
     ui_input(1, 0, 0); ui_input(1, 0, 0);                                  shot(dir, "02-home-od-selected");
@@ -716,6 +716,7 @@ int main(int argc, char **argv)
         };
         static const struct ui_chain fixed = {0, 0, 0, 0, 0, -1, 0};
         pnames[3] = "Heaven's Drive"; pgen++;
+        ui_set_new(1);
         for (int m = 0; m < 3; m++) {
             char nm[48];
             ui_custom_force_theme(modes[m].idx);
@@ -762,7 +763,7 @@ int main(int argc, char **argv)
         for (int k = 0; k < 6000; k++) {
             rn = rn * 1664525u + 1013904223u;
             uint32_t a = rn >> 24, v = rn >> 12 & 0xFFFu;
-            if (k % 100 == 0) { ui_custom_force_style((int)(v % 6u)); ui_custom_force_theme(k % 300 ? (int)(v % UI_CTHEME_COUNT) : -1); }
+            if (k % 100 == 0) { ui_custom_force_style((int)(v % 6u)); ui_set_new((int)(rn >> 9 & 3u)); ui_custom_force_theme(k % 300 ? (int)(v % UI_CTHEME_COUNT) : -1); }
             if (a < 130) ui_input((int)(v % 7u) - 3, 0, 0);
             else if (a < 175) ui_input(0, 1, 0);
             else if (a < 190) ui_input(0, 0, 1);
@@ -776,8 +777,20 @@ int main(int argc, char **argv)
             else if (a < 247) ui_message(v & 1u ? "A message" : "Another", "");
             else { struct ui_power w = {(int)(v % 101u), 3905, (uint8_t)(v & 1u), 1, 1, 0, (uint8_t)(v >> 1 & 1u)}; ui_power(&w); }
             ui_refresh();
+            if (k % 7 == 0 && !strstr(ui_state(), "edit")) { /* what is on the screen is what drawing all of it again gives */
+                static uint16_t was[LCD_H][LCD_W];
+                memcpy(was, fb, sizeof fb);
+                memset(fb, 0x55, sizeof fb);
+                ui_suspend(1); ui_suspend(0);
+                /* (not the top bar and the message strip: the DSP load waits behind the save box, a list is
+                                                    drawn over a message) */
+                if (memcmp(was[30], fb[30], 165 * sizeof fb[0])) {
+                    if (stale++ < 6) printf("FAIL  step %d: the screen isn't what a full redraw gives (%s, %s UI)\n", k, ui_state(), ui_new ? "new" : "original");
+                }
+            }
         }
     }
+    check_fails += stale;
     printf("%s  every frame drawn in parts is the frame drawn in full (%d differ)\n", check_fails ? "FAIL" : "PASS", check_fails);
     return check_fails != 0;
 #endif

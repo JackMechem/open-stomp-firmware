@@ -60,7 +60,7 @@ static void text_pal(uint16_t *pal, uint16_t fg, uint16_t bg)
 #ifdef OPENSTOMP_CUSTOM_HOME
 /* The fonts, unpacked before the first text (~30 ms). */
 uint8_t font_ready;
-#ifdef FONT_PX
+#ifdef FONT_LZ
 #include "unlz.h"
 void font_load(void)
 {

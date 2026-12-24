@@ -2309,12 +2309,12 @@ static const struct ui_param g_look[] = {
     LST("Scenes on Home", &s_show_scn, 1, lab_show_scn), SW("Level Meters", &s_meters),
     LST("Home Screen", &s_home, 1, lab_home), LST("Tile Labels", &s_tile_names, 1, lab_tile_lab),   /* #79 */
     LST("Block Controls", &s_dials, 1, lab_dials), LST("Dial Position", &s_dial_pos, 1, lab_dial_pos),   /* build 154 */
+    HEAD("Top Bar"), SW("DSP Load", &s_dsp), LST("Battery", &s_battery, 3, lab_battery), SW("Footswitch Bar", &s_bar),
+    HEAD("Messages"), LST("Message Time", &s_msg, 3, lab_msg),
 #ifdef OPENSTOMP_CUSTOM_HOME
     HEAD("New Interface"), SW("Use New Interface", &s_new_ui), DEP("Style", &s_style_row, STYLE_ROWS - 1, lab_ui_style),
     DEP("Colours", &s_palette, UI_CTHEME_COUNT, lab_palette),
 #endif
-    HEAD("Top Bar"), SW("DSP Load", &s_dsp), LST("Battery", &s_battery, 3, lab_battery), SW("Footswitch Bar", &s_bar),
-    HEAD("Messages"), LST("Message Time", &s_msg, 3, lab_msg),
 };
 static const char *const h_look[] = {
     0, "Colour theme. Previews as you turn.",
@@ -2323,12 +2323,12 @@ static const char *const h_look[] = {
     "What the chain tiles show.", "The scene boxes by the preset name.", "Level meters on Home, pages, the Mixer.",
     "The preset big, or the chain.", "Blocks on the chain as icons or names.",
     "A block's sliding controls as dials, or sliders.", "The dials above the other rows, or at the bottom.",
+    0, "The DSP load at the top.", "The battery at the top.", "Home's footswitch bar.",
+    0, "How long messages stay.",
 #ifdef OPENSTOMP_CUSTOM_HOME
     0, "Other screens for Home, blocks and lists. Settings stay as they are.", "How the new screens are drawn.",
     "Their colours. Auto: from the Theme above.",
 #endif
-    0, "The DSP load at the top.", "The battery at the top.", "Home's footswitch bar.",
-    0, "How long messages stay.",
 };
 /* MIDI (build 104): what goes out, and which ports, as switches; stored packed (midi_send, midi_ports: midi_masks) */
 static volatile float s_midi_tx = 0, s_pc_off = 0;

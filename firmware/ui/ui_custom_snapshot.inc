@@ -440,8 +440,3 @@ UI_COLD static void custom_other_draw(int full)             /* (every view ui_cu
 
     ui_custom_screen_present(&scr, full != 0);
 }
-
-UI_COLD static void custom_splash_draw(const char *line)
-{
-    ui_custom_splash_present(line, ui_custom_theme_of(&T));
-}

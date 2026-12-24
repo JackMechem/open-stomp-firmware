@@ -238,11 +238,9 @@ struct ui_prefs {
     uint8_t dials;            /* build 154: block pages show their sliding controls as dials, in one line; 0: sliders
                                  (as before) */
     uint8_t dial_pos;         /* build 154: 1: the dials at the bottom of the page; 0: at the top */
-#ifdef OPENSTOMP_CUSTOM_HOME
-    uint8_t live;             /* (with perf) the Performance Home as the Live view: name, scene, footswitches */
+    uint8_t live;             /* the new UI only (this and the next two): (with perf) the Performance Home as the Live view: name, scene, footswitches */
     uint8_t compare;          /* the preset as saved is playing; the edited sound waits (Compare with saved) */
     const char *(*scene_name)(int c);   /* scene c's (0..3) name; NULL: it has none */
-#endif
     uint8_t dbl_def;          /* build 156: two quick presses on a dial or slider set it to its default; 0: no (as before) */
 };
 #define UI_KO_ON    1         /* holding the knob is Back (Name page: Store / Delete letter / Back); hints say so */

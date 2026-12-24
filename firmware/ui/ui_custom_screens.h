@@ -2,7 +2,7 @@
  *   - a page (a block, the looper, the drums, the mixer): a panel when it has one, then its controls as cards
  *     (2 x 2; 3 x 2 without a panel and with more than 4);
  *   - an EQ: the response, its bands and the band's controls, or a graphic EQ's sliders;
- *   - rows (Settings, lists, pickers), the name page, the tuner, the splash. */
+ *   - rows (Settings, lists, pickers), the name page, the tuner. */
 #pragma once
 
 #include <stdbool.h>
@@ -155,11 +155,9 @@ typedef struct {
 /* Pure RGB565 rendering routines (ui_custom_screens.c) */
 void ui_render_screen(uint16_t *fb, const ui_scr_t *s, const ui_custom_theme_t *t);
 void ui_render_tuner(uint16_t *fb, const ui_custom_tuner_t *tn, const ui_custom_theme_t *t);
-void ui_render_splash(uint16_t *fb, const char *line, const ui_custom_theme_t *t);
 
 void ui_custom_screen_present(const ui_scr_t *s, bool force_full);
 void ui_custom_tuner_present(const ui_custom_tuner_t *tn, bool force_full);
-void ui_custom_splash_present(const char *line, uint8_t theme_idx);
 void ui_custom_qsave_present(uint8_t sel, int n, int slot, const char *name, uint8_t theme_idx);
 
 /* Adapter helpers (ui_home_custom_adapter.c) */

@@ -67,9 +67,10 @@ Not a stable release yet: these changes are in 1.2.2-beta.3 (build 171). The ear
 
 ### Added (custom UI: only in builds made with `CUSTOM_HOME=1`)
 
-- **Six styles** (Settings > Screen > Style): Original, AEON, LOFI, BRUTAL, SOFT and GLASS. Original keeps the look of
-  the usual Home and its themes. A first install starts in AEON.
-- **20 colour themes** (Settings > Screen > Colours) for the five new styles, 10 dark and 10 light, with checked contrast.
+- **New Interface** (Settings > Appearance > Use New Interface, off at first): other screens for Home, the blocks and
+  the lists. Off is the usual interface, unchanged. Settings is the same in both. The rest of this list is the new one's.
+- **Five styles** (Settings > Appearance > Style): AEON, LOFI, BRUTAL, SOFT and GLASS.
+- **20 colour themes** (Settings > Appearance > Colours), 10 dark and 10 light, with checked contrast.
 - **New pages** for the chain, the blocks, the EQ, the cab, the looper, the drums, the mixer and the tuner. A line at the
   bottom says what the knob does. An Amp with no model or a Cab with no IR says so, and Home shows when the drums or a
   loop play.
@@ -83,8 +84,7 @@ Not a stable release yet: these changes are in 1.2.2-beta.3 (build 171). The ear
 - **Live view** (Home View): the preset's name, the scene and the footswitches, large.
 - **Scene names**: a name from a list for each scene, kept in the preset.
 - **Split**: the knob goes through both rows from the chain itself, with a "+" at the end of each.
-- **Settings** in five groups (Playing, Sound, Screen, Connections, This Pedal), and a quick menu with Settings, the
-  tuner, the looper and the drums first.
+- **A quick menu** with Settings, the tuner, the looper and the drums first.
 
 ### Changed
 

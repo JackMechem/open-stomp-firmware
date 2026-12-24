@@ -141,10 +141,7 @@ static int sdep;
 static int pick_ret;                     /* (the picker's: below) */
 static int (*INFO)(int i, char *label, char *value);
 static struct ui_prefs PF = {0, 0, 1, 1, 0, 30, 1, 1, 0, 0, 1, {0, 1}, 0, 0, 0, 0, 0, 0, 0, 0, {0, 0}, {0, 0}, {0, 0}, 0, 0, 0, 0, 0,
-#ifdef OPENSTOMP_CUSTOM_HOME
-                             0, 0, 0,
-#endif
-                             0};
+                             0, 0, 0, 0};
 /* #79: the Performance Home shows (Home, mode 0); Home's last stop (HOME / Back go no further) */
 static int ph(void) { return PF.perf && !cv && !sv && page < 0; }
 static int at_last(void) { return !PF.perf || (!cv && !sv); }
@@ -2538,7 +2535,6 @@ static inline int new_view(void) { return 0; }
 #endif
 #ifdef OPENSTOMP_CUSTOM_HOME
 uint8_t ui_new;                                            /* the new UI is on (ui_set_new) */
-static void custom_splash_draw(const char *line);
 #endif
 static void draw_all(void)
 {
@@ -2814,8 +2810,12 @@ static void pg_open(const struct ui_group *g, int which)   /* the Preset page (1
     mode = MODE_SETTINGS; page = -1; editing = 0; sgrp = 0; ssel = 0; stop = 0; sedit = 0; sdep = 0; need_full = 1;
 }
 static void pp_open(void) { pg_open(PG, 1); }
-enum { MENU_COMPARE = 4 };                                 /* (its row: main.c g_menu_new) */
-static void menu_open(void) { pg_open(MG, 2); if (UI_NEW && PF.compare) ssel = MENU_COMPARE; }   /* (comparing: again at hand) */
+static void menu_open(void)
+{
+    pg_open(MG, 2);
+    enum { MENU_COMPARE = 4 };                             /* (its row: main.c g_menu_new) */
+    if (UI_NEW && PF.compare) ssel = MENU_COMPARE;         /* (comparing: again at hand) */
+}
 static void settings_open(void) { mode = MODE_SETTINGS; page = -1; editing = 0; sgrp = -1; ssel = 0; stop = 0; sedit = 0; sdep = 0; need_full = 1; }
 static void settings_close(void) { if (ppage) { on_preset = ppage == 2 || UI_NEW ? pg_ret : 4; pp_end(); } mode = 0; page = -1; editing = 0; sedit = 0; sgrp = -1; sdep = 0; need_full = 1; }
 UI_COLD static void settings_up(void)                      /* HOME: the group above (its row), or the home (its card) */
@@ -2961,6 +2961,9 @@ static void split_view_input(int turn, int press, int back)
 #ifdef OPENSTOMP_CUSTOM_HOME
 /* the new UI's gear (the preset's settings): in the menu, and still on Home in the styles that draw it there */
 static int gear_on(void) { return PG && ui_custom_get_style() < UI_CSTYLE_BRUTAL; }
+#else
+#define gear_on() 0
+#endif
 /* #79: the Performance Home: the knob hidden (0): turning loads the next / previous preset, a press shows it on the
  * name; shown: turning moves it along (the menu 5, the gear 4, the scenes 2,) the name 1, the strip 6 */
 UI_COLD static void ph_load(void)                          /* the preset the knob rests on: load it */
@@ -3053,7 +3056,6 @@ static void home_input(int turn, int press)
         else if (on_preset == 5) menu_open();          /* v62: the menu */
         else if (on_preset == 2) { on_preset = 3; scene_sel = PF.scene ? PF.scene - 1 : 0; need_full = 1; }
         else if (sel == SEL_ADDA || sel == SEL_ADDB) { add_where = sel == SEL_ADDA ? 2 : 3; pick_open(CH.add, 0); }
-#endif
         else if (is_add(sel)) { if (has_add()) { add_where = sel == SEL_ADD; pick_open(CH.add, 0); } }   /* v58: the
                                                           block list (v59b: added before / after the chain) */
         else if (placeholder(sel)) not_built(B[sel].name);
@@ -3255,9 +3257,6 @@ UI_BOTH void ui_input(int turn, int press, int back)
 #endif
 void ui_splash(const char *line)
 {
-#ifdef OPENSTOMP_CUSTOM_HOME
-    if (UI_NEW) { custom_splash_draw(line); need_full = 1; return; }
-#endif
     lcd_fill(0, 0, LCD_W, LCD_H, BG);
     logo((LCD_W - 116) / 2, 34, 116);
     const char *t = "Open Stomp";

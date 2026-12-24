@@ -601,13 +601,14 @@ if "command" in sym and "accept_upload" in sym:
     for k in range(ksize // KSTRIDE):
         e = sym["keys"] + KSTRIDE * k
         keyaddr[bytes(mu.mem_read(rd(e), 16)).split(b"\0")[0].decode()] = rd(e + 4)
+    BOTH = "s_new_ui" in sym                               # a build with both UIs (CUSTOM_HOME=1): + the scenes' names
     getf = lambda k: struct.unpack("<f", mu.mem_read(keyaddr[k], 4))[0]
     setf = lambda k, v: mu.mem_write(keyaddr[k], struct.pack("<f", v))
     check("app: keys[] found (v33's 96 + Mod type and 29 knobs, Delay type, note and 13, Reverb type and 15; v39 cab cuts; "
           "v58: the free chain and the copies' 84; v60e: the Wah's 6; v73: amp_mode, cab_len; build 83: the Split's 6, rows 15, "
           "Stereo / Mono 11; build 86: delay_sync; build 92: p_vol; build 122: map_own; build 139: the second Amp and Cab's "
           "13, the Amps' and Cabs' rows 4)",
-          len(keyaddr) == 258 + 54 + 35 + 17 and "amp2_model" in keyaddr and "cab2_len" in keyaddr and "row_cab2" in keyaddr
+          len(keyaddr) == 258 + 54 + 35 + 17 + 4 * BOTH and "amp2_model" in keyaddr and "cab2_len" in keyaddr and "row_cab2" in keyaddr
           and "pos_amp2" in keyaddr and "p_vol" in keyaddr and "map_own" in keyaddr and "delay_sync" in keyaddr and "split_pan_b" in keyaddr and "row_wah" in keyaddr and "mono_rev2" in keyaddr and "od_m7" in keyaddr and "rev2_k7" in keyaddr and "amp_mode" in keyaddr and "cab_len" in keyaddr and "pos_wah" in keyaddr and "wah_level" in keyaddr and "chain_free" in keyaddr and "rev2_k3" in keyaddr and "eq3_k15" in keyaddr and "pos_delay3" in keyaddr
           and "cab_lcut" in keyaddr and "cab_hcut" in keyaddr and "shim_mix" in keyaddr and "env_mode" in keyaddr and "tape_age" in keyaddr and "rev_mix" in keyaddr and "stdrive_filter" in keyaddr and "eq10_level" in keyaddr
           and "eq_bass" in keyaddr and "eq_mid_hz" in keyaddr, f"({len(keyaddr)})")
@@ -625,7 +626,7 @@ if "command" in sym and "accept_upload" in sym:
                    ("s_home", 1.0), ("s_tile_names", 1.0), ("s_dials", 1.0)):   # (build 154: sliders; the dials: 8q)
         mu.mem_write(sym[k_], struct.pack("<f", v_))
     PF_LIST_HOLD = 18
-    assert next(x["st_size"] for x in elf.get_section_by_name(".symtab").iter_symbols() if x.name == "PF") == 52                # (build 154: dials, dial_pos at 48; #79: perf, names at 44; build 117: fs_txt, fs_st; v57: + fs_tag_bg at 20; v60g: edited_word at 22; build 104: set_list; build 115: fs_blk)
+    assert next(x["st_size"] for x in elf.get_section_by_name(".symtab").iter_symbols() if x.name == "PF") == 60                # (the new UI's live, compare, scene_name at 52; build 154: dials, dial_pos at 48; #79: perf, names at 44; build 117: fs_txt, fs_st; v57: + fs_tag_bg at 20; v60g: edited_word at 22; build 104: set_list; build 115: fs_blk)
     mu.mem_write(sym["PF"] + PF_LIST_HOLD, b"\x01")
     call("bind_init"); call("settings_defaults")          # (v56: as main: the buttons first)
     call("scenes_reset")                                  # (as main does: four copies of the defaults)
@@ -4319,4 +4320,29 @@ if "command" in sym and "accept_upload" in sym:
     check("app (#104): Screen Brightness 50 %: half of each colour is sent, the framebuffer unchanged; 100 %: sent as drawn",
           list(g50) == [half(c_) for c_ in px_] and struct.unpack("<8H", bytes(mu.mem_read(0x80000000, 16))) == tuple(px_)
           and d50 == 0x80040000 and d100 == 0x80000000, f"{[hex(x) for x in g50]} {d50:#x} {d100:#x}")
+    if BOTH:                                               # Settings > Appearance > Use New Interface
+        def both_bg(n_=2):
+            for _ in range(n_): call("prefs_apply"); call("theme_apply"); call("ui_refresh")
+        def both_look(k_):                                 # Appearance, its row k_
+            call("ui_go_home"); call("ui_sys_button"); call("ui_input", 5, 0, 0); call("ui_input", 0, 1, 0)
+            for _ in range(40):
+                if ustr() == f"settings:5.{k_}": break
+                call("ui_input", 1, 0, 0)
+            both_bg()
+        both_scr = lambda: bytes(mu.mem_read(0x80000000, 320 * 240 * 2))
+        both_name = lambda i_: bytes(mu.mem_read(rd(sym["pp_rows"] + 24 * i_), 16)).split(b"\0")[0].decode()
+        def both_views():                                  # Settings' cards and first rows; Home; the Preset page's first row
+            both_look(3); a_ = both_scr(); call("ui_go_home"); call("ui_sys_button"); both_bg(); a_ += both_scr()
+            call("ui_go_home"); call("ui_home_view_sync", 0); both_bg(); return a_, both_scr(), both_name(0)
+        wf(sym["s_new_ui"], 0.0); wf(sym["s_home"], 0.0); call("ui_footer", 500); both_bg(110); v0 = both_views()
+        both_look(19); call("ui_input", 0, 1, 0); both_bg(); on_ = (fl(sym["s_new_ui"]), mu.mem_read(sym["ui_new"], 1)[0], ustr())
+        v1 = both_views(); call("settings_save"); wf(sym["s_home"], 2.0); both_bg()
+        both_look(19); call("ui_input", 0, 1, 0); both_bg(); v2 = both_views(); hv_ = fl(sym["s_home"])
+        call("settings_load"); both_bg(); again = mu.mem_read(sym["ui_new"], 1)[0]
+        wf(sym["s_new_ui"], 0.0); both_bg()
+        check("app (new interface): the switch turns it on and off from its row, the page stays; Settings is drawn the same in both; "
+              "Home and the Preset page change, and come back as they were (from the Live view too); it is saved",
+              on_ == (1.0, 1, "settings:5.19") and v0[0] == v1[0] == v2[0] and v0[1] != v1[1] and v0[1] == v2[1]
+              and (v0[2], v1[2], v2[2]) == ("Volume", "Save / rename", "Volume") and hv_ == 0.0 and again == 1,
+              f"{on_} {v0[0] == v1[0]} {v0[0] == v2[0]} {v0[1] != v1[1]} {v0[1] == v2[1]} {v0[2]} {v1[2]} {v2[2]} {hv_} {again}")
     sys.exit(0 if ok else 1)

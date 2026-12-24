@@ -44,7 +44,7 @@ How to add a visual style (a skin) to the `CUSTOM_HOME=1` build without breaking
 |---|---|---|
 | 0 | AEON | 1 px borders, small radius, bitmap preset name, smooth bars |
 | 1 | LOFI | 8-bit: solid shadow, solid blocks, dithered when off, segmented bars, scanlines in dark themes |
-| 2 | Original (`UI_CSTYLE_STOCK`) | The usual Open Stomp Home, with its themes |
+| 2 | Not used | It was a copy of the original UI, which the pedal now has itself |
 | 3 | BRUTAL | Grid, square corners, strong borders |
 | 4 | SOFT | Rounded cards, soft accents |
 | 5 | GLASS | Translucent panels |
