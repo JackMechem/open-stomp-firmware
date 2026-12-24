@@ -36,7 +36,8 @@ These settings decide what happens:
   briefly and changes nothing, but a preset that keeps overloading drops out until then.
 - **Overload Guard** (Settings > DSP and Overloads, on): before a block you switch on (or add) starts, the pedal estimates its
   cost. If the load would pass 92 %, the block stays off and the pedal says **Block: kept off, the DSP would be at
-  N %**. Loading a preset is not guarded: a saved preset comes up as it was saved. Off: blocks always switch on.
+  N %** (Open Stomp Manager shows it too). It goes by the lowest of the last three load readings, so one short peak
+  doesn't keep a block off. Loading a preset is not guarded: a saved preset comes up as it was saved. Off: blocks always switch on.
   **Guard Limit** (Settings > DSP and Overloads, **92 %**) moves that line: 80 to 90 % keeps more headroom, 95 % lets heavier
   chains on but leaves little room before the pedal drops out.
 - **Wait After Switch** (Settings > DSP and Overloads, on): the first overload within 1.5 s of a preset change

@@ -615,6 +615,7 @@ UI_COLD static void command(const char *c)
         o = buf; *o = 0;
         goto done;
     }
+    if ((r = word(c, "crashlog"))) { o = crashlog_usb(o, r); goto done; }   /* #40 (crash.h) */
     if ((r = word(c, "crashtest"))) {                     /* build 93: test the crash / hang screens on purpose. hang:
                                                              the main loop stops (the hang watch shows and saves it
                                                              after 2 s); fault: an undefined instruction (the fault handler) */

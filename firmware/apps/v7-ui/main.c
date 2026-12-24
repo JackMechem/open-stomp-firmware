@@ -571,7 +571,24 @@ static uint32_t preset_ms = 0xFFFFFFFFu;                   /* v59g: main_ms of t
 static uint32_t ovl_excused = 0xFFFFFFFFu;                 /* issue #49: the preset_ms whose one overload was excused */
 static uint32_t ovl_after_ms = 0xFFFFFFFFu;                /* v59g: at the last overload, ms since the preset change */
 static volatile uint32_t ovl_load10;                        /* main loop: the DSP load just measured (tenths of %) */
-static volatile float ovl_pend[2];                          /* switched on since (not in that measurement yet) */
+static volatile uint32_t ovl_guard10;                       /* #94: the guard's: the lowest of the last three such measurements
+                                                              (each the worst block in 100 ms), so one slow block doesn't
+                                                              keep a block off */
+static volatile uint32_t ovl_pend[4];                       /* switched on since (instances, a bit each): not in all three yet */
+/* #94: why a block went off or stays silent (the guard, the overload protection, an effect that stopped): on the screen,
+ * and in the status line (note=<how many>:<the last one, spaces as _>), so the Manager can say it too */
+static uint32_t note_n;
+static char note_t[80];
+UI_COLD static void dsp_message(const char *a, const char *b)
+{
+    ui_message(a, b);
+    int n = 0;
+    for (const char *t = a; *t && n < 60; t++) note_t[n++] = *t == ' ' ? '_' : *t;
+    if (*b) { note_t[n++] = ':'; note_t[n++] = '_'; }
+    for (const char *t = b; *t && n < 79; t++) note_t[n++] = *t == ' ' ? '_' : *t;
+    note_t[n] = 0;
+    note_n++;
+}
 static volatile int preset_cut;                             /* v59e: a preset change: the DSP's next block starts the new
                                                               chain from silence (dsp_params.cut) */
 static volatile int ovl_veto, ovl_veto_pct;                 /* interrupt -> main loop: 1 + the block it kept off */
@@ -740,8 +757,12 @@ __attribute__((noipa)) static void ovl_guard(int cn)       /* (the audio interru
     uint32_t up = eff & ~prev;
     if (preset_cut) up = 0;                                 /* v59h: a preset change (its first block): not guarded */
     if (up && s_ovl_guard > 0.5f) {
-        float load = (float)ovl_load10 * 0.1f + ovl_pend[0] + ovl_pend[1];
-        for (int b = 0; b < NINST; b++) if ((prev & ~eff) >> b & 1u) load -= ovl_cost(b);   /* (going off now) */
+        uint32_t pend = ovl_pend[0] | ovl_pend[1] | ovl_pend[2] | ovl_pend[3];
+        float load = (float)ovl_guard10 * 0.1f;
+        for (int b = 0; b < NINST; b++) {
+            if ((pend & eff & ~up) >> b & 1u) load += ovl_cost(b);
+            if ((prev & ~eff & ~pend) >> b & 1u) load -= ovl_cost(b);   /* (going off now) */
+        }
         for (int k = 0; k < cn; k++) {
             int b = chain_list[k];
             if (!(up >> b & 1u)) continue;
@@ -750,7 +771,7 @@ __attribute__((noipa)) static void ovl_guard(int cn)       /* (the audio interru
                 if (b < DSP_BLOCKS) *base_on[b] = 0.0f; else x_on[b - DSP_BLOCKS] = 0.0f;
                 eff &= ~(1u << b);
                 ovl_veto = b + 1; ovl_veto_pct = (int)(load + c + 0.5f);
-            } else { load += c; ovl_pend[1] += c; }
+            } else { load += c; ovl_pend[3] |= 1u << b; }
         }
     }
     prev = eff;
@@ -1594,6 +1615,7 @@ static const char *theme_label(int i) { return i >= 0 && i < UI_THEMES ? ui_them
 static volatile float s_ko_menu = 0, s_ko_fs = 0, s_ko_dbl = 1;   /* (build 111: a double press on Home: the menu) */
 static volatile float s_ko_btns = 1;                       /* build 152: the Performance Home's Settings / Save icons */
 /* Display */
+static volatile float s_bright = 1;                         /* #104: Settings > Appearance > Screen Brightness */
 static volatile float s_name_size = 0, s_tiles = 0, s_bar = 1, s_dsp = 1, s_battery = 0, s_msg = 1;
 static volatile float s_edited_word = 0;                   /* v60g: Display > Edited mark */
 static volatile float s_meters = 0;                        /* build 92 (#19): Display > Level meters (Off: as before) */
@@ -2140,7 +2162,8 @@ static const char *const h_dsp[] = {
     0, "The DSP load at the top of every page.",
 };
 static const struct ui_param g_look[] = {
-    HEAD("Look"), {"Theme", &set_theme, 0, UI_THEMES, 1, UI_LIST, 0, theme_label}, LST("Preset Name Size", &s_name_size, 2, lab_name_size),
+    HEAD("Look"), {"Theme", &set_theme, 0, UI_THEMES, 1, UI_LIST, 0, theme_label}, {"Screen Brightness", &s_bright, 0.1f, 1.0f, 0.05f, UI_PCT, 0, 0},
+    LST("Preset Name Size", &s_name_size, 2, lab_name_size),
     LST("Edited Mark", &s_edited_word, 1, lab_edited), LST("Chain Tiles Show", &s_tiles, 2, lab_tiles),
     LST("Scenes on Home", &s_show_scn, 1, lab_show_scn), SW("Level Meters", &s_meters),
     LST("Home Screen", &s_home, 1, lab_home), LST("Tile Labels", &s_tile_names, 1, lab_tile_lab),   /* #79 */
@@ -2149,7 +2172,7 @@ static const struct ui_param g_look[] = {
     HEAD("Messages"), LST("Message Time", &s_msg, 3, lab_msg),
 };
 static const char *const h_look[] = {
-    0, "Colour theme. Previews as you turn.", "The preset name on Home.", "How an edited preset is marked.",
+    0, "Colour theme. Previews as you turn.", "Darkens the picture, for dark stages.", "The preset name on Home.", "How an edited preset is marked.",
     "What the chain tiles show.", "The scene boxes by the preset name.", "Level meters on Home, pages, the Mixer.",
     "The preset big, or the chain.", "Blocks on the chain as icons or names.",
     "A block's sliding controls as dials, or sliders.", "The dials above the other rows, or at the bottom.",
@@ -2398,7 +2421,7 @@ static struct ui_group groups[NGROUPS] OCRAM_BUF;                    /* (as show
  * reads only that image (build 108 and older) keeps finding the settings it knows. */
 static const struct { const char *key; volatile float *v; float lo, hi; } skeys[] = {
     {"charge_usb", &set_charge_usb, 0, 1}, {"theme", &set_theme, 0, UI_THEMES},
-    {"name_size", &s_name_size, 0, 2}, {"tiles", &s_tiles, 0, 2}, {"fs_bar", &s_bar, 0, 1},
+    {"bright", &s_bright, 0.1f, 1}, {"name_size", &s_name_size, 0, 2}, {"tiles", &s_tiles, 0, 2}, {"fs_bar", &s_bar, 0, 1},
     {"show_dsp", &s_dsp, 0, 1}, {"battery", &s_battery, 0, 3}, {"edited_mark", &s_edited_word, 0, 1}, {"msg_time", &s_msg, 0, 3},
     {"knob_rev", &s_knob_rev, 0, 1}, {"accel", &s_accel, 0, 2}, {"hold_move", &s_hold, 0, 4},
     {"list_load", &s_list_load, 0, 1}, {"module_btn", &s_module, 0, 1},
@@ -2743,6 +2766,7 @@ static void perf_apply(void)                               /* the settings above
     lcd_set_dma(s_lcd_dma > 0.5f);
     lcd_set_diff(s_lcd_diff > 0.5f);
     lcd_set_whole(s_lcd_whole > 0.5f);
+    lcd_set_bright((int)(s_bright * 100.0f + 0.5f));
 }
 static char *fmt_ms(char *o, uint32_t cyc) { return fmt_fix(o, (int32_t)(cyc / (CYCLES_PER_MS / 10u)), 1); }
 static char *perf_state(char *o)
@@ -3139,6 +3163,7 @@ __attribute__((noipa)) static char *meters_status(char *o)
 
 static char *report_usb(char *buf, char *o);              /* build 104: settings.h */
 static char *restest_usb(char *o, const char *a);         /* build 105: settings.h */
+static char *crashlog_usb(char *o, const char *q);         /* crash.h */
 #include "commands.h"                                      /* the USB / Bluetooth commands */
 
 
@@ -3524,9 +3549,8 @@ static struct {                                             /* the inputs' state
     int dbl_pending;
     int vol_kv;                                             /* the volume knob's reading (0..255; status "knob=") */
 } IN = {-1000u, -1000u, 0, 0, 0, 0, 0, -100};                     /* (lights on from the start) */
-static void fx_fail_note(void)                              /* v75: an effect module failed: say which */
+UI_COLD static void fx_fail_said(void)                             /* v75: an effect module failed: say which */
 {
-    if (fxmods_fails == fx_fails_seen) return;
     fx_fails_seen = fxmods_fails;
     struct fxmods_info fi;
     fxmods_slot(fxmods_fail_slot, &fi);
@@ -3534,12 +3558,13 @@ static void fx_fail_note(void)                              /* v75: an effect mo
                                                       "Delay", "Delay", "Reverb", "Reverb"};
     char m[48], *q = put(m, fi.name[0] ? fi.name : fxmods_fail_slot >= 0 && fxmods_fail_slot < FXH_SLOTS ?
                                                   bk[fxmods_fail_slot] : "Effect");
-    if (fi.why == FXH_WHY_MISSING) { put(q, ": effect not installed"); ui_message(m, "Install it, or pick another type"); }
+    if (fi.why == FXH_WHY_MISSING) { put(q, ": effect not installed"); dsp_message(m, "Install it, or pick another type"); }
     else {
         put(q, fi.state == FXH_FAILED && fi.why <= FXH_WHY_REFUSED ? " stopped" : " can't load");
-        ui_message(m, fxmods_why(fi.why));
+        dsp_message(m, fxmods_why(fi.why));
     }
 }
+static void fx_fail_note(void) { if (fxmods_fails != fx_fails_seen) fx_fail_said(); }
 static void link_poll(uint32_t ms)                          /* USB / Bluetooth: an upload's bytes, else a command line; MIDI in */
 {
     if (up.active) {
@@ -3924,19 +3949,24 @@ int main(void)
                  * overload counted after a switch-off is a chain still too heavy, so the next check is 250 ms later. */
                 int excuse = s_ovl_grace > 0.5f && ovl_after_ms < grace_tab[sidx(&s_grace_t) % 5u] && nw == 1
                              && ovl_excused != preset_ms;  /* (build 101: the wait's length, Settings > Chain) */
-                if (excuse) { ovl_excused = preset_ms; ui_message("DSP overload (preset change)", ""); }
+                if (excuse) { ovl_excused = preset_ms; dsp_message("DSP overload (preset change)", ""); }
                 else if (s_ovl > 0.5f && ms - ovl_run_ms >= ovl_delay_tab[sidx(&s_ovl_delay) % 5u])
                     overload_relief();          /* (Settings > Audio > Overload protection; build 101: after overloads
                                                    went on this long, its "Act after") */
-                else ui_message("DSP overload", "");   /* (Off, or waiting: only says so) */
+                else dsp_message("DSP overload", "");   /* (Off, or waiting: only says so) */
             }
             if (s.peak[0] > pk_in) pk_in = s.peak[0];
             for (int c = 0; c < AUDIO_CH; c++) if (s.peak[c] > pk4[c]) pk4[c] = s.peak[c];
             if (s.dsp_cycles_max > dmax) dmax = s.dsp_cycles_max;
             ovl_load10 = (uint32_t)((uint64_t)s.dsp_cycles_max * 1000u / period);   /* v58: the overload guard's */
-            irq_off();          /* (v59h: the guard adds to ovl_pend[1] in the interrupt) */
-            ovl_pend[0] = ovl_pend[1]; ovl_pend[1] = 0.0f;
+            static uint32_t lp[2];
+            uint32_t lo = ovl_load10 < lp[0] ? ovl_load10 : lp[0];
+            irq_off();          /* (v59h: the guard adds to ovl_pend[3] in the interrupt) */
+            ovl_guard10 = lo < lp[1] ? lo : lp[1];
+            for (int i = 0; i < 3; i++) ovl_pend[i] = ovl_pend[i + 1];
+            ovl_pend[3] = 0;
             irq_on();
+            lp[0] = lp[1]; lp[1] = ovl_load10;
             near_limit(ms);                                /* issue #49 */
             info_dsp = (int)((uint64_t)s.dsp_cycles * 1000u / period);
             ui_footer(info_dsp);
@@ -3965,6 +3995,7 @@ int main(void)
             o = put(o, " ovl_after="); o = fmt_u(o, ovl_after_ms);
             o = put(o, " ovl_starved="); o = fmt_u(o, s.ovl_starved);   /* issue #49: of ovl, the main loop starved */
             o = put(o, " starve=");  o = fmt_u(o, s.starved[0] + s.starved[1]);
+            if (note_n) { o = put(o, " note="); o = fmt_u(o, note_n); *o++ = ':'; o = put(o, note_t); }   /* #94 */
             o = put(o, " err="); o = fmt_u(o, s.errors[0] + s.errors[1]);
             o = put(o, " rate="); o = fmt_u(o, rate);
             o = put(o, " ui="); for (const char *u = ui_state(); *u; u++) *o++ = *u == ' ' ? '_' : *u;   /* (v51: one

@@ -8,27 +8,29 @@ New features come out first in betas: pre-releases like `1.1.0-beta.1`, for tryi
 [Betas](https://open-stomp.dev/firmware/install#betas)). This page lists what each stable version brings, and under
 **Betas** what came in which beta.
 
-## [Unreleased]
+## [1.2.2] - in beta
+
+Not a stable release yet: these changes are in 1.2.2-beta.3 (build 171). The earlier betas have some of them: see
+**Betas** below.
 
 ### Added
 
 - **Effect SDK: `os::PolyShift`**, a pitch shifter for whole chords, up to two octaves either way, for drop tuning,
   octaves and whammy effects. It takes about 2.5 % of the processor. Effects built with it run on the firmware you
   have. ([#13](https://github.com/JackMechem/open-stomp-firmware/issues/13))
-
-## [1.2.2] - in beta
-
-Not a stable release yet: these changes are in 1.2.2-beta.2 (build 170). 1.2.2-beta.1 (build 168) has all of them
-except the bigger effect modules (build 169).
-
-### Added
-
+- **Screen Brightness** (Settings > Appearance): 10 to 100 %, for dark stages. It darkens the picture; the light behind
+  the screen can't be changed. ([#104](https://github.com/JackMechem/open-stomp-firmware/issues/104))
+- **A log of crashes and hangs**: the pedal keeps the last ones (up to 16) instead of only one that was erased once
+  seen. Each is still shown once, at the next start. USB: `crashlog`, `crashlog <n>`, `crashlog clear`.
+  ([#40](https://github.com/JackMechem/open-stomp-firmware/issues/40))
+- **The pedal's reasons on USB**: when the pedal keeps a block off, switches one off or an effect stops, the message on
+  its screen is also in the status line (`note=`), for Open Stomp Manager to show.
+  ([#94](https://github.com/JackMechem/open-stomp-firmware/issues/94))
 - **Bigger effect modules** (build 169): installed effects share the pedal's 4 MB of effect memory, where each block had
   a fixed part of it. An OD/FX or Mod effect can now use up to 128 KB (it was 32 KB) and a Reverb 512 KB (224 KB); a
   Delay about 1 MB, as before. If a preset's effects together need more than there is, the block that found no room
   plays dry (**no room**), and plays by itself once there is. USB: `mods` shows the memory in use (`ram=`).
   ([#103](https://github.com/JackMechem/open-stomp-firmware/issues/103))
-
 - **Normalize** (build 163): each NAM model's level, on the Amp page (and the second Amp's), -24 to +24 dB from the
   level stored in its file. **Learn Normalize** sets it from your playing: press it and play for 8 seconds, and the
   pedal measures how loud the model plays and levels it, so models whose stored loudness is off (clean, bass-heavy
@@ -39,12 +41,24 @@ except the bigger effect modules (build 169).
 
 ### Fixed
 
+- **An effect that didn't come on** ([#94](https://github.com/JackMechem/open-stomp-firmware/issues/94)):
+  - An effect that had stopped (it took too long, for example) stayed silent until you picked another type. Switching its
+    block off and on now starts it again.
+  - The Overload Guard went by the single worst moment of the last 100 ms, and counted a block switched on and off
+    quickly more than once, so it could keep a block off with room to spare. It now goes by the lowest of the last three
+    readings and counts each block once.
+- **Uninstalled effects came back** ([#95](https://github.com/JackMechem/open-stomp-firmware/issues/95)): with every built-in effect of a kind
+  uninstalled, the pedal's Type list showed all of them again. A block added now also starts with an effect you have,
+  not an uninstalled one.
 - **Quiet models were capped** (build 163): a model's level match plus Output stopped at +12 dB, so models captured
   more than 30 dB below the -18 dB target stayed up to several dB too quiet. The sum now goes to +40 dB.
   ([#98](https://github.com/JackMechem/open-stomp-firmware/issues/98))
 
 ### Betas
 
+- **1.2.2-beta.3** (build 171): Screen Brightness, a crash log, effects that didn't come on or came back after
+  uninstalling, and polyphonic pitch shifting for effect modules (Drop Tune and Pitch Pedal in the effects library).
+  Use it with Open Stomp Manager 0.13.2-beta.2.
 - **1.2.2-beta.2** (build 170): effect modules share the pedal's effect memory, so bigger ones can be installed. Use
   it with Open Stomp Manager 0.13.2-beta.1.
 - **1.2.2-beta.1** (build 168): Normalize, each NAM model's level, set by hand or learned from your playing, with
