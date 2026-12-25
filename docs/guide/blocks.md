@@ -238,9 +238,9 @@ name if the new model has it; otherwise the same place in the list.
 **Amp 2** on Home. They can go in a Split's rows. A Fixed chain has one, after OD/FX, before the Cab. MIDI CC 82
 switches the first.
 
-**Cost.** The Amp is by far the heaviest block: about half of the processor in Native NAM A2 Lite, about 14 % as a
-Fitted Filter. The second Amp runs from slower memory and costs about a third more, so two Native Amps don't fit;
-a Native Amp with a Fitted Filter one, or two Fitted Filters, do. The pedal won't switch on a block that would
+**Cost.** The Amp is by far the heaviest block: about 40 % of the processor in Native NAM A2 Lite, about 14 % as a
+Fitted Filter. The second Amp costs about a tenth more. Two Native Amps take about 85 % together, so there is room
+for light blocks only; make one a Fitted Filter to fit more. The pedal won't switch on a block that would
 overload it. The Amp is the first one the pedal lightens or switches off if the DSP overloads ([DSP load](dsp-load.md)).
 
 </details>
