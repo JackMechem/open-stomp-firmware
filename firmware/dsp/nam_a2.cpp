@@ -478,7 +478,7 @@ void run_c3(Eng &e, const float *in, float *out, int n)
 
 } // namespace
 
-extern "C" int nam_validate(const void *blob, size_t len)
+static int nam_check(const void *blob, size_t len, uint32_t cap)
 {
     const uint8_t *p = (const uint8_t *)blob;
     if (len < 60 || p[0] != 'O' || p[1] != 'S' || p[2] != 'N' || p[3] != 'M' || rd32(p + 4) != 1) return -1;
@@ -494,13 +494,16 @@ extern "C" int nam_validate(const void *blob, size_t len)
     }
     nw += hk * C + 1;
     if (nw > (uint32_t)MAX_WEIGHTS || 60 + (size_t)L * 12 + nw * 4 != len) return -4;
-    if (((nw + 1u) & ~1u) + pool > (uint32_t)ARENA) return -5;
+    if (((nw + 1u) & ~1u) + pool > cap) return -5;
     return 0;
 }
 
+/* An uploaded model must fit either Amp: Amp 1 has the smaller arena. */
+extern "C" int nam_validate(const void *blob, size_t len) { return nam_check(blob, len, ARENA0); }
+
 extern "C" int nam_load_at(int en, const void *blob, size_t len)
 {
-    int e = nam_validate(blob, len);                             /* (everything below may rely on its checks) */
+    int e = nam_check(blob, len, ARENA);                         /* (everything below may rely on its checks) */
     if (e) return e;
     Eng &g = E(en);
     Model &M = g.M;
