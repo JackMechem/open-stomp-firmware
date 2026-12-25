@@ -255,6 +255,13 @@ What the pedal does when a preset needs more of the processor than there is. All
 
 - **Message Time** [1.5 s]: 1 / 1.5 / 3 / 5 s.
 
+**New Interface**
+
+- **Use New Interface** [Off]: other screens for Home, the blocks and the lists. Off is the usual interface, the one this
+  guide shows. Settings is the same in both.
+- **Style** [AEON]: how the new screens are drawn: AEON, LOFI, BRUTAL, SOFT or GLASS.
+- **Colours** [Auto]: the new screens' colours: 10 dark and 10 light themes. Auto takes them from **Theme** above.
+
 ## MIDI
 
 More in [MIDI](midi-bluetooth-usb.md#midi).

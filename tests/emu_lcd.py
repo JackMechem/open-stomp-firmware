@@ -225,9 +225,10 @@ if os.path.exists(app[:-4] + ".elf") and app.endswith(".bin"):
 reset = struct.unpack("<I", img[4:8])[0]
 from unicorn import UcError
 try:
-    mu.emu_start(reset, 0xFFFFFFFF, count=56_000_000)   # (build 104: 40 M; the boot copy checks the CRC of a larger
+    mu.emu_start(reset, 0xFFFFFFFF, count=100_000_000)   # (build 104: 40 M; the boot copy checks the CRC of a larger
                                                         # resource area, then must still reach the first battery reading;
-                                                        # build 123: 48 M -> 56 M, more settings and rows at start)
+                                                        # build 123: 48 M -> 56 M, more settings and rows at start;
+                                                        # build 177: 56 M -> 100 M, the fonts and effects are unpacked first)
 except UcError as e:
     pc = mu.reg_read(15)
     st["bad"].append((f"emulation stopped: {e} at pc {pc:#x}", "cpu"))
