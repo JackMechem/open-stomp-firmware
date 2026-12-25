@@ -59,14 +59,14 @@ for out in ("mono", "stereo"):
     elves[("modules", out)] = f"{OUT}/fxdsp_modules_{out}.elf"
     elves[("built in", out)] = f"{OUT}/fxdsp_builtin_{out}.elf"
     run(["arm-none-eabi-gcc", *cflags, "-Idsp", *RAM, "-DMODULES", *st, os.path.join(q, "main.c"), "drivers/fxmods.c",
-         "drivers/fxstore.c", "drivers/modfx.c", *link, "-o", elves[("modules", out)]], "the modules' test firmware")
+         "drivers/fxstore.c", "drivers/unlz.c", "drivers/modfx.c", *link, "-o", elves[("modules", out)]], "the modules' test firmware")
     run(["arm-none-eabi-gcc", *cflags, "-Idsp", "-DBUILTIN", *st, os.path.join(q, "main.c"), f"{OUT}/fx_host_builtin.o",
          *link, "-o", elves[("built in", out)]], "the built-in test firmware")
 
 
 elves[("pool", "")] = f"{OUT}/fxdsp_pool.elf"
 run(["arm-none-eabi-gcc", *cflags, "-Idsp", *RAM, "-DMODULES", "-DPOOL_CHECK", "-DFXMODS_RAM_SIZE=0x280000u",
-     "-Wno-unused-function", os.path.join(q, "main.c"), "drivers/fxmods.c", "drivers/fxstore.c", "drivers/modfx.c", *link,
+     "-Wno-unused-function", os.path.join(q, "main.c"), "drivers/fxmods.c", "drivers/fxstore.c", "drivers/unlz.c", "drivers/modfx.c", *link,
      "-o", elves[("pool", "")]], "the pool's test firmware")
 
 

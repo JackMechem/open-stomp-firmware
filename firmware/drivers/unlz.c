@@ -1,7 +1,7 @@
 /* A raw LZMA stream with lc 0, lp 1, pb 1 (tools/fxmods.py lz(), tools/fontpack.py), unpacked: the built-in effects
  * and the fonts, once at start-up. Every read, copy and write is bounded; the callers check what came out. */
 #include "unlz.h"
-#ifdef __arm__
+#if defined(__arm__) && !defined(FXMODS_NO_COLD)   /* (harness/qemu_fxdsp has no such section) */
 #define LZ_COLD __attribute__((section(".res.code"), noinline))
 #define LZ_RAM __attribute__((section(".sdram"), aligned(8)))
 #else
