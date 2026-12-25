@@ -435,7 +435,7 @@ __attribute__((noipa)) static void chain_poll(void)
         int b = ovl_veto - 1;
         ovl_veto = 0;
         char m[56], *o = put(m, b >= 0 && b < NINST ? inst_nm[b] : "Block");
-        o = put(o, ": kept off, the DSP would be at ");
+        o = put(o, " kept off: DSP ");
         o = fmt_u(o, (uint32_t)ovl_veto_pct);
         put(o, " %");
         dsp_message(m, "");
