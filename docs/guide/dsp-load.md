@@ -9,11 +9,12 @@ from 90 %. **Settings > DSP and Overloads > DSP Load in Top Bar** hides the figu
 If a preset needs more than 100 %, the sound falls behind: that is an **overload**. The pedal then mutes for about
 50 ms, catches up and fades back in. You hear a short dropout.
 
-The heaviest block by far is the **Amp** (NAM model): about half of the processor (about 14 % as a **Fitted Filter**). The
+The heaviest block by far is the **Amp** (NAM model): about 40 % of the processor (about 14 % as a **Fitted Filter**). The
 **Cab** comes next (about a fifth at full length, less when shorter), then the OD/FX drive, fuzz and boost types and the reverbs (Hall and Shimmer more than Room or Spring). The
 compressors, EQ, Mod, Delay and Gate cost little. Blocks that are off cost next to nothing. A copy in a Free chain
-costs a little more than the first block of its kind; a second Reverb about twice as much, a second Amp or Cab about
-a third more than the first (it runs from slower memory), so two Amps on Native NAM A2 Lite don't fit.
+costs a little more than the first block of its kind; a second Reverb about twice as much, a second Cab about
+a third more than the first and a second Amp about a tenth more (they use slower memory). Two Amps on Native NAM A2
+Lite fit, at about 80 % together, which leaves room for light blocks only.
 
 These settings decide what happens:
 
@@ -35,8 +36,8 @@ These settings decide what happens:
   makes it wait until overloads have gone on for 0.5, 1, 2 or 3 s: a short burst (a busy passage) then only drops out
   briefly and changes nothing, but a preset that keeps overloading drops out until then.
 - **Overload Guard** (Settings > DSP and Overloads, on): before a block you switch on (or add) starts, the pedal estimates its
-  cost. If the load would pass 92 %, the block stays off and the pedal says **Block: kept off, the DSP would be at
-  N %** (Open Stomp Manager shows it too). It goes by the lowest of the last three load readings, so one short peak
+  cost. If the load would pass 92 %, the block stays off and the pedal says **Block kept off: DSP N %** (what the load
+  would be; Open Stomp Manager shows it too). It goes by the lowest of the last three load readings, so one short peak
   doesn't keep a block off. Loading a preset is not guarded: a saved preset comes up as it was saved. Off: blocks always switch on.
   **Guard Limit** (Settings > DSP and Overloads, **92 %**) moves that line: 80 to 90 % keeps more headroom, 95 % lets heavier
   chains on but leaves little room before the pedal drops out.

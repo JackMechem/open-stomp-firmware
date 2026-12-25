@@ -19,6 +19,9 @@ __pycache__/
 _from-manager-repo/upd_arm64
 _from-manager-repo/fw/scripts/cksum
 firmware/build/
+firmware/build_base/
+firmware/build_*/
+build_base/
 firmware/build[0-9]*/
 firmware/build-*/
 firmware/flake.lock.bak
@@ -53,3 +56,5 @@ analysis/r_m_dfu.c
 analysis/**/first_stage_decomp.c
 analysis/image_strings.txt
 analysis/cksum_out.txt
+.agents/
+/files/

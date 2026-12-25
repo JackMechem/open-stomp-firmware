@@ -3057,13 +3057,13 @@ if "command" in sym and "accept_upload" in sym:
     call("ovl_guard", rd(sym["chain_len"]) & 0xFF); l92 = getf("delay2"); mu.mem_write(sym["ovl_guard10"], struct.pack("<I", 0))
     check("app (build 101): Guard: limit 80 %: at 80 % a Delay stays off, at 50 % it goes on; at 92 % (the default) 80 % goes on",
           l80 == 0 and l50 == 1 and l92 == 1, f"{l80} {l50} {l92}")
-    check("app (v58): overload guard: at 91.5 % a Delay switched on stays off ('Delay 2: kept off, the DSP would be at "
-          "9x %'); at 50 % it goes on; guard off: on", g1 == 0 and "kept off, the DSP would be at 9" in gm and g2 == 1 and g3 == 1,
+    check("app (v58): overload guard: at 91.5 % a Delay switched on stays off ('Delay 2 kept off: DSP "
+          "9x %'); at 50 % it goes on; guard off: on", g1 == 0 and "kept off: DSP 9" in gm and g2 == 1 and g3 == 1,
           f"{g1} {gm!r} {g2} {g3}")
     # #94: ... and the status line says so too (note=<count>:<text>); one switched on and off again leaves nothing counted
     nt = bytes(mu.mem_read(sym["note_t"], 80)).split(b"\0")[0].decode()
     check("app (#94): the message is kept for the status line (note=)", rd(sym["note_n"]) >= 1 and
-          nt.startswith("Delay_2:_kept_off,_the_DSP_would_be_at_9") and " " not in nt, f"{rd(sym['note_n'])} {nt!r}")
+          nt.startswith("Delay_2_kept_off:_DSP_9") and " " not in nt, f"{rd(sym['note_n'])} {nt!r}")
     mu.mem_write(sym["ovl_pend"], bytes(16)); mu.mem_write(sym["ovl_guard10"], struct.pack("<I", 905))
     togg = []
     for _ in range(6):                                     # (each on: 90.5 % + its own cost, however often)

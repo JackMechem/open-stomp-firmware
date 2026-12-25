@@ -713,8 +713,11 @@ static int ovl_t(float v, int n) { int t = (int)(v + 0.5f); return t >= 0 && t <
  * DSP, on the high side), fxtypes.h tv_sync. Before (issue #34), an installed module was costed as its kind's first
  * factory type, so a heavy one passed the guard and the DSP could take nearly all of the CPU. */
 #define OVL_INSTR_PCT 2000.0f
-/* build 139: the second Amp and Cab run from OCRAM, not DTCM: their cost against the first's (measured on the pedal) */
-#define OVL_X_AMP 1.3f
+/* build 139: the second Amp and Cab run from OCRAM, not DTCM: their cost against the first's (measured on the pedal).
+ * NAM round 2: the second Amp's weights and state are in DTCM too, its rings in write-allocate cached OCRAM: measured
+ * 5 % empty, 41-42 % one Amp, 80-81 % two (A2-Lite, 23 layers): ~37 % and ~39 % net; ~1.1, on the high side */
+#define OVL_X_AMP 1.1f
+#define OVL_AMP 40.0f                                      /* NAM round 2: one Native Amp (was 48; ~37 % net measured) */
 #define OVL_X_CAB 1.3f
 static volatile float ovl_mcost[NINST];
 static float ovl_cost(int inst)                            /* (the audio interrupt: its tables ITCM_RO) */
@@ -730,7 +733,7 @@ static float ovl_cost(int inst)                            /* (the audio interru
     switch (DSP_KIND(inst)) {
     case 0: return 0.6f;
     case 1: return od[ovl_t(x < 0 ? od_type : tv, 10)] * (x < 0 ? 1.0f : 1.12f);
-    case 2: return ((x < 0 ? amp_light_run : amp2_light_run) > 0.5f ? 14.0f : 48.0f) * (x < 0 ? 1.0f : OVL_X_AMP);
+    case 2: return ((x < 0 ? amp_light_run : amp2_light_run) > 0.5f ? 14.0f : OVL_AMP) * (x < 0 ? 1.0f : OVL_X_AMP);
                                                            /* (the NAM engine runs every model's A2-Lite: one cost;
                                                               v73: Light; build 139: the second Amp, its memory in
                                                               OCRAM) */
@@ -2745,9 +2748,13 @@ static int fx_sandbox = -1;                                /* v75: 0 once the ef
 static uint32_t fx_fails_seen;
 
 /* ---- display speed (v35, analysis/ui-speed.md) ---- */
-static int fb_mem_now = -1, dly_mem_now = -1, mem_err, dcache_now = -1, usb_mem = -2, tun_mem = -2, loop_mem_st = -2;
+static int fb_mem_now = -1, dly_mem_now = -1, mem_err, dcache_now = -1, usb_mem = -2, ocram_mem = -2, tun_mem = -2, loop_mem_st = -2;
 static void perf_apply(void)                               /* the settings above, when they change */
 {
+    /* the boot program's MPU region 6 (0x20200000, 256 KB OCRAM) is write-back without write-allocate (TEX 000 C B):
+     * upgrade it to MEM_WB (TEX 001 C B: read/write-allocate) so secondary DSP ring writes allocate in L1 D-cache;
+     * region 10 (higher region number) still overrides the first 8 KB (.usbram) as MEM_UNCACHED. */
+    if (ocram_mem == -2) ocram_mem = mpu_region(6, 0x20200000u, 18, MEM_WB);
     /* the USB controller's DMA buffers (.usbram, the first 8 KB of OCRAM since v41's MIDI: app.ld) stay uncached, so
      * the D-cache can be on without cache maintenance in TinyUSB; no D-cache unless that worked. (The region's tail
      * past .usbram holds the first .ocram data, uncached too: correct, just not cached.) */
