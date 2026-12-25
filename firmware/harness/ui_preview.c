@@ -4,10 +4,14 @@
  */
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
 #include "lcd.h"
 #include "ui.h"
 #include "font8x16.h"
 #include "drums.h"
+#ifdef OPENSTOMP_CUSTOM_HOME
+#include "ui_home_custom.h"
+#endif
 
 static uint16_t fb[LCD_H][LCD_W];
 static uint8_t chg[LCD_H][LCD_W];          /* value changes per pixel since flick_begin() */
@@ -44,7 +48,99 @@ void lcd_put(uint16_t c)
     if (X >= 0 && X < LCD_W && Y >= 0 && Y < LCD_H) px_set(X, Y, c);
     wi++;
 }
+void lcd_blit(int y, int h, const uint16_t *src)
+{
+    lcd_window(0, y, LCD_W, h);
+    for (int i = 0; i < h * LCD_W; i++) lcd_put(src[i]);
+}
+#ifdef UI_CUSTOM_CHECK
+static int check_fails, stale;
+static const char *check_at = "start";
+void ui_custom_check_failed(int x, int y)
+{
+    check_fails++;
+    printf("FAIL  a partly drawn frame differs from a full one at %d, %d (after %s)\n", x, y, check_at);
+}
+#endif
 
+#ifdef OPENSTOMP_CUSTOM_HOME
+static uint32_t png_crc32(const uint8_t *p, size_t n)
+{
+    uint32_t c = 0xFFFFFFFFu;
+    for (size_t i = 0; i < n; i++) {
+        c ^= p[i];
+        for (int b = 0; b < 8; b++) c = (c >> 1) ^ (0xEDB88320u & (uint32_t)(-(int32_t)(c & 1u)));
+    }
+    return ~c;
+}
+static void put_be32(uint8_t *b, uint32_t v)
+{
+    b[0] = (uint8_t)(v >> 24); b[1] = (uint8_t)(v >> 16); b[2] = (uint8_t)(v >> 8); b[3] = (uint8_t)v;
+}
+static void png_chunk(FILE *f, const char tag[4], const uint8_t *data, uint32_t len)
+{
+    uint8_t hdr[8];
+    put_be32(hdr, len); memcpy(hdr + 4, tag, 4);
+    fwrite(hdr, 1, 8, f);
+    if (len) fwrite(data, 1, len, f);
+    uint32_t c = 0xFFFFFFFFu;
+    for (int i = 4; i < 8; i++) { c ^= hdr[i]; for (int b = 0; b < 8; b++) c = (c >> 1) ^ (0xEDB88320u & (uint32_t)(-(int32_t)(c & 1u))); }
+    for (uint32_t i = 0; i < len; i++) { c ^= data[i]; for (int b = 0; b < 8; b++) c = (c >> 1) ^ (0xEDB88320u & (uint32_t)(-(int32_t)(c & 1u))); }
+    uint8_t crc[4]; put_be32(crc, ~c); fwrite(crc, 1, 4, f);
+}
+static void shot(const char *dir, const char *name)
+{
+#ifdef UI_CUSTOM_CHECK
+    check_at = name;
+#endif
+    char path[512];
+    snprintf(path, sizeof path, "%s/%s.png", dir, name);
+    FILE *f = fopen(path, "wb");
+    if (!f) return;
+    static const uint8_t sig[8] = {137, 80, 78, 71, 13, 10, 26, 10};
+    fwrite(sig, 1, 8, f);
+    uint8_t ihdr[13] = {0};
+    put_be32(ihdr, LCD_W); put_be32(ihdr + 4, LCD_H);
+    ihdr[8] = 8; ihdr[9] = 2; /* 8-bit RGB */
+    png_chunk(f, "IHDR", ihdr, 13);
+
+    /* Uncompressed zlib stream (stored DEFLATE blocks) */
+    const uint32_t stride = 1 + LCD_W * 3, raw_len = stride * LCD_H;
+    static uint8_t zbuf[2 + 5 * 5 + (1 + LCD_W * 3) * LCD_H + 4];
+    uint32_t zp = 0, s1 = 1u, s2 = 0u, rem = raw_len;
+    zbuf[zp++] = 0x78; zbuf[zp++] = 0x01;
+    int y = 0, x = -1; /* x = -1 writes filter byte 0 */
+    while (rem > 0) {
+        uint16_t blk = (uint16_t)(rem > 65535u ? 65535u : rem);
+        zbuf[zp++] = (rem <= 65535u) ? 1u : 0u;
+        zbuf[zp++] = (uint8_t)(blk & 0xFFu); zbuf[zp++] = (uint8_t)(blk >> 8);
+        uint16_t nblk = (uint16_t)~blk;
+        zbuf[zp++] = (uint8_t)(nblk & 0xFFu); zbuf[zp++] = (uint8_t)(nblk >> 8);
+        for (uint16_t i = 0; i < blk; i++) {
+            uint8_t byte;
+            if (x < 0) { byte = 0; x = 0; }
+            else {
+                uint16_t v = fb[y][x / 3];
+                int ch = x % 3;
+                byte = ch == 0 ? (uint8_t)((v >> 11) << 3)
+                     : ch == 1 ? (uint8_t)(((v >> 5) & 63) << 2)
+                               : (uint8_t)((v & 31) << 3);
+                if (++x == LCD_W * 3) { x = -1; y++; }
+            }
+            zbuf[zp++] = byte;
+            s1 = (s1 + byte) % 65521u;
+            s2 = (s2 + s1) % 65521u;
+        }
+        rem -= blk;
+    }
+    put_be32(zbuf + zp, (s2 << 16) | s1); zp += 4;
+    png_chunk(f, "IDAT", zbuf, zp);
+    png_chunk(f, "IEND", 0, 0);
+    fclose(f);
+    (void)png_crc32;
+    printf("%-22s state %s\n", name, ui_state());
+}
+#else
 static void shot(const char *dir, const char *name)
 {
     char path[512];
@@ -60,6 +156,7 @@ static void shot(const char *dir, const char *name)
     fclose(f);
     printf("%-22s state %s\n", name, ui_state());
 }
+#endif
 
 /* same blocks as the firmware app */
 static volatile float gate_on = 1, gate_thr = -60, drive_on = 1, drive = 0.3f, tone = 0.7f, mix = 1;
@@ -278,6 +375,9 @@ int main(int argc, char **argv)
     ui_power(&pw); ui_footer(712);
     ui_init(blocks, NBLOCKS); ui_set_presets(&ui_p); ui_set_chain(pos); ui_set_settings(groups, 8); ui_set_info(info);
     od_type = 8; amp_model = 9;
+#ifdef OPENSTOMP_CUSTOM_HOME                               /* UI_STYLE=n: all of it in the new UI, style n (else: the original UI) */
+    if (getenv("UI_STYLE")) { ui_custom_force_style(atoi(getenv("UI_STYLE"))); ui_set_new(1); }
+#endif
     p_load(3); drive_on = 0; ui_input(0, 0, 0);                            shot(dir, "01-home");
     ui_input(1, 0, 0); ui_input(1, 0, 0);                                  shot(dir, "02-home-od-selected");
     ui_input(0, 1, 0);                                                     shot(dir, "03-odfx-page");
@@ -607,5 +707,92 @@ int main(int argc, char **argv)
         pnm = 1; prefs(); ui_input(0, 1, 0); ui_input(9, 0, 0); ui_input(0, 1, 0); shot(dir, "phh-chain-view-names");
         ui_home_button(); pko = 0; pperf = 0; pnm = 0; prefs(); ui_set_menu(0); ui_refresh(); shot(dir, "phi-classic-home");
     }
+#ifdef OPENSTOMP_CUSTOM_HOME
+    {
+        static const struct { int idx; int style; const char *pfx; } modes[3] = {
+            {UI_CTHEME_OBSIDIAN_CYAN, UI_CSTYLE_AEON,   "dark"},
+            {UI_CTHEME_DAYLIGHT_PURE, UI_CSTYLE_AEON,   "light"},
+            {UI_CTHEME_COZY_CRT,      UI_CSTYLE_GHIBLI, "ghibli"}
+        };
+        static const struct ui_chain fixed = {0, 0, 0, 0, 0, -1, 0};
+        pnames[3] = "Heaven's Drive"; pgen++;
+        ui_set_new(1);
+        for (int m = 0; m < 3; m++) {
+            char nm[48];
+            ui_custom_force_theme(modes[m].idx);
+            ui_custom_force_style(modes[m].style);
+            pperf = 1; pscene = 2; prefs(); ui_set_chain_mode(&fixed);
+            ui_init(blocks, NBLOCKS); ui_set_presets(&ui_p); ui_set_chain(pos);
+            ui_set_settings(groups, 8); ui_set_info(info);
+            gate_on = drive_on = amp_on = cab_on = eq_on = rev_on = 1; mod_on = 1; delay_on = 0;
+            p_load(3); for (int i = 0; i < 40; i++) ui_refresh();
+            if (strcmp(ui_state(), "perf") != 0) ui_home_button();
+            if (strcmp(ui_state(), "perf") != 0) ui_home_button();
+            ui_refresh();
+            snprintf(nm, sizeof nm, "%s-01-perf", modes[m].pfx); shot(dir, nm);
+
+            ui_home_button();
+            snprintf(nm, sizeof nm, "%s-02-chain", modes[m].pfx); shot(dir, nm);
+
+            ui_block_button(2, "Amp");
+            snprintf(nm, sizeof nm, "%s-03-amp", modes[m].pfx); shot(dir, nm);
+
+            ui_block_button(3, "Cab");
+            snprintf(nm, sizeof nm, "%s-04-cab", modes[m].pfx); shot(dir, nm);
+
+            ui_block_button(4, "EQ");
+            snprintf(nm, sizeof nm, "%s-05-eq", modes[m].pfx); shot(dir, nm);
+
+            ui_home_button(); ui_sys_button();
+            snprintf(nm, sizeof nm, "%s-06-settings", modes[m].pfx); shot(dir, nm);
+            ui_home_button();
+
+            struct ui_tuner tn = {1, 1, 45, 0.0f, 110.0f, 440.0f, 1};
+            ui_suspend(1); ui_tuner_open(); ui_tuner_draw(&tn, 0);
+            snprintf(nm, sizeof nm, "%s-07-tuner", modes[m].pfx); shot(dir, nm);
+            ui_suspend(0);
+        }
+        ui_custom_force_theme(-1);
+        ui_custom_force_style(UI_CSTYLE_AEON);
+    }
+#endif
+#ifdef UI_CUSTOM_CHECK                                     /* a random walk through every style and theme */
+    {
+        uint32_t rn = 12345u;
+        check_at = "the random walk";
+        for (int k = 0; k < 6000; k++) {
+            rn = rn * 1664525u + 1013904223u;
+            uint32_t a = rn >> 24, v = rn >> 12 & 0xFFFu;
+            if (k % 100 == 0) { ui_custom_force_style((int)(v % 6u)); ui_set_new((int)(rn >> 9 & 3u)); ui_custom_force_theme(k % 300 ? (int)(v % UI_CTHEME_COUNT) : -1); }
+            if (a < 130) ui_input((int)(v % 7u) - 3, 0, 0);
+            else if (a < 175) ui_input(0, 1, 0);
+            else if (a < 190) ui_input(0, 0, 1);
+            else if (a < 205) ui_block_button((int)(v % 8u), "Block");
+            else if (a < 213) ui_home_button();
+            else if (a < 221) ui_sys_button();
+            else if (a < 225) ui_save_button();
+            else if (a < 229) ui_hold();
+            else if (a < 239) ui_footer((int)(v % 1000u));
+            else if (a < 243) { pperf ^= 1; pscene = (int)(v % 5u); prefs(); }
+            else if (a < 247) ui_message(v & 1u ? "A message" : "Another", "");
+            else { struct ui_power w = {(int)(v % 101u), 3905, (uint8_t)(v & 1u), 1, 1, 0, (uint8_t)(v >> 1 & 1u)}; ui_power(&w); }
+            ui_refresh();
+            if (k % 7 == 0 && !strstr(ui_state(), "edit")) { /* what is on the screen is what drawing all of it again gives */
+                static uint16_t was[LCD_H][LCD_W];
+                memcpy(was, fb, sizeof fb);
+                memset(fb, 0x55, sizeof fb);
+                ui_suspend(1); ui_suspend(0);
+                /* (not the top bar and the message strip: the DSP load waits behind the save box, a list is
+                                                    drawn over a message) */
+                if (memcmp(was[30], fb[30], 165 * sizeof fb[0])) {
+                    if (stale++ < 6) printf("FAIL  step %d: the screen isn't what a full redraw gives (%s, %s UI)\n", k, ui_state(), ui_new ? "new" : "original");
+                }
+            }
+        }
+    }
+    check_fails += stale;
+    printf("%s  every frame drawn in parts is the frame drawn in full (%d differ)\n", check_fails ? "FAIL" : "PASS", check_fails);
+    return check_fails != 0;
+#endif
     return 0;
 }

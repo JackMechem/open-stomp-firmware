@@ -149,6 +149,8 @@ nix develop -c make OUT=build build/v7-ui.bin     # the app
 nix develop -c ../tests/run_all.sh build          # every test (about 35 s)
 ```
 
+For the six-style build and its desktop preview, see the [custom UI guide](firmware/ui/README.md).
+
 The version and build number are set in `firmware/version.mk`: see [`docs/VERSIONING.md`](docs/VERSIONING.md).
 
 The tests build the DSP and UI for the desktop and run the real ARM binary in an emulator (Unicorn): audio paths,

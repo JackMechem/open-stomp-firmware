@@ -1,4 +1,7 @@
 #include "ui.h"
+#ifdef OPENSTOMP_CUSTOM_HOME
+#include "ui_home_custom.h"
+#endif
 #include "lcd.h"
 
 /* ---- themes ------------------------------------------------------------------------------------ */
@@ -137,7 +140,8 @@ static int8_t sstk_g[6], sstk_s[6], sstk_t[6];  /* build 104: the groups above t
 static int sdep;
 static int pick_ret;                     /* (the picker's: below) */
 static int (*INFO)(int i, char *label, char *value);
-static struct ui_prefs PF = {0, 0, 1, 1, 0, 30, 1, 1, 0, 0, 1, {0, 1}, 0, 0, 0, 0, 0, 0, 0, 0, {0, 0}, {0, 0}, {0, 0}, 0, 0, 0, 0, 0, 0};
+static struct ui_prefs PF = {0, 0, 1, 1, 0, 30, 1, 1, 0, 0, 1, {0, 1}, 0, 0, 0, 0, 0, 0, 0, 0, {0, 0}, {0, 0}, {0, 0}, 0, 0, 0, 0, 0,
+                             0, 0, 0, 0};
 /* #79: the Performance Home shows (Home, mode 0); Home's last stop (HOME / Back go no further) */
 static int ph(void) { return PF.perf && !cv && !sv && page < 0; }
 static int at_last(void) { return !PF.perf || (!cv && !sv); }
@@ -326,7 +330,7 @@ static int nall(void) { int n = 0; for (int b = 0; b < NI; b++) n += in_chain(b)
 static int posof(int b)                                    /* the tile's place in the view's lane; -1: not shown (v58) */
 {
     int l = lane(b);
-    if (l < 0 || (sv ? l == 0 : l != 0)) return -1;
+    if (l < 0 || (!UI_NEW && (sv ? l == 0 : l != 0))) return -1;   /* (the new UI: the rows are in the chain view itself) */
     return lrank(b);
 }
 static int at(int k) { return lat(0, k); }
@@ -337,6 +341,29 @@ static int has_add0(void) { return has_add() && nchain() > 0; }   /* v59b: (an e
 static int is_add(int b) { return b == SEL_ADD || b == SEL_ADD0 || b == SEL_ADDA || b == SEL_ADDB; }
 /* build 83: the Split view's knob stops: its title (the Split's page), the back arrow, row A's tiles and "+", row B's */
 static int s_add(int l) { return CH.free && CH.add && nall() < CH.max && lcount(l) < SV_MAX; }
+/* the new UI: the chain view's knob stops, along the signal: (+ before), the main tiles, after the Split its row A (and "+") and
+ * its row B (and "+"), then the rest (and "+"). k: the stop wanted; b: or the one looked for. The stop at k; with
+ * k < 0, b's place (-1: not there) */
+static int flat_walk(int k, int b, int *n)
+{
+    int i = 0, at_k = -1, place = -1, sp = SP();
+#define STOP(id) do { int s_ = (id); if (i == k) at_k = s_; if (s_ == b) place = i; i++; } while (0)
+    if (has_add0()) STOP(SEL_ADD0);
+    for (int m = 0, nm = nchain(); m < nm; m++) {
+        int t = at(m);
+        STOP(t);
+        if (t != sp) continue;
+        for (int l = 1; l <= 2; l++) {
+            for (int r = 0, nr = lcount(l); r < nr; r++) STOP(lat(l, r));
+            if (s_add(l)) STOP(l == 1 ? SEL_ADDA : SEL_ADDB);
+        }
+    }
+    if (has_add()) STOP(SEL_ADD);
+#undef STOP
+    if (n) *n = i;
+    return k >= 0 ? at_k : place;
+}
+static int sv_for(int b) { return !UI_NEW && (lane(b) > 0 || (b == SP() && sv)); }   /* (build 83) Home for b: the Split view? */
 static int sv_n(void) { return 2 + lcount(1) + s_add(1) + lcount(2) + s_add(2); }
 static int sv_at(int k)
 {
@@ -354,6 +381,7 @@ static int sv_at(int k)
 static int sv_pos(int b) { for (int k = 0, n = sv_n(); k < n; k++) if (sv_at(k) == b) return k; return -1; }
 static int tpos(int b)                                     /* the knob's place: (+ before), the tiles, + after */
 {
+    if (UI_NEW) return flat_walk(-1, b, 0);
     if (sv) return sv_pos(b);
     int a0 = has_add0();
     if (b == SEL_ADD0) return a0 ? 0 : -1;
@@ -363,11 +391,17 @@ static int tpos(int b)                                     /* the knob's place: 
 }
 static int tile_at(int k)
 {
+    if (UI_NEW) return k < 0 ? -1 : flat_walk(k, -9, 0);
     if (sv) return sv_at(k);
     if (has_add0()) { if (k == 0) return SEL_ADD0; k--; }
     return has_add() && k == nchain() ? SEL_ADD : at(k);
 }
-static int nstops(void) { return sv ? sv_n() : ntiles() + has_add0(); }
+static int nstops(void)
+{
+    int n;
+    if (UI_NEW) { flat_walk(0, -9, &n); return n; }
+    return sv ? sv_n() : ntiles() + has_add0();
+}
 static void fix_sel(void)                                  /* Home's selection on a tile that is there */
 {
     if (sv && SP() < 0) { sv = 0; need_full = 1; }         /* (the Split left the chain) */
@@ -740,7 +774,7 @@ static int fs_text(int s, char *num, char *name, int *on)
     return 0;
 }
 static int any_preset(void) { if (P) for (int i = 0; i < P->count; i++) if (P->name(i)) return 1; return 0; }
-static int bar_hint(void) { return KO(UI_KO_ON) && !mode && page < 0 && (on_preset == 4 || on_preset >= 7 || (on_preset == 5 && at_last())) ? on_preset : 0; }
+static int bar_hint(void) { return KO(UI_KO_ON) && !mode && page < 0 && (on_preset == 4 || on_preset == 7 || on_preset == 8 || (on_preset == 5 && at_last())) ? on_preset : 0; }
 static void draw_bar(void)
 {
     lcd_fill(0, BAR_Y, LCD_W, BAR_H + 4, BG);
@@ -2487,10 +2521,26 @@ static int layout_sig(void)                                /* Home's layout (til
     if (SP() >= 0) g |= lcount(1) << 10 | lcount(2) << 13 | s_add(1) << 16 | s_add(2) << 17 | (nall() & 15) << 18;
     return g;
 }
+/* The new UI's screens (Settings > Appearance > New Interface). Settings and the lists opened there are drawn, and are,
+ * the same in both. */
+#ifdef OPENSTOMP_CUSTOM_HOME
+static void custom_home_draw(int full);
+static int new_view(void)
+{
+    return UI_NEW && !(!ppage && (mode == MODE_SETTINGS || (mode == MODE_PICK && pick_ret == MODE_SETTINGS)));
+}
+#else
+static inline void custom_home_draw(int full) { (void)full; }
+static inline int new_view(void) { return 0; }
+#endif
+#ifdef OPENSTOMP_CUSTOM_HOME
+uint8_t ui_new;                                            /* the new UI is on (ui_set_new) */
+#endif
 static void draw_all(void)
 {
     page_clamp();
     if (ppage && mode != MODE_SETTINGS && !(mode == MODE_PICK && pick_ret == MODE_SETTINGS)) pp_end();
+    if (new_view()) { custom_home_draw(1); need_full = 0; return; }
     lcd_fill(0, 0, LCD_W, LCD_H, BG);
     draw_status(); h_status = status_hash();
     if (mode == MODE_NAME) draw_name();
@@ -2527,6 +2577,7 @@ static void message(const char *a, const char *b)
     put(o, b);
     msg_ticks = PF.msg_ticks ? PF.msg_ticks : 1;          /* (refreshes: 50 ms each) */
     if (suspended) return;                                 /* (shown when the UI is back) */
+    if (new_view()) { custom_home_draw(0); return; }
     if (page < 0 && (mode == 0 || mode == MODE_MOVE)) { draw_bar(); h_bar = bar_hash(); }
     else draw_toast();
 }
@@ -2562,6 +2613,7 @@ static void list_move(int turn)
     if (lsel < ltop) ltop = lsel < 0 ? 0 : lsel;
     if (lsel >= ltop + LIST_ROWS) ltop = lsel - LIST_ROWS + 1;
     if (mode == MODE_LOAD && PF.list_load && lsel >= 0 && P->name(lsel) && lsel != P->current()) P->load(lsel);   /* as you turn */
+    if (new_view()) { custom_home_draw(0); return; }
     draw_list(); h_list = list_hash();
 }
 
@@ -2584,6 +2636,7 @@ static void name_move(int to)
     if (to > NAME_LEN - 1) to = NAME_LEN - 1;
     int old = ncur;
     ncur = to;
+    if (new_view()) { custom_home_draw(0); return; }
     name_cell(old); name_cell(ncur);
 }
 static void name_turn(int turn)
@@ -2593,6 +2646,7 @@ static void name_turn(int turn)
     if (k == n) k = 0;
     k = ((k + t) % n + n) % n;
     nbuf[ncur] = charset[k];
+    if (new_view()) { custom_home_draw(0); return; }
     for (int i = 0; i < NAME_LEN; i++) name_cell(i);
     name_preview();
 }
@@ -2604,6 +2658,7 @@ static void name_cut(void)                                 /* the letter at the 
 static void name_delete(void)
 {
     name_cut();
+    if (new_view()) { custom_home_draw(0); return; }
     for (int i = 0; i < NAME_LEN; i++) name_cell(i);
     name_preview();
 }
@@ -2627,7 +2682,7 @@ static void name_commit(void)
     if (PF.scene) { o = put(o, ", scene "); put_u(o, PF.scene); }
     message(m, "");
 }
-static void list_press(void)
+UI_BOTH static void list_press(void)
 {
     char num[4];
     two(num, lsel + 1);
@@ -2649,18 +2704,68 @@ static void list_press(void)
     name_open(lsel);
 }
 
-static void open_page(int b) { page = b; sel = 0; rtop = 0; editing = 0; need_full = 1; }
+/* the new UI: a page opens on its first control (its on / off is a turn to the left), except where on / off is the transport */
+static int first_sel(int b) { return UI_NEW && has_on(b) && NP(b) > 0 && !B[b].panel ? 1 : 0; }
+static void open_page(int b) { page = b; sel = first_sel(b); rtop = 0; editing = 0; need_full = 1; }
 static void settings_back(void);
 static void go_home(void)
 {
     if (page == XP && xret >= 0) { settings_back(); return; }   /* a Settings page: back to Settings */
     if (page == XP) { page = -1; editing = 0; need_full = 1; return; }
-    if (page >= 0) { sel = page; on_preset = 0; sv = lane(page) > 0 || (page == SP() && sv); }   /* (build 83) */
+    if (page >= 0) { sel = page; on_preset = 0; sv = sv_for(page); }
     page = -1; editing = 0; need_full = 1;
 }
 
+static int can_row(int b)                                  /* it may go in the Split's rows (chain.h: its Path control) */
+{
+    if (lane(b) > 0) return 1;
+    int n;
+    const struct ui_param *x = XR(b, &n);
+    for (int k = 0; k < n; k++) if (CH.row && x[k].v == &CH.row[b]) return 1;
+    return 0;
+}
+/* a block moves along the signal, as the knob does: into the Split's row A, on into row B, and out after it (a row
+ * that is full, or a block that cannot be in one: past it) */
+static void move_flat(int turn)
+{
+    if (!POS) return;
+    int d = turn > 0 ? 1 : -1, sp = SP();
+    for (int s = turn * d; s > 0; s--) {
+        int l = lane(sel), o = lat(l, lrank(sel) + d), to = -1;   /* to: the row it goes to; -1: a swap in its own */
+        if (l == 0 && o < 0) break;
+        if (l == 0 && o == sp && can_row(sel)) {
+            int a = d > 0 ? 1 : 2, z = 3 - a;
+            to = lcount(a) < SV_MAX ? a : lcount(z) < SV_MAX ? z : -1;
+        } else if (l > 0 && o < 0) {
+            int z = l + d;
+            to = (z == 1 || z == 2) && lcount(z) < SV_MAX ? z : 0;
+        }
+        if (to < 0) { float p = POS[sel]; POS[sel] = POS[o]; POS[o] = p; }
+        int8_t ord[UI_MAXB];                               /* the chain in order, and sel at its new place in it */
+        int n = 0;
+#define PUT(b) do { int b_ = (b); if (b_ >= 0 && n < UI_MAXB && (to < 0 || b_ != sel)) ord[n++] = (int8_t)b_; } while (0)
+#define PUT_SEL() do { if (n < UI_MAXB) ord[n++] = (int8_t)sel; } while (0)
+        for (int m = 0, nm = nchain(); m < nm; m++) {
+            int t = at(m);
+            if (t == sp && to == 0 && d < 0) PUT_SEL();
+            PUT(t);
+            if (t != sp) continue;
+            for (int r = 1; r <= 2; r++) {
+                if (to == r && d > 0) PUT_SEL();
+                for (int k = 0, nr = lcount(r); k < nr; k++) PUT(lat(r, k));
+                if (to == r && d < 0) PUT_SEL();
+            }
+            if (to == 0 && d > 0) PUT_SEL();
+        }
+#undef PUT
+#undef PUT_SEL
+        if (to >= 0) CH.row[sel] = (float)to;
+        for (int k = 0; k < n; k++) POS[ord[k]] = (float)k;
+    }
+}
 static void move_turn(int turn)
 {
+    if (UI_NEW) { move_flat(turn); return; }
     if (sv) {                                              /* build 83: along row A, on into row B (and back) */
         for (int d = turn < 0 ? -turn : turn; d > 0; d--) {
             int l = lane(sel), k = posof(sel), t = k + (turn > 0 ? 1 : -1), o = lat(l, t);
@@ -2699,15 +2804,20 @@ static int pg_ret;                                         /* v62: Home's stop b
 static void pg_open(const struct ui_group *g, int which)   /* the Preset page (1) or the menu (2, v62): a group of rows */
 {
     if (!g) return;
+    if (which == 2 || (UI_NEW && !ppage)) pg_ret = on_preset;
     if (!ppage) { Gsv = G; NGsv = NG; }
-    if (which == 2) pg_ret = on_preset;
     G = g; NG = which == 1 ? PGn : 1; ppage = which;
     mode = MODE_SETTINGS; page = -1; editing = 0; sgrp = 0; ssel = 0; stop = 0; sedit = 0; sdep = 0; need_full = 1;
 }
 static void pp_open(void) { pg_open(PG, 1); }
-static void menu_open(void) { pg_open(MG, 2); }
+static void menu_open(void)
+{
+    pg_open(MG, 2);
+    enum { MENU_COMPARE = 4 };                             /* (its row: main.c g_menu_new) */
+    if (UI_NEW && PF.compare) ssel = MENU_COMPARE;         /* (comparing: again at hand) */
+}
 static void settings_open(void) { mode = MODE_SETTINGS; page = -1; editing = 0; sgrp = -1; ssel = 0; stop = 0; sedit = 0; sdep = 0; need_full = 1; }
-static void settings_close(void) { if (ppage) { on_preset = ppage == 2 ? pg_ret : 4; pp_end(); } mode = 0; page = -1; editing = 0; sedit = 0; sgrp = -1; sdep = 0; need_full = 1; }
+static void settings_close(void) { if (ppage) { on_preset = ppage == 2 || UI_NEW ? pg_ret : 4; pp_end(); } mode = 0; page = -1; editing = 0; sedit = 0; sgrp = -1; sdep = 0; need_full = 1; }
 UI_COLD static void settings_up(void)                      /* HOME: the group above (its row), or the home (its card) */
 {
     if (ppage && sdep == 0) { settings_close(); return; }   /* (build 122: a page the Preset page opened: back to it) */
@@ -2718,7 +2828,7 @@ UI_COLD static void settings_up(void)                      /* HOME: the group ab
 UI_COLD static void settings_page(int g)                   /* a group that is a page (global EQ, the Mixer) */
 {
     BB[XP] = *G[g].page; xret = sgrp + 1; xret_s = ssel;
-    mode = 0; page = XP; sel = 0; rtop = 0; editing = 0; sedit = 0; need_full = 1;
+    mode = 0; page = XP; sel = first_sel(XP); rtop = 0; editing = 0; sedit = 0; need_full = 1;
 }
 UI_COLD static void settings_back(void)                    /* HOME on such a page: Settings, where it was opened */
 {
@@ -2848,6 +2958,12 @@ static void split_view_input(int turn, int press, int back)
     }
 }
 
+#ifdef OPENSTOMP_CUSTOM_HOME
+/* the new UI's gear (the preset's settings): in the menu, and still on Home in the styles that draw it there */
+static int gear_on(void) { return PG && ui_custom_get_style() < UI_CSTYLE_BRUTAL; }
+#else
+#define gear_on() 0
+#endif
 /* #79: the Performance Home: the knob hidden (0): turning loads the next / previous preset, a press shows it on the
  * name; shown: turning moves it along (the menu 5, the gear 4, the scenes 2,) the name 1, the strip 6 */
 UI_COLD static void ph_load(void)                          /* the preset the knob rests on: load it */
@@ -2879,14 +2995,24 @@ UI_COLD static void ph_input(int turn, int press, int back)
         return;
     }
     if (turn) {
-        int st[7], n = 0, k = 0;
-        if (MICON()) st[n++] = 5;                      /* (as on the screen, up from the name: the scenes, the gear,
-                                                          Save, Settings, the menu; down: the chain) */
-        if (HBTNS()) { st[n++] = 7; st[n++] = 8; }
-        if (PG) st[n++] = 4;
-        if (PF.scene) st[n++] = 2;
-        st[n++] = 1;
-        st[n++] = 6;
+        int st[8], n = 0, k = 0;
+        if (UI_NEW) {
+            if (MICON() && !PF.live) st[n++] = 5;          /* the menu, the preset, its scenes, (the gear,) the chain (the
+                                                              Live view: the preset and the scenes) */
+            st[n++] = 1;
+            if (PF.scene) st[n++] = 2;
+            if (gear_on() && !PF.live) st[n++] = 4;
+            if (!PF.live) st[n++] = 6;
+            if (turn < 0 && on_preset == st[0]) { on_preset = 0; return; }   /* (past the first: the knob hides) */
+        } else {                                           /* (as on the screen, up from the name: the scenes, the gear,
+                                                              Save, Settings, the menu; down: the chain) */
+            if (MICON()) st[n++] = 5;
+            if (HBTNS()) { st[n++] = 7; st[n++] = 8; }
+            if (PG) st[n++] = 4;
+            if (PF.scene) st[n++] = 2;
+            st[n++] = 1;
+            st[n++] = 6;
+        }
         while (k < n - 1 && st[k] != on_preset) k++;
         k += turn;
         on_preset = st[k < 0 ? 0 : k >= n ? n - 1 : k];
@@ -2907,8 +3033,11 @@ static void home_input(int turn, int press)
 {
     if (turn) {                                        /* the preset name, the menu (v62), its gear (v59), the scenes (if
                                                           shown), then the chain (v62c: the icon: top left) */
-        int m = MICON() != 0, mi = m ? 0 : -9, gi = PG ? 1 + m : -9, si = PF.scene ? 1 + m + (PG != 0) : -9;
-        int nh = 1 + m + (PG != 0) + (PF.scene != 0);    /* (v62b: the menu icon first, left of the name) */
+        int m = MICON() != 0, mi = m ? 0 : -9;
+        int g = UI_NEW ? gear_on() : PG != 0, sc = PF.scene != 0;   /* (v62b: the menu icon first, left of the name; then
+                                                              the gear and the scenes; the new UI: the scenes and the gear) */
+        int gi = g ? 1 + m + (UI_NEW ? sc : 0) : -9, si = sc ? 1 + m + (UI_NEW ? 0 : g) : -9;
+        int nh = 1 + m + g + sc;
         fix_sel();
         int k = (on_preset == 1 ? m : on_preset == 5 ? mi : on_preset == 4 ? gi : on_preset == 2 ? si : nh + tpos(sel)) + turn;
         if (k < 0) k = 0;
@@ -2926,10 +3055,11 @@ static void home_input(int turn, int press)
         else if (on_preset == 5 && !at_last()) { cv = 0; on_preset = 0; need_full = 1; }   /* #79: the chain view's Back */
         else if (on_preset == 5) menu_open();          /* v62: the menu */
         else if (on_preset == 2) { on_preset = 3; scene_sel = PF.scene ? PF.scene - 1 : 0; need_full = 1; }
+        else if (sel == SEL_ADDA || sel == SEL_ADDB) { add_where = sel == SEL_ADDA ? 2 : 3; pick_open(CH.add, 0); }
         else if (is_add(sel)) { if (has_add()) { add_where = sel == SEL_ADD; pick_open(CH.add, 0); } }   /* v58: the
                                                           block list (v59b: added before / after the chain) */
         else if (placeholder(sel)) not_built(B[sel].name);
-        else if (sel == SP()) {                        /* build 83: the Split: its view (the rows) */
+        else if (sel == SP() && !UI_NEW) {                        /* build 83: the Split: its view (the rows) */
             sv = 1; on_preset = 0;
             int b = sv_at(2);
             sel = b >= 0 ? b : SP();
@@ -2945,6 +3075,8 @@ static uint32_t ui_ticks, dp_tick;                        /* (ui_refresh calls: 
 static int dp_sel = -9, dp_page = -9;
 #define DP_TICKS 8                                         /* (400 ms) */
 
+/* the new UI: a list that is a number (the drums' tempo): turned in place, never opened as 200 rows */
+#define LONG_LIST(p) (UI_NEW && (p)->max - (p)->min >= 150.0f)
 /* a block page's row being edited: turn = the value, press = done */
 static void edit_input(int turn, int press)
 {
@@ -2980,7 +3112,7 @@ static int page_input(int turn, int press)
 {
     if (turn) {
         dl_update();
-        if (dl_on()) sel = dl_step(sel, turn);             /* build 154: the dials, then the rows (or the rows first) */
+        if (dl_on() && !UI_NEW) sel = dl_step(sel, turn);             /* build 154: the dials, then the rows (or the rows first) */
         else {
             sel += turn;
             if (sel < LO()) sel = LO();
@@ -3009,15 +3141,74 @@ static int page_input(int turn, int press)
         else if (PRM(page)[pi].readonly & UI_RO) { }
         else if (PRM(page)[pi].fmt == UI_ONOFF) flip(PRM(page)[pi].v);
         else if (PRM(page)[pi].fmt == UI_ACTION) { run_action(&PRM(page)[pi]); need_full = 1; }   /* (#98) */
-        else if (PRM(page)[pi].fmt == UI_LIST && !PF.list_hold) { pick_open(&PRM(page)[pi], mode); need_full = 1; }   /* v43 */
+        else if (PRM(page)[pi].fmt == UI_LIST && !PF.list_hold && !LONG_LIST(&PRM(page)[pi])) { pick_open(&PRM(page)[pi], mode); need_full = 1; }   /* v43 */
         else { editing = 1; dp_sel = sel; dp_page = page; dp_tick = ui_ticks; }   /* (build 156: a double press) */
     }
     return 0;
 }
 
-void ui_input(int turn, int press, int back)
+#ifdef OPENSTOMP_CUSTOM_HOME
+/* The save questions: 1 SAVE's (Save, Save as..., (Discard changes,) Cancel), 2 the quick save's (Overwrite? Yes, No) */
+static uint8_t qsave_open, qsave_sel, qsave_drawn;
+
+static void qsave_ask(int kind) { qsave_open = (uint8_t)kind; qsave_sel = 0; qsave_drawn = 0xFF; need_full = 1; draw_all(); }
+
+/* The quick save (SAVE held; the Tiny Stomp's knob and footswitch): asks before it writes over the preset in use.
+ * 0: not here (a name being typed) */
+int ui_quick_save(void)
+{
+    if (!UI_NEW || suspended || !P || mode == MODE_NAME) return 0;
+    if (qsave_open == 2) return 1;
+    qsave_open = 0; need_full = 1;
+    if (mode == MODE_MOVE || mode == MODE_SAVE) to_home();
+    if (mode == MODE_SETTINGS && ppage == 2) settings_close();   /* (the menu a held knob opened) */
+    editing = 0;
+    if (P->current() < 0) list_open(MODE_SAVE);            /* (no preset in use: which slot?) */
+    else qsave_ask(2);
+    return 1;
+}
+static void qsave_write(void)                              /* the questions' Save and Yes */
+{
+    int slot = P->current();
+    if (slot < 0) { list_open(MODE_SAVE); return; }
+    const char *nm = P->name(slot);
+    char buf[NAME_LEN + 9], num[8], m[48];
+    put(buf, nm && nm[0] ? nm : "Preset");
+    put_u(num, (uint32_t)(slot + 1));
+    int e = P->save(slot, buf);
+    if (e == UI_SAVE_SCENE_FULL) message("Not saved: the scenes are full", "");
+    else if (e) message("Could not save to ", num);
+    else { put(put(put(put(m, "Saved to "), num), ": "), buf); message(m, ""); }
+    draw_all();
+}
+static int qsave_n(void) { return qsave_open == 2 ? 2 : P && P->edited && P->edited() ? 4 : 3; }
+UI_BOTH static void qsave_input(int turn, int press, int back)
+{
+    int last = qsave_n() - 1;
+    if (turn) {
+        int k = (int)qsave_sel + turn;
+        qsave_sel = (uint8_t)(k < 0 ? 0 : k > last ? last : k);
+    }
+    if (press || back) {
+        int k = back ? last : qsave_sel;
+        qsave_open = 0; need_full = 1;
+        if (k == 0) { qsave_write(); return; }
+        if (k == 1 && last > 1) { list_open(MODE_SAVE); return; }
+        if (k == 2 && last == 3) {                         /* the preset as saved */
+            if (P->load(P->current())) message("Could not load the preset", "");
+            else message("Changes discarded", "");
+        }
+    }
+    draw_all();
+}
+#endif
+
+UI_BOTH void ui_input(int turn, int press, int back)
 {
     if (suspended) return;
+#ifdef OPENSTOMP_CUSTOM_HOME
+    if (qsave_open) { qsave_input(turn, press, back); return; }
+#endif
     if (press && press_hook && !editing && !sedit && (mode == MODE_SETTINGS || (mode == 0 && page >= 0)) && press_hook()) {
         redraw();                                          /* (build 123: a control picked, Add Control) */
         return;
@@ -3059,6 +3250,11 @@ void ui_input(int turn, int press, int back)
     redraw();
 }
 
+#ifdef OPENSTOMP_CUSTOM_HOME
+#define QSAVE_CLOSE() (qsave_open = 0)
+#else
+#define QSAVE_CLOSE() ((void)0)
+#endif
 void ui_splash(const char *line)
 {
     lcd_fill(0, 0, LCD_W, LCD_H, BG);
@@ -3069,10 +3265,11 @@ void ui_splash(const char *line)
     need_full = 1;
 }
 
-void ui_page_button(const struct ui_block *b)
+UI_BOTH void ui_page_button(const struct ui_block *b)
 {
     if (suspended) return;
     if (mode == MODE_NAME || !b) return;                    /* don't lose a name being typed */
+    QSAVE_CLOSE();
     if (mode == MODE_PICK) pick_close();
     if (PF.module_toggle && b->on) {
         flip(b->on);
@@ -3091,7 +3288,7 @@ void ui_page_button(const struct ui_block *b)
         if (g >= 0) { settings_page(g); draw_all(); return; }
     }
     BB[XP] = *b; xret = -1;
-    mode = 0; page = XP; sel = 0; rtop = 0; editing = 0; need_full = 1;
+    mode = 0; page = XP; sel = first_sel(XP); rtop = 0; editing = 0; need_full = 1;
     draw_all();
 }
 
@@ -3155,10 +3352,11 @@ int ui_on_page(const struct ui_block *b)
 {
     return b && page == XP && BB[XP].on == b->on && (mode == 0 || (mode == MODE_PICK && pick_ret == 0));
 }
-void ui_page_chord(const struct ui_block *b, int start)   /* v52: the Looper / Drums button pairs */
+UI_BOTH void ui_page_chord(const struct ui_block *b, int start)   /* v52: the Looper / Drums button pairs */
 {
     if (!b || !b->on) return;
     int on = *b->on > 0.5f;
+    QSAVE_CLOSE();
     if (suspended || mode == MODE_NAME) {                  /* (the tuner, a name being typed: just switch it) */
         flip(b->on);
         message(b->name, on ? " off" : " on");
@@ -3178,10 +3376,11 @@ void ui_page_chord(const struct ui_block *b, int start)   /* v52: the Looper / D
     draw_all();
 }
 
-void ui_block_button(int b, const char *name)
+UI_BOTH void ui_block_button(int b, const char *name)
 {
     if (suspended) return;
     if (mode == MODE_NAME) return;                           /* don't lose a name being typed */
+    QSAVE_CLOSE();
     if (mode == MODE_PICK) pick_close();
     if (b >= 0 && b < NB && NI > NB) {                       /* v58: its blocks in the chain (copies too), in order */
         int list[UI_MAXB], n = 0, cur = -1;
@@ -3217,7 +3416,7 @@ void ui_block_button(int b, const char *name)
         ui_refresh();
         return;
     }
-    page = b; sel = 0; rtop = 0; editing = 0;
+    page = b; sel = first_sel(b); rtop = 0; editing = 0;
     draw_all();
 }
 
@@ -3243,27 +3442,56 @@ void ui_select(int b)
     if (suspended || b < 0 || b >= NI) return;
     if (mode == MODE_PICK || mode == MODE_MOVE) mode = 0;
     if (mode) return;
-    page = -1; editing = 0; sel = b; on_preset = 0; sv = lane(b) > 0; need_full = 1;   /* (build 83: a row's: the Split view) */
+    page = -1; editing = 0; sel = b; on_preset = 0; sv = 0; sv = sv_for(b); need_full = 1;
     cv = 1;                                                /* (#79: a block selected: the chain view) */
     draw_all();
 }
-static int home_hold(void) { return mode == 0 && page < 0 && !ph() && POS && !on_preset && PF.hold_move && !is_add(sel) && sel != SEL_BACK; }
+static int home_hold(void) { return mode == 0 && page < 0 && !ph() && POS && !on_preset && PF.hold_move && !is_add(sel) && sel != SEL_BACK
+#ifdef OPENSTOMP_CUSTOM_HOME
+    && !qsave_open
+#endif
+    ; }
+#ifdef OPENSTOMP_CUSTOM_HOME
+#define QSAVE() (qsave_open != 0)
+#else
+#define QSAVE() 0
+#endif
+/* the new UI: Home, the knob on nothing a hold moves: the menu, on every model */
+static int menu_hold(void) { return UI_NEW && MG && mode == 0 && page < 0 && on_preset != 3 && (at_last() || !KO(UI_KO_ON)) && !QSAVE(); }
 static int ko_hold(void)                                   /* v62: knob only: a hold means something here */
 {
+    if (UI_NEW) return menu_hold() || (KO(UI_KO_ON) && (QSAVE() || !(mode == 0 && page < 0 && on_preset != 3 && at_last())));
     if (!KO(UI_KO_ON)) return 0;
     if (mode == 0 && page < 0 && on_preset != 3 && at_last()) return KO(UI_KO_HOLD) && MG;   /* Home: the menu (if a hold
                                                               opens it; #79: the chain view: Back) */
     return 1;                                              /* elsewhere Back (the Name page: its options) */
 }
+#ifdef OPENSTOMP_CUSTOM_HOME
+void ui_set_new(int on)
+{
+    if (ui_new == (on != 0)) return;
+    ui_new = on != 0;
+    sv = 0; cv = 0; qsave_open = 0;
+    if (!ppage && mode == MODE_SETTINGS) { need_full = 1; return; }   /* (the switch itself: the page stays) */
+    if (ppage) pp_end();
+    mode = 0; page = -1; editing = 0; sedit = 0; sgrp = -1; sdep = 0; on_preset = 1; need_full = 1;
+}
+/* the new UI: a hold here goes one step back (knob only): held on, it goes all the way Home */
+int ui_hold_is_back(void)
+{
+    return UI_NEW && !suspended && KO(UI_KO_ON) && ko_hold() && !menu_hold() && mode != MODE_NAME
+        && !(home_hold() && !placeholder(sel) && posof(sel) >= 0);
+}
+#endif
 int ui_wants_hold(void) { return !suspended && (home_hold() || pick_row_held() != 0 || ko_hold()); }
 int ui_menu_home(void) { return !suspended && KO(UI_KO_ON) && MG && mode == 0 && page < 0; }
 void ui_menu(void) { if (ui_menu_home()) { menu_open(); draw_all(); } }
-void ui_hold(void)
+UI_BOTH void ui_hold(void)
 {
     if (suspended) return;
     if (ko_hold() && !(home_hold() && !placeholder(sel) && posof(sel) >= 0)) {   /* (a block tile: it still moves) */
         if (mode == MODE_NAME) name_opts();
-        else if (mode == 0 && page < 0 && on_preset != 3 && at_last()) menu_open();
+        else if (UI_NEW ? menu_hold() : mode == 0 && page < 0 && on_preset != 3 && at_last()) menu_open();
         else { ui_input(0, 0, 1); return; }
         draw_all();
         return;
@@ -3281,9 +3509,12 @@ void ui_hold(void)
     need_full = 1;
     draw_all();
 }
-void ui_home_button(void)
+UI_BOTH void ui_home_button(void)
 {
     if (suspended || mode == MODE_NAME) return;            /* (a name being typed: not lost) */
+#ifdef OPENSTOMP_CUSTOM_HOME
+    if (qsave_open) { qsave_open = 0; need_full = 1; draw_all(); return; }
+#endif
     if (mode == MODE_MOVE) { move_cancel(); return; }
     if (mode == MODE_SETTINGS) settings_close();
     else if (mode) mode = 0;
@@ -3293,10 +3524,33 @@ void ui_home_button(void)
                                                               (HOME toggles the two) */
     else if (page < 0 && PF.perf) { cv = 0; on_preset = 0; }   /* #79: the chain view: the Performance Home; there: the
                                                               knob hides */
-    if (page >= 0 && page < NI) { sel = page; on_preset = 0; sv = lane(page) > 0 || (page == SP() && sv); }
+    if (page >= 0 && page < NI) { sel = page; on_preset = 0; sv = sv_for(page); }
     page = -1; editing = 0; need_full = 1;
     draw_all();
 }
+#ifdef OPENSTOMP_CUSTOM_HOME
+int ui_naming(void) { return mode == MODE_NAME; }
+void ui_hold_progress(int pct, const char *label)
+{
+    ui_custom_set_hold_overlay((uint8_t)pct, label);
+    if (!suspended && new_view()) custom_home_draw(0);
+}
+int ui_at_perf_home(void)
+{
+    return !suspended && mode == 0 && page < 0 && !cv && !sv && !ppage && !qsave_open;
+}
+void ui_go_home(void)
+{
+    if (suspended || mode == MODE_NAME) return;
+    if (mode == MODE_MOVE) move_cancel();
+    if (mode == MODE_SETTINGS) settings_close();
+    else if (ppage) pp_end();
+    mode = 0; page = -1; editing = 0; sedit = 0; sgrp = -1; sdep = 0;
+    qsave_open = 0; sv = 0; cv = 0; on_preset = 0; ph_pend = -1;
+    need_full = 1;
+    draw_all();
+}
+#endif
 int ui_settings_group(int set)
 {
     if (set >= 0 && mode == MODE_SETTINGS && set < NG) { if (sgrp >= 0) sgrp = set; else ssel = set; s_scroll(); need_full = 1; }
@@ -3306,10 +3560,28 @@ void ui_sys_button(void)
 {
     if (suspended) return;
     if (mode == MODE_NAME) { name_delete(); return; }
+    QSAVE_CLOSE();
     if (mode == MODE_PICK) mode = pick_ret;                 /* (from Settings: SYS closes Settings) */
     if (mode == MODE_SETTINGS) settings_close();
     else if (G && NG) settings_open();
     else { message("Settings: not available", ""); return; }
+    draw_all();
+}
+void ui_preset_page_button(void)
+{
+    if (suspended || !PG || mode == MODE_NAME) return;
+    if (mode == MODE_PICK) pick_close();
+    pp_open();
+    draw_all();
+}
+void ui_home_view_sync(int chain)
+{
+    if (suspended) return;
+    if (ppage) pp_end();
+    mode = 0; page = -1; editing = 0; sedit = 0; sgrp = -1; sdep = 0; sv = 0;
+    on_preset = 0;
+    cv = chain ? 1 : 0;
+    need_full = 1;
     draw_all();
 }
 void ui_set_settings(const struct ui_group *g, int n)
@@ -3329,7 +3601,7 @@ void ui_set_prefs(const struct ui_prefs *p)
     if (!PF.scene && (on_preset == 2 || on_preset == 3)) on_preset = 1;        /* (the scenes went away) */
     if (!MICON() && on_preset == 5) on_preset = 1;                             /* (v62: the menu icon went away) */
     if (!PF.perf && on_preset == 6) on_preset = 1;                             /* (#79: the Performance Home went away) */
-    if ((!PF.perf || !HBTNS()) && on_preset >= 7) on_preset = 1;              /* (its Settings / Save icons went away) */
+    if ((!PF.perf || !HBTNS()) && (on_preset == 7 || on_preset == 8)) on_preset = 1;              /* (its Settings / Save icons went away) */
 }
 int ui_step_preset(int dir) { return step_preset(dir); }
 void ui_power(const struct ui_power *p) { pw = *p; }
@@ -3350,7 +3622,7 @@ char *ui_put(char *o, const char *s) { return put(o, s); }
 char *ui_put_u(char *o, uint32_t v) { return put_u(o, v); }
 int ui_iround(float f) { return iround(f); }
 uint32_t ui_hash(uint32_t h, uint32_t v) { return hu(h, v); }
-void ui_save_button(void)
+UI_BOTH void ui_save_button(void)
 {
     if (suspended) return;
     if (mode == MODE_SETTINGS && is_info() && G[sgrp].line) {   /* build 104: a monitor's SAVE */
@@ -3363,6 +3635,13 @@ void ui_save_button(void)
     if (!P) return;
     if (mode == MODE_MOVE) mode = 0;
     if (mode == MODE_NAME) name_commit();
+#ifdef OPENSTOMP_CUSTOM_HOME
+    else if (qsave_open) qsave_input(0, 1, 0);             /* (SAVE twice: saved) */
+    else if (UI_NEW && mode != MODE_SAVE && P->current() >= 0) {
+        editing = 0;
+        qsave_ask(1);
+    }
+#endif
     else if (mode == MODE_SAVE) { if (lsel >= 0) list_press(); }
     else list_open(MODE_SAVE);
 }
@@ -3373,6 +3652,33 @@ int ui_footswitch(int dir)
     return 1;
 }
 
+#ifdef OPENSTOMP_CUSTOM_HOME
+#include "ui_custom_snapshot.inc"
+UI_COLD static void custom_home_draw(int full)
+{
+    if (qsave_open) {
+        if (!full && qsave_drawn == qsave_sel) return;
+        qsave_drawn = qsave_sel;
+        full = 1;
+    }
+    if (!ui_custom_handles_view(page, mode, ppage)) custom_other_draw(full);
+    else {
+        if (mode != MODE_SETTINGS) {
+            ph_track();
+            if (!ph()) fix_sel();
+        }
+        ui_fw_view_t fw = {B, NB, NI, &CH, POS, P, &PF, &T, &pw, &LPU, &DRU,
+                           page, mode, sel, on_preset, cv, sv, ph_pend,
+                           dsp_pct, ppage, ssel, msg, msg_ticks, ui_ticks, (uint8_t)(PG != 0)};
+        ui_custom_adapter_render(&fw, full != 0);
+    }
+    if (qsave_open) {
+        int slot = P ? P->current() : -1;
+        ui_custom_qsave_present(qsave_sel, qsave_n(), slot, slot >= 0 ? P->name(slot) : 0, ui_custom_theme_of(&T));
+    }
+}
+#endif
+
 /* Redraw whatever changed (parameters may change from footswitches, knobs, USB or presets). */
 static int changed(uint32_t *seen, uint32_t h) { if (h == *seen) return 0; *seen = h; return 1; }   /* (then: draw it) */
 void ui_refresh(void)
@@ -3381,6 +3687,12 @@ void ui_refresh(void)
     ui_ticks++;
     if (ph_pend >= 0 && --ph_wait <= 0) ph_load();         /* #79: the knob rested */
     page_clamp();                                          /* (a type change from a preset / scene / CC) */
+    if (new_view()) {
+        if (msg_ticks) msg_ticks--;
+        custom_home_draw(need_full);
+        need_full = 0;
+        return;
+    }
     if (msg_ticks && --msg_ticks == 0) {                   /* the message is over */
         if (page < 0 && (mode == 0 || mode == MODE_MOVE)) { draw_bar(); h_bar = bar_hash(); }
         else need_full = 1;
@@ -3441,6 +3753,7 @@ void ui_footer(int dsp_tenths)
 {
     dsp_pct = (dsp_tenths + 5) / 10;
     if (suspended) return;
+    if (new_view()) { custom_home_draw(0); return; }
     if (changed(&h_status, status_hash())) draw_status();
 }
 
@@ -3493,6 +3806,8 @@ UI_COLD const char *ui_state(void)
         else if (on_preset) put(o, on_preset == 3 ? "scenes:pick" : "scenes");
         else if (sel == SEL_ADD) put(o, "add");
         else if (sel == SEL_ADD0) put(o, "add:start");
+        else if (UI_NEW && sel == SEL_ADDA) put(o, "add:a");
+        else if (UI_NEW && sel == SEL_ADDB) put(o, "add:b");
         else put_u(o, (uint32_t)sel);
         return s;
     }

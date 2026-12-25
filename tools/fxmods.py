@@ -10,10 +10,10 @@ Each module's id is os.<slug> (IDS), its author Open Stomp, version 1; a STEREO 
 
 The pack (drivers/fxstore.c reads it): u32 magic "FXPK", u32 count, then count entries {u8 kind (fx_engine.h K_*),
 u8 type, u16 0, u32 offset, u32 size}, then the module files, each at an offset that is a multiple of 8.
-Build 77: the resource area holds it compressed (lz() below: "FXPZ", the pack's size, its CRC-32, the stream's size,
+Build 77: the resource area holds it compressed (lz() below, LZMA: "FXPL", the pack's size, its CRC-32, the stream's size,
 then the stream); the firmware unpacks it once into fxpack_ram (.sdram, reserved here at the pack's size). The
-modules share most of their code, so one stream over all of them takes about a third of the room."""
-import os, struct, subprocess, sys, zlib
+modules share most of their code, so one stream over all of them takes about a quarter of the room."""
+import lzma, os, struct, subprocess, sys, zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import osfx  # noqa: E402
@@ -128,77 +128,17 @@ def build_one(kind, t, arena_floats, stereo, cache):
     return f, rep
 
 
+LZMA = [{"id": lzma.FILTER_LZMA1, "dict_size": 1 << 20, "lc": 0, "lp": 1, "pb": 1, "nice_len": 273,
+         "mode": lzma.MODE_NORMAL, "mf": lzma.MF_BT4, "depth": 1000}]      # (lc, lp, pb: fixed in drivers/fxstore.c too)
+
+
 def lz(d):
-    """LZ4's block format, greedy with a hash chain: tokens (literals << 4 | match - 4, 15: more bytes follow, 255
-    each), the literals, a u16 offset back (1..65535); the last token has literals only (drivers/fxstore.c unlz)."""
-    n, i, lit, out, chains = len(d), 0, 0, bytearray(), {}
-
-    def more(v):
-        while v >= 255:
-            out.append(255)
-            v -= 255
-        out.append(v)
-
-    def emit(lit_from, lit_to, off, m):
-        ln = lit_to - lit_from
-        out.append((min(ln, 15) << 4) | (min(m - 4, 15) if off else 0))
-        if ln >= 15:
-            more(ln - 15)
-        out.extend(d[lit_from:lit_to])
-        if off:
-            out.extend(struct.pack("<H", off))
-            if m - 4 >= 15:
-                more(m - 19)
-    while i + 4 <= n:
-        key = d[i:i + 4]
-        best, boff = 0, 0
-        for j in reversed(chains.get(key, ())):
-            if i - j > 65535:
-                break
-            m = 4
-            while i + m < n and d[j + m] == d[i + m]:
-                m += 1
-            if m > best:
-                best, boff = m, i - j
-        chains.setdefault(key, []).append(i)
-        if len(chains[key]) > 48:
-            del chains[key][:16]
-        if best >= 4:
-            emit(lit, i, boff, best)
-            for k in range(i + 1, min(i + best, n - 3)):
-                chains.setdefault(d[k:k + 4], []).append(k)
-            i += best
-            lit = i
-        else:
-            i += 1
-    emit(lit, n, 0, 0)
-    return bytes(out)
+    """A raw LZMA stream (drivers/fxstore.c unlz unpacks it)"""
+    return lzma.compress(d, lzma.FORMAT_RAW, filters=LZMA)
 
 
 def unlz(z, n):
-    """lz()'s inverse (the firmware's, in Python: the build checks the stream)"""
-    s, o = 0, bytearray()
-    while len(o) < n:
-        t = z[s]; s += 1
-        ln = t >> 4
-        if ln == 15:
-            while True:
-                b = z[s]; s += 1; ln += b
-                if b != 255:
-                    break
-        o += z[s:s + ln]; s += ln
-        if len(o) >= n:
-            break
-        off = z[s] | z[s + 1] << 8; s += 2
-        m = t & 15
-        if m == 15:
-            while True:
-                b = z[s]; s += 1; m += b
-                if b != 255:
-                    break
-        for _ in range(m + 4):
-            o.append(o[-off])
-    return bytes(o)
+    return lzma.decompress(z, lzma.FORMAT_RAW, filters=LZMA)[:n + 1]
 
 
 def main():
@@ -228,7 +168,7 @@ def main():
     z = lz(pack)
     if unlz(z, len(pack)) != pack:
         osfx.die("fxmods: the compressed pack doesn't unpack to the pack")
-    zf = struct.pack("<IIII", 0x5A505846, len(pack), zlib.crc32(pack), len(z)) + z
+    zf = struct.pack("<IIII", 0x4C505846, len(pack), zlib.crc32(pack), len(z)) + z
     open(os.path.join(out, "fxpack.z"), "wb").write(zf)
     open(os.path.join(out, "fxpack.S"), "w").write(
         '/* tools/fxmods.py: the effect modules, compressed in the resource area; unpacked into fxpack_ram */\n'

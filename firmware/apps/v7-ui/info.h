@@ -11,7 +11,7 @@ static void put_cut(char *o, const char *s)               /* build 106: a name, 
     for (; s[i] && i < 31; i++) o[i] = s[i];
     o[i] = 0;
 }
-static int info_line(int i, char *l, char *v)
+UI_BOTH static int info_line(int i, char *l, char *v)
 {
     const struct power_status *ps = power_get();
     char *o = v;
@@ -146,6 +146,15 @@ static void loop_hold(int a)                               /* a looper footswitc
 /* job a (lab_fs's numbers) for footswitch side (-1: a MIDI button, build 123: no hold after it, no Per Preset) */
 static void fs_do(int a, int side)
 {
+#ifdef OPENSTOMP_CUSTOM_HOME
+    if (UI_NEW && a < 2 && side >= 0 && !ui_at_home() && p_edited()) {   /* editing, not saved: a second press within 2.5 s goes */
+        static uint32_t asked;
+        uint32_t was = asked;
+        asked = main_ms | 1u;
+        if (!was || main_ms - was > 2500u) { ui_message("Unsaved edits: ", "press again to leave"); return; }
+        asked = 0;
+    }
+#endif
     if (a < 2) { ctl_preset_step(a ? 1 : -1, SRC_PEDAL); return; }
     if (a == 2 + (int)NBLOCKS) { ctl_tap(fs_at ? fs_at : main_ms, SRC_PEDAL); return; }
     if (a == FS_SCENE_PREV || a == FS_SCENE_NEXT) { ctl_scene_go(0, a == FS_SCENE_NEXT ? 1 : -1, SRC_PEDAL); return; }

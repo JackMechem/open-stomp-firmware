@@ -18,6 +18,13 @@
 #define UI_OCRAM
 #endif
 
+/* UI_BOTH: code that only moves to flash in the build with both UIs, to make room */
+#ifdef OPENSTOMP_CUSTOM_HOME
+#define UI_BOTH UI_COLD
+#else
+#define UI_BOTH
+#endif
+
 enum ui_fmt { UI_TENTH, UI_PCT, UI_DB, UI_MS, UI_LIST, UI_HZ, UI_ONOFF, UI_ACTION, UI_Q, UI_LCUT, UI_HCUT, UI_CENT,
               UI_NUM, UI_SEMI, UI_PAN,     /* v77: a number (3 figures), semitones; build 83: -1..1, "L 40" / "C" / "R 40" */
               UI_DBH, UI_DBOFF,            /* build 92: dB to the half ("-2.5 dB"); whole dB, "Off" at min */
@@ -53,6 +60,7 @@ struct ui_param {
 #define UI_DEP  2
 #define UI_DEPN 4
 #define UI_MODEL 8
+#define UI_DANGER 16     /* an action that deletes (custom UI: in red) */
 /* A response curve (EQ), drawn on the block's page between the header card and the controls (then 3 rows show), and
  * small on its Home tile. response: the response in dB at n frequencies (20 Hz..20 kHz). band: band i's handle (a
  * dot on the curve) at *hz, edited by the block's parameters p0..p1 (indices in its current list: the selected row's
@@ -230,6 +238,9 @@ struct ui_prefs {
     uint8_t dials;            /* build 154: block pages show their sliding controls as dials, in one line; 0: sliders
                                  (as before) */
     uint8_t dial_pos;         /* build 154: 1: the dials at the bottom of the page; 0: at the top */
+    uint8_t live;             /* the new UI only (this and the next two): (with perf) the Performance Home as the Live view: name, scene, footswitches */
+    uint8_t compare;          /* the preset as saved is playing; the edited sound waits (Compare with saved) */
+    const char *(*scene_name)(int c);   /* scene c's (0..3) name; NULL: it has none */
     uint8_t dbl_def;          /* build 156: two quick presses on a dial or slider set it to its default; 0: no (as before) */
 };
 #define UI_KO_ON    1         /* holding the knob is Back (Name page: Store / Delete letter / Back); hints say so */
@@ -296,10 +307,25 @@ struct ui_presets {
                                                isn't 0 dB. NULL: never */
 };
 void ui_set_presets(const struct ui_presets *p);
+#ifdef OPENSTOMP_CUSTOM_HOME
+extern uint8_t ui_new;           /* the new UI (ui_home_custom.c) is on; else the original */
+#define UI_NEW (ui_new != 0)
+void ui_set_new(int on);
+int ui_naming(void);             /* a preset's name is being typed */
+int ui_quick_save(void);         /* the custom UI only: ask to save over the preset in use; 0: not possible here */
+int ui_hold_is_back(void);       /* a hold of the knob here is one step back (held on: Home) */
+void ui_hold_progress(int pct, const char *label);   /* 0..100 % of a hold's wait, on a strip at the bottom; 0: none */
+int ui_at_perf_home(void);
+void ui_go_home(void);
+#else
+#define UI_NEW 0
+#endif
 void ui_home_button(void);       /* v56: straight to Home (Settings > Buttons > Home page) */
 int ui_settings_group(int set);  /* v56: the Settings group open (-1: the list, or not in Settings); set >= 0: open that one */
 void ui_sys_button(void);        /* SYS: the Name page's delete; otherwise opens / closes Settings */
 void ui_save_button(void);
+void ui_preset_page_button(void);
+void ui_home_view_sync(int chain);
 /* Footswitch (dir -1 left, +1 right): 1 if the UI used it (Name page cursor), else 0. */
 int ui_footswitch(int dir);
 /* A short message in the hint line (a then b), e.g. the preset a footswitch just loaded. */

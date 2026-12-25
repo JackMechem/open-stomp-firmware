@@ -188,10 +188,41 @@ static void bind_fix(void)
         bmap[a] = bind_default[a];
     }
 }
+#ifdef OPENSTOMP_CUSTOM_HOME
+/* Back held goes on to Home; Save held asks to save over the preset in use, so its tap acts on release. A strip
+ * shows how long is left; let go early: only the tap. Buttons set to other actions keep them (this follows the action). */
+static struct { int act; uint32_t bit, t0; } bhold;       /* (act: 1 + the action; 0: none) */
+static void bind_press(int a, uint32_t bit, uint32_t held, uint32_t ms)
+{
+    int save = a == BA_SAVE, hold = !tun_on && (held & bit) && !ui_naming();
+    if (a == BA_BACK || save) bhold.act = 0;
+    if (!UI_NEW || !hold || (a != BA_BACK && !save)) { bind_fire(a); return; }
+    bhold.act = a + 1; bhold.bit = bit; bhold.t0 = ms;
+    if (!save) bind_fire(a);
+}
+static void bhold_poll(uint32_t held, uint32_t ms)
+{
+    if (!bhold.act) return;
+    int save = bhold.act - 1 == BA_SAVE;
+    uint32_t t = ms - bhold.t0, full = save ? HOLD_SAVE_MS : HOLD_BACK_MS;
+    if (held & bhold.bit && t < full) { hold_show(t, 0, full, save ? "HOLD: SAVE" : "HOLD: HOME"); return; }
+    bhold.act = 0;
+    hold_hide();
+    if (t < full) { if (save) bind_fire(BA_SAVE); }
+    else if (!save) ui_go_home();
+    else if (!ui_quick_save()) bind_fire(BA_SAVE);
+}
+#else
+#define bind_press(a, bit, held, ms) bind_fire(a)
+#endif
 /* the buttons pressed since the last call (bits as BB_*), which are down now, every main-loop pass */
 __attribute__((noipa)) static void btn_input(uint32_t pressed, uint32_t held, uint32_t ms)   /* (noipa: tests call it) */
 {
     bind_fix();
+#ifdef OPENSTOMP_CUSTOM_HOME
+    if (bst.listen >= 0) bhold.act = 0;
+    bhold_poll(held, ms);
+#endif
     if (bst.listen >= 0) {                                 /* Settings > Buttons: collecting a set */
         bst.got |= pressed;
         if (bst.got) bst.got |= held;
@@ -204,7 +235,7 @@ __attribute__((noipa)) static void btn_input(uint32_t pressed, uint32_t held, ui
         if (!(pressed & bit)) continue;
         if (!bind_within(bit, 0)) {                        /* in no set: at once (anything waiting first) */
             bind_flush();
-            bind_fire(bind_find(bit));
+            bind_press(bind_find(bit), bit, held, ms);
             continue;
         }
         if ((bst.pend & bit) || !bind_within(bst.pend | bit, 0)) bind_flush();   /* (pressed twice, or no set has both) */

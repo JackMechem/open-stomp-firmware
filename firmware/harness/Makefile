@@ -24,9 +24,18 @@ build/light_run: light_run.cpp ../dsp/nam_light.cpp ../dsp/nam_light.h ../dsp/na
 build/nam_run: nam_run.cpp ../dsp/nam_a2.cpp ../dsp/nam_a2.h
 	@mkdir -p build
 	$(CXX) -O2 -g -std=c++17 -Wall -Wextra -I../dsp nam_run.cpp ../dsp/nam_a2.cpp -o $@
-build/ui_preview: ui_preview.c ../ui/ui.c ../ui/tuner_ui.c ../ui/ui.h ../drivers/lcd.h ../drivers/lcd_text.c ../drivers/font_data.h ../apps/v7-ui/blocks.h ../dsp/eq_design.h ../dsp/os_math.h ../dsp/drums.c ../dsp/drums.h
+ifeq ($(CUSTOM_HOME),1)
+UI_CUSTOM_SRC = ../ui/ui_home_custom.c ../ui/ui_home_custom_adapter.c ../ui/ui_custom_screens.c
+UI_CUSTOM_HDR = ../ui/ui_home_custom.h ../ui/ui_custom_screens.h ../ui/ui_custom_snapshot.inc
+UI_CUSTOM_FLG = -DOPENSTOMP_CUSTOM_HOME -Ibuild
+UI_CUSTOM_HDR += build/font_packed.h
+endif
+build/ui_preview: ui_preview.c ../ui/ui.c ../ui/tuner_ui.c ../ui/ui.h $(UI_CUSTOM_SRC) $(UI_CUSTOM_HDR) ../drivers/lcd.h ../drivers/lcd_text.c ../drivers/font_data.h ../apps/v7-ui/blocks.h ../dsp/eq_design.h ../dsp/os_math.h ../dsp/drums.c ../dsp/drums.h
 	@mkdir -p build
-	$(CC) -O1 -g -Wall -Wextra -I../ui -I../drivers -I../include -I../dsp ui_preview.c ../ui/ui.c ../ui/tuner_ui.c ../drivers/lcd_text.c ../dsp/drums.c -lm -o $@
+	$(CC) -O1 -g -Wall -Wextra $(UI_CUSTOM_FLG) -I../ui -I../drivers -I../include -I../dsp ui_preview.c ../ui/ui.c $(UI_CUSTOM_SRC) ../ui/tuner_ui.c ../drivers/lcd_text.c ../dsp/drums.c -lm -o $@
+build/font_packed.h: ../drivers/font_data.h ../../tools/fontpack.py
+	@mkdir -p build
+	python3 -I ../../tools/fontpack.py $< $@
 build/mathtest: mathtest.cpp ../dsp/os_math.h
 	@mkdir -p build
 	$(CXX) $(FLAGS) -std=c++17 $< -o $@

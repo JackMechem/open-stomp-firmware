@@ -1,12 +1,13 @@
 /* v77: installed effect modules and the registry (fxstore.h) */
 #include "fxstore.h"
+#include "unlz.h"
 #include "flash.h"
 #include "modfx.h"
 #include "rt.h"
 
-extern const uint8_t fxpack_z[];       /* tools/fxmods.py: the pack, compressed ("FXPZ"; or as it is: "FXPK") */
+extern const uint8_t fxpack_z[];       /* tools/fxmods.py: the pack, compressed ("FXPL"; or as it is: "FXPK") */
 extern uint8_t fxpack_ram[];           /* (.sdram, the pack's size) where it is unpacked */
-#define PACKZ_MAGIC 0x5A505846u        /* "FXPZ" */
+#define PACKZ_MAGIC 0x4C505846u        /* "FXPL" */
 static const uint8_t *fxpack;          /* the pack, unpacked (0 until pack(): none if it doesn't unpack) */
 
 #define PACK_MAGIC 0x4B505846u                             /* "FXPK" */
@@ -31,27 +32,6 @@ static int nreg, used;
 static uint32_t gen = 1;
 
 
-/* tools/fxmods.py lz(): LZ4's block format. n bytes out of the zn in s, or 0 */
-static uint32_t unlz(const uint8_t *s, uint32_t zn, uint8_t *d, uint32_t n)
-{
-    const uint8_t *e = s + zn;
-    uint32_t o = 0, b;
-    while (o < n && s < e) {
-        uint32_t t = *s++, l = t >> 4, m = t & 15u;
-        if (l == 15) do { if (s >= e) return 0; b = *s++; l += b; } while (b == 255);
-        if (l > n - o || l > (uint32_t)(e - s)) return 0;
-        while (l--) d[o++] = *s++;
-        if (o >= n) break;
-        if (e - s < 2) return 0;
-        uint32_t off = s[0] | (uint32_t)s[1] << 8;
-        s += 2;
-        if (m == 15) do { if (s >= e) return 0; b = *s++; m += b; } while (b == 255);
-        m += 4;
-        if (!off || off > o || m > n - o) return 0;
-        while (m--) { d[o] = d[o - off]; o++; }
-    }
-    return o == n ? n : 0;
-}
 static void pack(void)                 /* once (the first registry build, at start-up) */
 {
     if (fxpack) return;

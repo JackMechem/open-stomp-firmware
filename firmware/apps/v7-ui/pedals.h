@@ -647,7 +647,7 @@ UI_COLD static int pd_pp_rows(struct ui_param *rows, int n, int own)   /* own: t
             }
     }
     rows[n++] = (struct ui_param)HEAD("Pedals");
-    if (!any) rows[n++] = (struct ui_param){"No pedals configured", 0, 0, 0, 0, UI_ACTION, UI_RO, act_none};
+    if (!any && !UI_NEW) rows[n++] = (struct ui_param){"No pedals configured", 0, 0, 0, 0, UI_ACTION, UI_RO, act_none};
     rows[n++] = (struct ui_param){"Add a Pedal", &pd_addv[1], 0, 0, 0, UI_ACTION, 0, act_pd_add};
     return n;
 }

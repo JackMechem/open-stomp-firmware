@@ -378,7 +378,7 @@ __attribute__((noipa)) static void chain_remove(int b)
 }
 /* Settings > Chain: fixed -> free keeps the blocks that are on, in order; free -> fixed brings back the eight (the
  * ones that weren't in it at the end, off) and drops the copies */
-__attribute__((noipa)) static const char *act_chain(int k)
+UI_BOTH __attribute__((noipa)) static const char *act_chain(int k)
 {
     if (!k) return chain_free > 0.5f ? "Free" : "Fixed";
     if (chain_free < 0.5f) {
