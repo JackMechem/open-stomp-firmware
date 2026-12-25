@@ -22,15 +22,6 @@ struct Layer {
     uint32_t size_c;
     uint32_t wp_c;                     /* float index (frame * C) where the next sample is written */
 };
-#if defined(__arm__) && defined(__GNUC__)
-static_assert(__builtin_offsetof(Layer, k) == 0 &&
-              __builtin_offsetof(Layer, d_c) == 4 &&
-              __builtin_offsetof(Layer, conv_w) == 12 &&
-              __builtin_offsetof(Layer, conv_b) == 16 &&
-              __builtin_offsetof(Layer, mix_w) == 20 &&
-              __builtin_offsetof(Layer, ring) == 32 &&
-              __builtin_offsetof(Layer, size_c) == 36);
-#endif
 
 struct Model {
     int C = 0, L = 0, head_k = 0;
@@ -87,299 +78,77 @@ inline uint32_t wrapped_c(const Layer &ly, uint32_t pos_c, uint32_t back_c)
     return pos_c >= back_c ? pos_c - back_c : pos_c + ly.size_c - back_c;
 }
 
+/* A2-Lite's convolution (C = 3), 8 samples as two groups of 4: a group's 12 outputs stay in registers through the tap
+ * loop. i0_c: the first sample's oldest tap. Plain C++ on purpose: hand-scheduled assembly for
+ * this and the activation ran 21 % fewer instructions but was slower on the pedal (two Amps 84-85 % DSP; this
+ * 80-81 %). */
 inline void taps8_c3(const Layer &ly, uint32_t i0_c,
-                     const float * __restrict__ in8, float * __restrict__ z,
-                     float * __restrict__ wrap_buf)
+                     const float * __restrict__ in8, float * __restrict__ z)
 {
-#if defined(__arm__) && defined(__GNUC__)
-    const void *w_ptr = &ly;
-    const float *sz_ptr = in8;
-    float *wb_ptr = wrap_buf;
-    const float *ring_ptr, *b_ptr;
-    uint32_t dc_val, k_val, tmp_val;
-    __asm__ volatile(
-        /* Stage 1: initialize 24 accumulators s0..s23 = cb[o] + mw[o] * in8[u] */
-        "ldr       %[b], [%[w], #16]\n\t"
-        "ldr       %[tmp], [%[w], #20]\n\t"
-        "vldmia.32 %[b], {s0-s2}\n\t"
-        "vldmia.32 %[tmp], {s24-s26}\n\t"
-        "vldmia.32 %[sz]!, {s27-s31}\n\t"
-        "vmov.f32  s3, s0\n\t"
-        "vmov.f32  s4, s1\n\t"
-        "vmov.f32  s5, s2\n\t"
-        "vmov.f32  s6, s0\n\t"
-        "vmov.f32  s7, s1\n\t"
-        "vmov.f32  s8, s2\n\t"
-        "vmov.f32  s9, s0\n\t"
-        "vmov.f32  s10, s1\n\t"
-        "vmov.f32  s11, s2\n\t"
-        "vmov.f32  s12, s0\n\t"
-        "vmov.f32  s13, s1\n\t"
-        "vmov.f32  s14, s2\n\t"
-        "vmov.f32  s15, s0\n\t"
-        "vmov.f32  s16, s1\n\t"
-        "vmov.f32  s17, s2\n\t"
-        "vmov.f32  s18, s0\n\t"
-        "vmov.f32  s19, s1\n\t"
-        "vmov.f32  s20, s2\n\t"
-        "vmov.f32  s21, s0\n\t"
-        "vmov.f32  s22, s1\n\t"
-        "vmov.f32  s23, s2\n\t"
-        "vfma.f32  s0,  s24, s27\n\t"
-        "vfma.f32  s1,  s25, s27\n\t"
-        "vfma.f32  s2,  s26, s27\n\t"
-        "vfma.f32  s3,  s24, s28\n\t"
-        "vfma.f32  s4,  s25, s28\n\t"
-        "vfma.f32  s5,  s26, s28\n\t"
-        "vfma.f32  s6,  s24, s29\n\t"
-        "vfma.f32  s7,  s25, s29\n\t"
-        "vfma.f32  s8,  s26, s29\n\t"
-        "vldmia.32 %[sz], {s27-s29}\n\t"
-        "vfma.f32  s9,  s24, s30\n\t"
-        "vfma.f32  s10, s25, s30\n\t"
-        "vfma.f32  s11, s26, s30\n\t"
-        "vfma.f32  s12, s24, s31\n\t"
-        "vfma.f32  s13, s25, s31\n\t"
-        "vfma.f32  s14, s26, s31\n\t"
-        "ldr       %[k], [%[w], #0]\n\t"
-        "vfma.f32  s15, s24, s27\n\t"
-        "ldr       %[dc], [%[w], #4]\n\t"
-        "vfma.f32  s16, s25, s27\n\t"
-        "ldr       %[ring], [%[w], #32]\n\t"
-        "vfma.f32  s17, s26, s27\n\t"
-        "ldr       %[sz], [%[w], #36]\n\t"
-        "vfma.f32  s18, s24, s28\n\t"
-        "ldr       %[w], [%[w], #12]\n\t"
-        "vfma.f32  s19, s25, s28\n\t"
-        "vfma.f32  s20, s26, s28\n\t"
-        "vfma.f32  s21, s24, s29\n\t"
-        "vfma.f32  s22, s25, s29\n\t"
-        "vfma.f32  s23, s26, s29\n\t"
-
-        /* Stage 2: tap loop j = 0..k-1 (72 dual-issued FMAs per tap, zero spills) */
-        "1:\n\t"
-        "add       %[b], %[ring], %[i0], lsl #2\n\t"
-        "add       %[tmp], %[i0], #21\n\t"
-        "cmp       %[tmp], %[sz]\n\t"
-        "bhs       3f\n\t"
-        "2:\n\t"
-        /* Phase i = 0 */
-        "vldr.32   s24, [%[w], #0]\n\t"
-        "vldr.32   s25, [%[w], #12]\n\t"
-        "vldr.32   s26, [%[w], #24]\n\t"
-        "vldr.32   s27, [%[b], #0]\n\t"
-        "vldr.32   s28, [%[b], #12]\n\t"
-
-        "vfma.f32  s0,  s24, s27\n\t"
-        "vldr.32   s29, [%[b], #24]\n\t"
-        "vfma.f32  s1,  s25, s27\n\t"
-        "vldr.32   s30, [%[b], #36]\n\t"
-        "vfma.f32  s2,  s26, s27\n\t"
-
-        "vfma.f32  s3,  s24, s28\n\t"
-        "vldr.32   s31, [%[b], #48]\n\t"
-        "vfma.f32  s4,  s25, s28\n\t"
-        "vfma.f32  s5,  s26, s28\n\t"
-
-        "vfma.f32  s6,  s24, s29\n\t"
-        "vldr.32   s27, [%[b], #60]\n\t"
-        "vfma.f32  s7,  s25, s29\n\t"
-        "vfma.f32  s8,  s26, s29\n\t"
-
-        "vfma.f32  s9,  s24, s30\n\t"
-        "vldr.32   s28, [%[b], #72]\n\t"
-        "vfma.f32  s10, s25, s30\n\t"
-        "vfma.f32  s11, s26, s30\n\t"
-
-        "vfma.f32  s12, s24, s31\n\t"
-        "vldr.32   s29, [%[b], #84]\n\t"
-        "vfma.f32  s13, s25, s31\n\t"
-        "vfma.f32  s14, s26, s31\n\t"
-
-        "vfma.f32  s15, s24, s27\n\t"
-        "vldr.32   s30, [%[b], #4]\n\t"
-        "vfma.f32  s16, s25, s27\n\t"
-        "vldr.32   s31, [%[b], #16]\n\t"
-        "vfma.f32  s17, s26, s27\n\t"
-
-        "vfma.f32  s18, s24, s28\n\t"
-        "vldr.32   s27, [%[b], #28]\n\t"
-        "vfma.f32  s19, s25, s28\n\t"
-        "vfma.f32  s20, s26, s28\n\t"
-
-        "vfma.f32  s21, s24, s29\n\t"
-        "vldr.32   s24, [%[w], #4]\n\t"
-        "vfma.f32  s22, s25, s29\n\t"
-        "vldr.32   s25, [%[w], #16]\n\t"
-        "vfma.f32  s23, s26, s29\n\t"
-        "vldr.32   s26, [%[w], #28]\n\t"
-
-        /* Phase i = 1 */
-        "vfma.f32  s0,  s24, s30\n\t"
-        "vldr.32   s28, [%[b], #40]\n\t"
-        "vfma.f32  s1,  s25, s30\n\t"
-        "vldr.32   s29, [%[b], #52]\n\t"
-        "vfma.f32  s2,  s26, s30\n\t"
-
-        "vfma.f32  s3,  s24, s31\n\t"
-        "vldr.32   s30, [%[b], #64]\n\t"
-        "vfma.f32  s4,  s25, s31\n\t"
-        "vfma.f32  s5,  s26, s31\n\t"
-
-        "vfma.f32  s6,  s24, s27\n\t"
-        "vldr.32   s31, [%[b], #76]\n\t"
-        "vfma.f32  s7,  s25, s27\n\t"
-        "vfma.f32  s8,  s26, s27\n\t"
-
-        "vfma.f32  s9,  s24, s28\n\t"
-        "vldr.32   s27, [%[b], #88]\n\t"
-        "vfma.f32  s10, s25, s28\n\t"
-        "vfma.f32  s11, s26, s28\n\t"
-
-        "vfma.f32  s12, s24, s29\n\t"
-        "vldr.32   s28, [%[b], #8]\n\t"
-        "vfma.f32  s13, s25, s29\n\t"
-        "vfma.f32  s14, s26, s29\n\t"
-
-        "vfma.f32  s15, s24, s30\n\t"
-        "vldr.32   s29, [%[b], #20]\n\t"
-        "vfma.f32  s16, s25, s30\n\t"
-        "vfma.f32  s17, s26, s30\n\t"
-
-        "vfma.f32  s18, s24, s31\n\t"
-        "vldr.32   s30, [%[b], #32]\n\t"
-        "vfma.f32  s19, s25, s31\n\t"
-        "vfma.f32  s20, s26, s31\n\t"
-
-        "vfma.f32  s21, s24, s27\n\t"
-        "vldr.32   s24, [%[w], #8]\n\t"
-        "vfma.f32  s22, s25, s27\n\t"
-        "vldr.32   s25, [%[w], #20]\n\t"
-        "vfma.f32  s23, s26, s27\n\t"
-        "vldr.32   s26, [%[w], #32]\n\t"
-
-        /* Phase i = 2 */
-        "vfma.f32  s0,  s24, s28\n\t"
-        "vldr.32   s31, [%[b], #44]\n\t"
-        "vfma.f32  s1,  s25, s28\n\t"
-        "vldr.32   s27, [%[b], #56]\n\t"
-        "vfma.f32  s2,  s26, s28\n\t"
-
-        "vfma.f32  s3,  s24, s29\n\t"
-        "vldr.32   s28, [%[b], #68]\n\t"
-        "vfma.f32  s4,  s25, s29\n\t"
-        "vfma.f32  s5,  s26, s29\n\t"
-
-        "vfma.f32  s6,  s24, s30\n\t"
-        "vldr.32   s29, [%[b], #80]\n\t"
-        "vfma.f32  s7,  s25, s30\n\t"
-        "vfma.f32  s8,  s26, s30\n\t"
-
-        "vfma.f32  s9,  s24, s31\n\t"
-        "vldr.32   s30, [%[b], #92]\n\t"
-        "vfma.f32  s10, s25, s31\n\t"
-        "vfma.f32  s11, s26, s31\n\t"
-
-        "vfma.f32  s12, s24, s27\n\t"
-        "add       %[i0], %[i0], %[dc]\n\t"
-        "vfma.f32  s13, s25, s27\n\t"
-        "vfma.f32  s14, s26, s27\n\t"
-        "cmp       %[i0], %[sz]\n\t"
-        "it        hs\n\t"
-        "subhs     %[i0], %[i0], %[sz]\n\t"
-
-        "vfma.f32  s15, s24, s28\n\t"
-        "add       %[w], %[w], #36\n\t"
-        "vfma.f32  s16, s25, s28\n\t"
-        "vfma.f32  s17, s26, s28\n\t"
-
-        "vfma.f32  s18, s24, s29\n\t"
-        "vfma.f32  s19, s25, s29\n\t"
-        "vfma.f32  s20, s26, s29\n\t"
-
-        "vfma.f32  s21, s24, s30\n\t"
-        "vfma.f32  s22, s25, s30\n\t"
-        "vfma.f32  s23, s26, s30\n\t"
-        "subs      %[k], %[k], #1\n\t"
-        "bne       1b\n\t"
-        "b         6f\n\t"
-
-        /* Out-of-line wrap linearizer (< 4% of taps): burst-copies 24 wrapped floats into wrap_buf */
-        "3:\n\t"
-        "sub       %[tmp], %[sz], %[i0]\n\t"
-        "4:\n\t"
-        "vldmia.32 %[b]!, {s24-s26}\n\t"
-        "vstmia.32 %[wb]!, {s24-s26}\n\t"
-        "subs      %[tmp], %[tmp], #3\n\t"
-        "bne       4b\n\t"
-        "sub       %[tmp], %[sz], %[i0]\n\t"
-        "rsb       %[tmp], %[tmp], #24\n\t"
-        "mov       %[b], %[ring]\n\t"
-        "5:\n\t"
-        "vldmia.32 %[b]!, {s24-s26}\n\t"
-        "vstmia.32 %[wb]!, {s24-s26}\n\t"
-        "subs      %[tmp], %[tmp], #3\n\t"
-        "bne       5b\n\t"
-        "sub       %[wb], %[wb], #96\n\t"
-        "mov       %[b], %[wb]\n\t"
-        "b         2b\n\t"
-
-        /* Stage 3: burst-store all 24 outputs to Z */
-        "6:\n\t"
-        "vstmia.32 %[z], {s0-s23}\n\t"
-        : [w] "+r"(w_ptr), [sz] "+r"(sz_ptr), [i0] "+r"(i0_c), [wb] "+r"(wb_ptr),
-          [ring] "=&r"(ring_ptr), [dc] "=&r"(dc_val), [k] "=&r"(k_val),
-          [b] "=&r"(b_ptr), [tmp] "=&r"(tmp_val)
-        : [z] "r"(z)
-        : "s0", "s1", "s2", "s3", "s4", "s5", "s6", "s7",
-          "s8", "s9", "s10", "s11", "s12", "s13", "s14", "s15",
-          "s16", "s17", "s18", "s19", "s20", "s21", "s22", "s23",
-          "s24", "s25", "s26", "s27", "s28", "s29", "s30", "s31",
-          "cc", "memory");
-#else
-    (void)wrap_buf;
     const float * __restrict__ cb = ly.conv_b;
     const float * __restrict__ mw = ly.mix_w;
-    float acc[8][3];
-    for (int u = 0; u < 8; u++) {
-        const float x = in8[u];
-        for (int o = 0; o < 3; o++) acc[u][o] = cb[o] + mw[o] * x;
-    }
-    const float * __restrict__ w = ly.conv_w;
     const float * __restrict__ ring = ly.ring;
-    const uint32_t size_c = ly.size_c;
-    const uint32_t d_c = ly.d_c;
-    const int k = ly.k;
-    for (int j = 0; j < k; j++, w += 9) {
-        float wl[9];
-        for (int q = 0; q < 9; q++) wl[q] = w[q];
-        if (__builtin_expect(i0_c + 21u < size_c, 1)) {
-            const float * __restrict__ b = ring + i0_c;
-            for (int u = 0; u < 8; u++)
-                for (int o = 0; o < 3; o++) {
-                    float a = acc[u][o];
-                    for (int i = 0; i < 3; i++) a += wl[o * 3 + i] * b[u * 3 + i];
-                    acc[u][o] = a;
-                }
-        } else {
-            uint32_t p = i0_c;
-            for (int u = 0; u < 8; u++) {
-                const float * __restrict__ hu = ring + p;
-                for (int o = 0; o < 3; o++) {
-                    float a = acc[u][o];
-                    for (int i = 0; i < 3; i++) a += wl[o * 3 + i] * hu[i];
-                    acc[u][o] = a;
-                }
-                p += 3u;
-                if (p >= size_c) p -= size_c;
+    const uint32_t size_c = ly.size_c, d_c = ly.d_c;
+    for (int h4 = 0; h4 < 2; h4++, in8 += 4, z += 12) {
+        const float * __restrict__ w = ly.conv_w;
+        uint32_t i0 = i0_c + (uint32_t)h4 * 12u;
+        if (i0 >= size_c) i0 -= size_c;
+        float a00 = cb[0] + mw[0] * in8[0];
+        float a01 = cb[1] + mw[1] * in8[0];
+        float a02 = cb[2] + mw[2] * in8[0];
+        float a10 = cb[0] + mw[0] * in8[1];
+        float a11 = cb[1] + mw[1] * in8[1];
+        float a12 = cb[2] + mw[2] * in8[1];
+        float a20 = cb[0] + mw[0] * in8[2];
+        float a21 = cb[1] + mw[1] * in8[2];
+        float a22 = cb[2] + mw[2] * in8[2];
+        float a30 = cb[0] + mw[0] * in8[3];
+        float a31 = cb[1] + mw[1] * in8[3];
+        float a32 = cb[2] + mw[2] * in8[3];
+        int j = ly.k;
+        do {
+            const float *b = ring + i0;
+            float lin[12];                                 /* these 4 frames, when they cross the ring's end */
+            if (__builtin_expect(i0 + 9u >= size_c, 0)) {
+                uint32_t q = i0;
+                for (int n = 0; n < 12; n++) { lin[n] = ring[q]; if (++q >= size_c) q = 0; }
+                b = lin;
             }
-        }
-        i0_c += d_c;
-        if (i0_c >= size_c) i0_c -= size_c;
+            { const float w0 = w[0], w1 = w[3], w2 = w[6];
+              { const float h = b[0]; a00 += w0 * h; a01 += w1 * h; a02 += w2 * h; }
+              { const float h = b[3]; a10 += w0 * h; a11 += w1 * h; a12 += w2 * h; }
+              { const float h = b[6]; a20 += w0 * h; a21 += w1 * h; a22 += w2 * h; }
+              { const float h = b[9]; a30 += w0 * h; a31 += w1 * h; a32 += w2 * h; }
+            }
+            { const float w0 = w[1], w1 = w[4], w2 = w[7];
+              { const float h = b[1]; a00 += w0 * h; a01 += w1 * h; a02 += w2 * h; }
+              { const float h = b[4]; a10 += w0 * h; a11 += w1 * h; a12 += w2 * h; }
+              { const float h = b[7]; a20 += w0 * h; a21 += w1 * h; a22 += w2 * h; }
+              { const float h = b[10]; a30 += w0 * h; a31 += w1 * h; a32 += w2 * h; }
+            }
+            { const float w0 = w[2], w1 = w[5], w2 = w[8];
+              { const float h = b[2]; a00 += w0 * h; a01 += w1 * h; a02 += w2 * h; }
+              { const float h = b[5]; a10 += w0 * h; a11 += w1 * h; a12 += w2 * h; }
+              { const float h = b[8]; a20 += w0 * h; a21 += w1 * h; a22 += w2 * h; }
+              { const float h = b[11]; a30 += w0 * h; a31 += w1 * h; a32 += w2 * h; }
+            }
+            w += 9;
+            i0 += d_c;
+            if (i0 >= size_c) i0 -= size_c;
+        } while (--j);
+        z[0] = a00;
+        z[1] = a01;
+        z[2] = a02;
+        z[3] = a10;
+        z[4] = a11;
+        z[5] = a12;
+        z[6] = a20;
+        z[7] = a21;
+        z[8] = a22;
+        z[9] = a30;
+        z[10] = a31;
+        z[11] = a32;
     }
-    for (int u = 0; u < 8; u++)
-        for (int o = 0; o < 3; o++) z[u * 3 + o] = acc[u][o];
-#endif
 }
 
 #if defined(__GNUC__) && !defined(__clang__)
@@ -447,10 +216,9 @@ void run_block(Eng &e, const float *in, float *out, int n)
         uint32_t p_c = wp_c;
         int s = 0;
         if constexpr (C == 3) {
-            alignas(8) float wrap_buf[24];
             const uint32_t back_c = (uint32_t)(ly.k - 1) * ly.d_c;
             for (; s + 8 <= n; s += 8) {
-                taps8_c3(ly, wrapped_c(ly, p_c, back_c), in + s, Z + s * 3, wrap_buf);
+                taps8_c3(ly, wrapped_c(ly, p_c, back_c), in + s, Z + s * 3);
                 p_c += 24u;
                 if (p_c >= size_c) p_c -= size_c;
             }
@@ -491,75 +259,6 @@ void run_block(Eng &e, const float *in, float *out, int n)
             int pairs = n >> 1;
             if (__builtin_expect(slope_bits <= 0x3f800000u && pairs > 0, 1)) {
                 s2 = pairs << 1;
-#if defined(__arm__) && defined(__GNUC__)
-                const float *zp = Z;
-                float *hsp = HS;
-                float *ap = A;
-                const float *lw = ly.l1_w;
-                const float *lb = ly.l1_b;
-                int cnt = pairs;
-                __asm__ volatile(
-                    "vmov      s0, %[sb]\n\t"
-                    "vldmia.32 %[lw], {s1-s9}\n\t"
-                    "vldmia.32 %[lb], {s10-s12}\n\t"
-                    "1:\n\t"
-                    "vldmia.32 %[zp]!, {s13-s18}\n\t"
-                    "vmul.f32  s19, s13, s0\n\t"
-                    "vmul.f32  s20, s14, s0\n\t"
-                    "vmul.f32  s21, s15, s0\n\t"
-                    "vmul.f32  s22, s16, s0\n\t"
-                    "vmul.f32  s23, s17, s0\n\t"
-                    "vmul.f32  s24, s18, s0\n\t"
-                    "vldmia.32 %[hsp], {s25-s30}\n\t"
-                    "vmaxnm.f32 s13, s13, s19\n\t"
-                    "vmaxnm.f32 s14, s14, s20\n\t"
-                    "vmaxnm.f32 s15, s15, s21\n\t"
-                    "vmaxnm.f32 s16, s16, s22\n\t"
-                    "vmaxnm.f32 s17, s17, s23\n\t"
-                    "vmaxnm.f32 s18, s18, s24\n\t"
-                    "vadd.f32  s25, s25, s13\n\t"
-                    "vadd.f32  s26, s26, s14\n\t"
-                    "vadd.f32  s27, s27, s15\n\t"
-                    "vadd.f32  s28, s28, s16\n\t"
-                    "vadd.f32  s29, s29, s17\n\t"
-                    "vadd.f32  s30, s30, s18\n\t"
-                    "vstmia.32 %[hsp]!, {s25-s30}\n\t"
-                    "vldmia.32 %[ap], {s19-s24}\n\t"
-                    "vadd.f32  s19, s10, s19\n\t"
-                    "vadd.f32  s20, s11, s20\n\t"
-                    "vadd.f32  s21, s12, s21\n\t"
-                    "vadd.f32  s22, s10, s22\n\t"
-                    "vadd.f32  s23, s11, s23\n\t"
-                    "vadd.f32  s24, s12, s24\n\t"
-                    "vfma.f32  s19, s1, s13\n\t"
-                    "vfma.f32  s22, s1, s16\n\t"
-                    "vfma.f32  s20, s4, s13\n\t"
-                    "vfma.f32  s23, s4, s16\n\t"
-                    "vfma.f32  s21, s7, s13\n\t"
-                    "vfma.f32  s24, s7, s16\n\t"
-                    "vfma.f32  s19, s2, s14\n\t"
-                    "vfma.f32  s22, s2, s17\n\t"
-                    "vfma.f32  s20, s5, s14\n\t"
-                    "vfma.f32  s23, s5, s17\n\t"
-                    "vfma.f32  s21, s8, s14\n\t"
-                    "vfma.f32  s24, s8, s17\n\t"
-                    "vfma.f32  s19, s3, s15\n\t"
-                    "vfma.f32  s22, s3, s18\n\t"
-                    "vfma.f32  s20, s6, s15\n\t"
-                    "vfma.f32  s23, s6, s18\n\t"
-                    "vfma.f32  s21, s9, s15\n\t"
-                    "vfma.f32  s24, s9, s18\n\t"
-                    "vstmia.32 %[ap]!, {s19-s24}\n\t"
-                    "subs      %[cnt], %[cnt], #1\n\t"
-                    "bne       1b\n\t"
-                    : [zp] "+r"(zp), [hsp] "+r"(hsp), [ap] "+r"(ap), [cnt] "+r"(cnt)
-                    : [lw] "r"(lw), [lb] "r"(lb), [sb] "r"(slope_bits)
-                    : "s0", "s1", "s2", "s3", "s4", "s5", "s6", "s7",
-                      "s8", "s9", "s10", "s11", "s12", "s13", "s14", "s15",
-                      "s16", "s17", "s18", "s19", "s20", "s21", "s22", "s23",
-                      "s24", "s25", "s26", "s27", "s28", "s29", "s30", "s31",
-                      "cc", "memory");
-#else
                 const float w00 = ly.l1_w[0], w01 = ly.l1_w[1], w02 = ly.l1_w[2];
                 const float w10 = ly.l1_w[3], w11 = ly.l1_w[4], w12 = ly.l1_w[5];
                 const float w20 = ly.l1_w[6], w21 = ly.l1_w[7], w22 = ly.l1_w[8];
@@ -595,7 +294,6 @@ void run_block(Eng &e, const float *in, float *out, int n)
                     ap[0] = y00; ap[1] = y01; ap[2] = y02;
                     ap[3] = y10; ap[4] = y11; ap[5] = y12;
                 }
-#endif
             }
             if (__builtin_expect(s2 < n, 0))
                 Tail3::run(s2, n, slope, ly.l1_w, ly.l1_b, Z, HS, A);

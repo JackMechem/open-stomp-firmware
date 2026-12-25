@@ -715,9 +715,9 @@ static int ovl_t(float v, int n) { int t = (int)(v + 0.5f); return t >= 0 && t <
 #define OVL_INSTR_PCT 2000.0f
 /* build 139: the second Amp and Cab run from OCRAM, not DTCM: their cost against the first's (measured on the pedal).
  * NAM round 2: the second Amp's weights and state are in DTCM too, its rings in write-allocate cached OCRAM: measured
- * 5 % empty, 43 % one Amp, 84-85 % two (A2-Lite, 23 layers): 38 % and ~42 % net, so ~1.1 */
+ * 5 % empty, 41-42 % one Amp, 80-81 % two (A2-Lite, 23 layers): ~37 % and ~39 % net; ~1.1, on the high side */
 #define OVL_X_AMP 1.1f
-#define OVL_AMP 40.0f                                      /* NAM round 2: one Native Amp (was 48; 38 % net measured) */
+#define OVL_AMP 40.0f                                      /* NAM round 2: one Native Amp (was 48; ~37 % net measured) */
 #define OVL_X_CAB 1.3f
 static volatile float ovl_mcost[NINST];
 static float ovl_cost(int inst)                            /* (the audio interrupt: its tables ITCM_RO) */

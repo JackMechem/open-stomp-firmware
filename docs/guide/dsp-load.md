@@ -14,7 +14,7 @@ The heaviest block by far is the **Amp** (NAM model): about 40 % of the processo
 compressors, EQ, Mod, Delay and Gate cost little. Blocks that are off cost next to nothing. A copy in a Free chain
 costs a little more than the first block of its kind; a second Reverb about twice as much, a second Cab about
 a third more than the first and a second Amp about a tenth more (they use slower memory). Two Amps on Native NAM A2
-Lite fit, at about 85 % together, which leaves room for light blocks only.
+Lite fit, at about 80 % together, which leaves room for light blocks only.
 
 These settings decide what happens:
 

@@ -239,7 +239,7 @@ name if the new model has it; otherwise the same place in the list.
 switches the first.
 
 **Cost.** The Amp is by far the heaviest block: about 40 % of the processor in Native NAM A2 Lite, about 14 % as a
-Fitted Filter. The second Amp costs about a tenth more. Two Native Amps take about 85 % together, so there is room
+Fitted Filter. The second Amp costs about a tenth more. Two Native Amps take about 80 % together, so there is room
 for light blocks only; make one a Fitted Filter to fit more. The pedal won't switch on a block that would
 overload it. The Amp is the first one the pedal lightens or switches off if the DSP overloads ([DSP load](dsp-load.md)).
 
