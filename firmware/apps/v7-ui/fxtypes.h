@@ -17,7 +17,7 @@ static const uint8_t tv_kind[TV_N] = {1, 5, 6, 7, 1, 1, 5, 5, 6, 6, 7};
 static volatile float tv_ui[TV_N];                         /* the Type rows' values: a place in the list */
 static int16_t tv_seen[TV_N] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
 static uint8_t tv_miss[TV_N];                              /* the type isn't in the list: an extra last entry */
-static char tv_mname[TV_N][32];
+static OCRAM_BUF char tv_mname[TV_N][32];
 static __attribute__((section(".sdram"))) int32_t tv_list[4][FXREG_MAX];   /* by kind: the type values */
 static int tv_n[4];
 static uint32_t tv_gen;
