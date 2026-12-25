@@ -9,7 +9,7 @@
 extern "C" {
 #endif
 
-/* Same checks as nam_load without touching the running model: 0 = loadable. */
+/* Same checks as nam_load without touching the running model: 0 = loadable in either Amp. */
 int nam_validate(const void *blob, size_t len);
 /* 0 = ok; <0 = rejected (bad magic/version, too big for the pools, inconsistent sizes). */
 int nam_load(const void *blob, size_t len);
