@@ -283,3 +283,10 @@ isn't a measured model of any real pedal; `osfx compare --fit` is how to bring i
 
 Licence: for now the firmware's, GPL-3.0. Whether the SDK headers get a permissive licence, so that module authors
 can choose their own, is still open.
+
+## The Effect Builder's player
+
+`graph/` is one module that holds every box of the Manager's Effect Builder and runs a wiring program (`graph/program.h`).
+`python3 tools/graph.py OUTDIR` builds it twice: `player.osfx` for the pedal, and `player.wasm` for listening in the Manager
+(set `ZIG` to a Zig 0.13+ command). Copy both to `app/src/builder/assets/` in open-stomp-manager. A change to `program.h` needs
+the same change in the Manager's `compile.ts` and `boxes.ts`.
