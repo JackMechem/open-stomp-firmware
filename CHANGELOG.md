@@ -93,6 +93,9 @@ Not a stable release yet: these changes are in 1.2.2-beta.5 (build 185). The ear
 
 - **A pedal that had crashed could get stuck on the crash screen** (1.2.2-beta.3 to beta.5): pressing the edit knob to
   continue restarted it, and the same screen came back. It goes on now. (build 186)
+- **A shell could stop by itself with a heavy preset**: its time limit also counted the time the sound takes. Only its own
+  time counts now; one that hangs is still stopped. (build 187)
+- **The Glass style is faster**: it takes about a third to half less work to draw, and looks the same. (build 187)
 - **An effect that didn't come on** ([#94](https://github.com/JackMechem/open-stomp-firmware/issues/94)):
   - An effect that had stopped (it took too long, for example) stayed silent until you picked another type. Switching its
     block off and on now starts it again.

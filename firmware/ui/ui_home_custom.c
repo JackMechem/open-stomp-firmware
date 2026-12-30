@@ -1230,6 +1230,16 @@ UI_CUSTOM_FAST static void fb_glass_backdrop(uint16_t *fb, const ui_custom_theme
     }
 }
 
+/* one pixel of a panel: the tint, then the reflections of its row */
+__attribute__((noinline)) static uint16_t glass_px(uint16_t c, uint16_t tint, int alpha, int sheen, int bounce, int rim)
+{
+    const uint16_t white = UI_RGB565(0xFF, 0xFF, 0xFF);
+    c = mix565(c, tint, alpha);
+    if (sheen) c = mix565(c, white, sheen);
+    if (bounce) c = mix565(c, white, bounce);
+    return rim ? mix565(c, white, rim) : c;
+}
+
 /* Frosted translucent Liquid Glass capsule: 4x4 AA corners, floating drop shadow, specular sheen & optical rim */
 UI_CUSTOM_LOOP
 __attribute__((noinline)) void fb_glass_panel(uint16_t *fb, int x, int y, int w, int h, int r,
@@ -1243,6 +1253,10 @@ __attribute__((noinline)) void fb_glass_panel(uint16_t *fb, int x, int y, int w,
     FB_GATE(y, h + 1, mix(mix_xy(mix(mix_box(16u, x, y, w, h, tint), (uint32_t)r), alpha, bright_rim | focus_ring << 1), acc));
     int R = 8 * r, R2 = R * R;
     bool lens = focus_ring || alpha >= 190;                /* reflections only on what is selected or active */
+    uint16_t lr[32], lb[32], lg[64];                       /* glass_px over every value of a channel, for a whole row */
+    const uint16_t *LR = lr, *LG = lg, *LB = lb;
+    __asm volatile("" : "+r"(LR), "+r"(LG), "+r"(LB));     /* (three pointers kept, not worked out for every pixel) */
+    int made = -1;
 
     /* Subtle floating contact shadow below capsule */
     if (h >= 20 && y + h < UI_CUSTOM_H && ROW_ON(y + h)) {
@@ -1297,30 +1311,38 @@ __attribute__((noinline)) void fb_glass_panel(uint16_t *fb, int x, int y, int w,
         if (x0 < 0) x0 = 0;
         if (x1 > UI_CUSTOM_W) x1 = UI_CUSTOM_W;
         uint16_t *row = fb + Y * UI_CUSTOM_W;
-        bool plain = cy < 0 && i > 0 && i < h - 1 && !sheen && !bot_bounce && !(focus_ring && (i == 1 || i == h - 2));
+        /* m0..m1: between the rims and corners every pixel of a row is made the same way */
+        int side = cy >= 0 ? r : 0, m0 = x + side > x0 + 1 ? x + side : x0 + 1, m1 = x + w - side < x1 - 1 ? x + w - side : x1 - 1;
+        bool ring = focus_ring && (i <= 1 || i >= h - 2);
+        int rim = !bright_rim ? 0 : i == 0 ? (lens ? 140 : 72) : i == h - 1 ? 26 : 0;
+        int look = sheen | bot_bounce << 8 | rim << 16;
         for (int px = x0; px < x1; px++) {
-            if (plain && px > x0)                          /* (most of it: the tint only, between the two rims) */
-                for (; px < x1 - 1; px++) row[px] = mix565(row[px], tint, alpha);
-            uint16_t p = mix565(row[px], tint, alpha);
-            if (sheen > 0) p = mix565(p, white, sheen);
-            if (bot_bounce > 0) p = mix565(p, white, bot_bounce);
-            bool on_top = (i == 0);
-            bool on_bot = (i == h - 1);
-            bool on_side = (px == x0 || px == x1 - 1) && (cy < 0);
-            if (cy >= 0 && !on_top && !on_bot) {           /* (the rim goes round the corner) */
-                int k = px - x < x + w - 1 - px ? px - x : x + w - 1 - px;
+            bool mid = px >= m0 && px < m1;
+            if (mid && ring) { for (; px < m1; px++) row[px] = acc; px--; continue; }
+            if (mid && (!look || m1 - px >= 64)) {         /* (a short row: not worth the tables) */
+                if (made != look) {
+                    made = look;
+                    for (int k = 0; k < 64; k++) {
+                        uint16_t v = glass_px((uint16_t)(k << 11 | k << 5 | (k & 31)), tint, alpha, sheen, bot_bounce, rim);
+                        lr[k & 31] = v & 0xF800u; lg[k] = v & 0x07E0u; lb[k & 31] = v & 31u;
+                    }
+                    __asm volatile("" ::: "memory");
+                }
+                for (uint16_t *q = row + px, *e = row + m1; q < e; q++) {
+                    uint32_t c = *q;
+                    *q = (uint16_t)(LR[c >> 11] | LG[(c >> 5) & 63] | LB[c & 31]);
+                }
+                px = m1 - 1;
+                continue;
+            }
+            int k = px - x < x + w - 1 - px ? px - x : x + w - 1 - px, light = rim;
+            bool on_side = !mid && (px == x0 || px == x1 - 1) && cy < 0;
+            if (!mid && cy >= 0 && i > 0 && i < h - 1) {   /* (the rim goes round the corner) */
                 int dx = R - 8 * k - 4, dy = R - 8 * cy - 4, in = R - (focus_ring ? 14 : 8);
                 on_side = k < r && in > 0 && dx * dx + dy * dy >= in * in;
             }
-            if (focus_ring && (on_top || on_bot || on_side || i == 1 || i == h - 2))
-                p = acc;
-            else if (bright_rim && on_top)
-                p = mix565(p, white, lens ? 140 : 72);
-            else if (bright_rim && on_bot)
-                p = mix565(p, white, 26);
-            else if (bright_rim && on_side)
-                p = mix565(p, white, 40);
-            row[px] = p;
+            if (!rim && on_side && bright_rim) light = 40;
+            row[px] = ring || (focus_ring && on_side) ? acc : glass_px(row[px], tint, alpha, sheen, bot_bounce, light);
         }
     }
 }

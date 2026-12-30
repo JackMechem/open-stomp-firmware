@@ -59,13 +59,16 @@ int modfx_process(struct modfx *m, float *x, float *y, int n, int on, const floa
 
 /* time limits, in modfx_tick calls (6 kHz on the pedal: 6 = 1 ms) */
 extern uint32_t modfx_limit_process, modfx_limit_start;
+/* Only the ticks that find the module or shell itself running count (build 187), not the DSP's in between. Called from the
+ * main loop, it ends after this many of any kind too. */
+extern uint32_t modfx_limit_all;
 
 /* A guest: other code than an effect, in the same sandbox: a shell (shell.h). Runs entry(arg) from the main loop,
  * unprivileged, on the stack below stack_top, with `region` (an MPU region set up for it: privileged only between calls)
  * as the only memory it can write: the effects' is closed to it meanwhile. The DSP may interrupt it and run effects:
  * for them it is the other way round, so neither can read or spoil the other's memory. limit: in ticks; those that find
- * an effect running don't count. Returns MODFX_OK, MODFX_FAULT or MODFX_TIME, and how it ended. */
-struct modfx_end { uint32_t pc, cfsr, addr, ticks; };
+ * the DSP running don't count. Returns MODFX_OK, MODFX_FAULT or MODFX_TIME, and how it ended. */
+struct modfx_end { uint32_t pc, cfsr, addr, ticks, all; };
 int modfx_guest(uint32_t entry, void *arg, uint32_t stack_top, int region, uint32_t limit, struct modfx_end *end);
 
 /* The relocations of a file's code and data (as sdk/os/osfx_abi.h's): checked, then applied to a copy of one segment */

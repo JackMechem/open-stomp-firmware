@@ -9,8 +9,7 @@
 #define MPU_RBAR   REG32(0xE000ED9Cu)
 #define MPU_RASR   REG32(0xE000EDA0u)
 
-uint32_t shell_limit_start = 3000, shell_limit_draw = 1800;   /* 0.5 s, 0.3 s: below the hang watch's 2 s, above anything
-                                                                  a screen takes at 80 % DSP */
+uint32_t shell_limit_start = 3000, shell_limit_draw = 1800;   /* 0.5 s, 0.3 s of its own time, and modfx_limit_all */
 #define TEXSCB_WB 0x0Bu                                    /* write-back, read and write allocate: mem.c's MEM_WB */
 
 /* region r off, then as given (interrupts off) */
@@ -91,7 +90,7 @@ int shell_load(struct shell *s, const uint8_t *f, uint32_t size, uint32_t code_a
     uint32_t o;
     s->state = SHELL_EMPTY;
     s->why = MODFX_OK;
-    s->end = (struct modfx_end){0, 0, 0, 0};
+    s->end = (struct modfx_end){0};
     int e = check(f, size, &h, &o);
     if (e) return e;
     const uint8_t *code = f + o, *data = code + h.code_size, *rel = data + h.data_size;
