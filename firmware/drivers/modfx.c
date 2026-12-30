@@ -166,6 +166,8 @@ void modfx_tick(uint32_t *frame, uint32_t exc_return)
     send_home(frame);
 }
 
+struct modfx_lost modfx_lost;
+
 uint32_t modfx_fault(uint32_t *frame, uint32_t exc_return)
 {
     struct ctx *c = modfx_cur;
@@ -183,6 +185,15 @@ uint32_t modfx_fault(uint32_t *frame, uint32_t exc_return)
         return exc_return;
     }
     if (!c || (exc_return & 0xCu) != 0xCu) return 0;          /* not a module's (privileged code, or no call) */
+    if (cfsr == 0x400u && modfx_lost.n < modfx_lost.most) {
+        /* IMPRECISERR alone: a write the bus refused some time ago, maybe an interrupt's. It can't be done again; the call goes on */
+        uint32_t i = modfx_lost.n++ % 4u;
+        modfx_lost.pc[i] = frame[6];
+        modfx_lost.semc |= REG32(0x402F003Cu);
+        SCB_CFSR = cfsr;
+        SCB_HFSR = SCB_HFSR;
+        return exc_return;
+    }
     c->why = MODFX_FAULT;
     c->cfsr = cfsr;
     c->addr = (cfsr & 0x80u) ? SCB_MMFAR : (cfsr & 0x8000u) ? SCB_BFAR : 0;

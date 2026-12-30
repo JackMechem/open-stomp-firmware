@@ -304,6 +304,7 @@ UI_COLD static void command(const char *c)
         o = put(o, "ok loopload "); o = fmt_u(o, loop_load_len);
         goto done;
     }
+    { static const char ITCM_RO w[] = "doom"; if ((r = word(c, w))) { while (*r == ' ') r++; o = doom_usb(o, r); goto done; } }
     if ((r = word(c, "loopwrite"))) {                     /* build 140: loopwrite <sample> <bytes> <crc32>, then the bytes */
         float fo = -1, fl = 0;
         uint32_t crc = 0;
@@ -314,7 +315,7 @@ UI_COLD static void command(const char *c)
         while (*q == ' ') q++;
         for (; *q >= '0' && *q <= '9'; q++) crc = crc * 10u + (uint32_t)(*q - '0');
         uint32_t at = (uint32_t)fo, len = (uint32_t)fl;
-        if (out_ble || !loop_load_len || fo < 0 || !len || len & 1u || len > UPLOAD_MAX || at > loop_load_len
+        if (out_ble || !loop_load_len || fo < 0 || !len || len & 1u || len > sizeof rx_buf || at > loop_load_len
             || len / 2u > loop_load_len - at) { o = put(o, "err loopwrite <sample> <bytes> <crc32> (after loopload)"); goto done; }
         up.active = 1; up.ble = 0; up.len = len; up.got = 0; up.crc = crc; up.last_ms = 0; up.dw = 0; up.fx = 0;
         up.lw = at + 1u;

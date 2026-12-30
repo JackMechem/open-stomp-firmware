@@ -13,7 +13,7 @@ uint32_t shell_limit_start = 3000, shell_limit_draw = 1800;   /* 0.5 s, 0.3 s of
 #define TEXSCB_WB 0x0Bu                                    /* write-back, read and write allocate: mem.c's MEM_WB */
 
 /* region r off, then as given (interrupts off) */
-static void region(uint32_t r, uint32_t base, int log2, uint32_t srd, uint32_t ap, uint32_t xn, uint32_t texscb)
+void shell_region(uint32_t r, uint32_t base, int log2, uint32_t srd, uint32_t ap, uint32_t xn, uint32_t texscb)
 {
     MPU_RNR = r;
     MPU_RASR = 0;
@@ -26,7 +26,7 @@ void shell_window(uint32_t base, int log2, uint32_t texscb)
     uint32_t pm = irq_save();
     dcache_clean_inval_all();                              /* (nothing stays cached under another type) */
     __asm volatile("dsb\n isb");
-    region(SHELL_REG_CODE, base & ~((1u << log2) - 1u), log2, 0u, 2u, 0u, texscb);   /* AP 010: the firmware writes, everyone reads */
+    shell_region(SHELL_REG_CODE, base & ~((1u << log2) - 1u), log2, 0u, 2u, 0u, texscb);   /* AP 010: the firmware writes, everyone reads */
     __asm volatile("dsb\n isb");
     irq_restore(pm);
     icache_inval();
@@ -44,10 +44,10 @@ int shell_init(void)
     /* The looper's memory (.looper; main.c perf_apply) had regions 12, 13 and 14: 0x80400000 up to 0x82000000. One does the
      * same: 32 MB at 0x80000000 without its first eighth. (Until the next line the same addresses are uncached, and
      * nothing uses them: interrupts are off.) */
-    region(12, 0x80000000u, 25, 0x01u, 1u, 1u, TEXSCB_WB);
+    shell_region(12, 0x80000000u, 25, 0x01u, 1u, 1u, TEXSCB_WB);
 #endif
-    region(SHELL_REG_RAM, SHELL_BASE - 0x80000u, 21, 0xE3u, 1u, 1u, TEXSCB_WB);
-    region(SHELL_REG_CODE, SHELL_CODE, 17, 0u, 2u, 0u, TEXSCB_WB);
+    shell_region(SHELL_REG_RAM, SHELL_BASE - 0x80000u, 21, 0xE3u, 1u, 1u, TEXSCB_WB);
+    shell_region(SHELL_REG_CODE, SHELL_CODE, 17, 0u, 2u, 0u, TEXSCB_WB);
     __asm volatile("dsb\n isb");
     irq_restore(pm);
     icache_inval();

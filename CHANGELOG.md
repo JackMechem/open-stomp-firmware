@@ -10,7 +10,7 @@ New features come out first in betas: pre-releases like `1.1.0-beta.1`, for tryi
 
 ## [1.2.2] - in beta
 
-Not a stable release yet: these changes are in 1.2.2-beta.6 (build 187). The earlier betas have some of them: see
+Not a stable release yet: these changes are in 1.2.2-beta.7 (build 190). The earlier betas have some of them: see
 **Betas** below.
 
 ### Added
@@ -48,6 +48,9 @@ Not a stable release yet: these changes are in 1.2.2-beta.6 (build 187). The ear
   settings follow below the row. A shell runs closed in: if it fails, the original interface comes up with a message and the
   sound goes on. Open Stomp Manager installs and removes them, **Experimental** too. The edit knob held at power-on starts the original interface. See [Shells](https://open-stomp.dev/firmware/shells). To write a shell: the
   [shell SDK](https://open-stomp.dev/firmware/shell-sdk). The SDK is a draft: a shell made now may have to be built again for 1.2.2.
+- **Doom** (build 190): play it on the pedal's screen, with the footswitches and the edit knob. Open Stomp Manager sends it to the pedal's memory
+  (Pedal Settings > Doom, USB), and it is gone when you quit or switch the pedal off. You need your own game file, such as the free shareware
+  `doom1.wad`. See [Doom](https://open-stomp.dev/firmware/doom).
 - **DSP on Blocks** (Settings > DSP and Overloads, on; build 185): each block shows how much of the processor it takes, on
   its tile and its page. See [DSP load](https://open-stomp.dev/firmware/dsp-load).
 - **Two Native Amps at once**, by [sung-woo-lee](https://github.com/sung-woo-lee): two NAM models (A2-Lite, as Open
@@ -96,6 +99,8 @@ Not a stable release yet: these changes are in 1.2.2-beta.6 (build 187). The ear
 - **A shell could stop by itself with a heavy preset**: its time limit also counted the time the sound takes. Only its own
   time counts now; one that hangs is still stopped. (build 187)
 - **The Glass style is faster**: it takes about a third to half less work to draw, and looks the same. (build 187)
+- **Loading a WAV file into the looper** failed for loops longer than about a third of a second: the pedal refused the size of the pieces the
+  Manager sends. It takes them now (build 190). Open Stomp Manager 0.13.2-beta.5 also sends smaller ones, which work with older firmware.
 - **An effect that didn't come on** ([#94](https://github.com/JackMechem/open-stomp-firmware/issues/94)):
   - An effect that had stopped (it took too long, for example) stayed silent until you picked another type. Switching its
     block off and on now starts it again.
@@ -111,6 +116,8 @@ Not a stable release yet: these changes are in 1.2.2-beta.6 (build 187). The ear
 
 ### Betas
 
+- **1.2.2-beta.7** (build 190): Doom, sent from Open Stomp Manager, and loading loops from WAV files works again. Use it with Open Stomp Manager
+  0.13.2-beta.5.
 - **1.2.2-beta.6** (build 187): a pedal that crashed no longer gets stuck on the crash screen, a shell no longer stops by
   itself with a heavy preset, and the Glass style draws faster. Use it with Open Stomp Manager 0.13.2-beta.4.
 - **1.2.2-beta.5** (build 185): shells, with an SDK to write your own (a draft); the second interface is now the shell

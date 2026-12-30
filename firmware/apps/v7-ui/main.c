@@ -3551,6 +3551,7 @@ static char *crashlog_usb(char *o, const char *q);         /* crash.h */
 #ifdef SHELL_TEST
 #include "shelltest.h"
 #endif
+#include "doom.h"                                          /* the Manager's Doom (firmware/doom) */
 #include "commands.h"                                      /* the USB / Bluetooth commands */
 
 
@@ -4339,6 +4340,7 @@ int main(void)
         ms += d; t_prev += d * CYCLES_PER_MS;
         main_ms = ms;
         link_poll(ms);                                     /* an upload's bytes, else a command line; MIDI in */
+        if (doom_go) doom_run();                           /* (doom.h: ends with a restart) */
 
         uint32_t t_ui = DWT_CYCCNT, ui_cyc = 0;
         if (ms - last_in >= 10) { last_in = ms; inputs_poll(ms); }   /* inputs, 100 Hz */

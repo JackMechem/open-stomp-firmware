@@ -68,6 +68,10 @@ extern uint32_t modfx_limit_all;
  * as the only memory it can write: the effects' is closed to it meanwhile. The DSP may interrupt it and run effects:
  * for them it is the other way round, so neither can read or spoil the other's memory. limit: in ticks; those that find
  * the DSP running don't count. Returns MODFX_OK, MODFX_FAULT or MODFX_TIME, and how it ended. */
+/* bus errors that came too late to say whose write it was: a call goes on after them while n < most (0: it ends); where it was
+ * then (the last four), and the memory controller's status (SEMC INTR: 4 a command's error, 8 the bus's) */
+struct modfx_lost { uint32_t n, most, pc[4], semc; };
+extern struct modfx_lost modfx_lost;
 struct modfx_end { uint32_t pc, cfsr, addr, ticks, all; };
 int modfx_guest(uint32_t entry, void *arg, uint32_t stack_top, int region, uint32_t limit, struct modfx_end *end);
 
