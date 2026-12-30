@@ -112,6 +112,10 @@ class Link:
         os.write(self.fd, (text + "\n").encode())
         return self.read(seconds, until)
 
+    def write(self, data):
+        for i in range(0, len(data), 512):
+            os.write(self.fd, data[i:i + 512])
+
     def poll(self, seconds=0.3):
         self.read(seconds)
         return self.status

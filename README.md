@@ -167,8 +167,9 @@ preview renders UI states to images: `firmware/harness/ui_preview`.
 | `firmware/ui/` | Screen UI and tuner screen |
 | `firmware/drivers/` | Hardware: audio codec / SAI, LCD, flash, buttons, power, Bluetooth |
 | `firmware/usb/` | USB device (TinyUSB): serial console, audio, MIDI |
+| `firmware/doom/` | Doom, sent to the pedal's memory by Open Stomp Manager |
 | `firmware/harness/` | Desktop builds of the DSP and UI, checks and the screen preview |
-| `firmware/third_party/` | CMSIS-DSP, CMSIS-Core, TinyUSB, DaisySP, font licences |
+| `firmware/third_party/` | CMSIS-DSP, CMSIS-Core, TinyUSB, DaisySP, doomgeneric, font licences |
 | `flasher/` | The safety-checked flasher (Rust), used by Open Stomp Manager |
 | `tests/` | Emulator and safety tests (`run_all.sh`) |
 | `tools/` | `stompflash.py` (flasher + safety check), `mkupdate.py` (update files), `oslink.py` (USB console), `nam2os.py` / `ir2os.py` (models / IRs), `fwread/` (flash backup) |
@@ -206,7 +207,7 @@ sections 15 and 16.
 `flasher/` (the safety-checked flasher, also used by Open Stomp Manager) is licensed under **MIT or Apache-2.0**, at
 your option, like the Manager and open-stomp-lib (`flasher/LICENSE-MIT`, `flasher/LICENSE-APACHE`).
 
-Third-party code keeps its own licence: CMSIS-DSP and CMSIS-Core (Apache-2.0), TinyUSB and DaisySP (MIT). The screen
+Third-party code keeps its own licence: CMSIS-DSP and CMSIS-Core (Apache-2.0), TinyUSB and DaisySP (MIT), doomgeneric (GPL-2.0-or-later). The screen
 fonts are Barlow (SIL Open Font License 1.1) and DejaVu Sans Mono (Bitstream Vera licence). See
 `firmware/third_party/README.md`.
 

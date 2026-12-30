@@ -43,6 +43,8 @@ struct shell {
 /* limits, in ticks (6 a ms): START, DRAW and LAYOUT */
 extern uint32_t shell_limit_start, shell_limit_draw;
 
+/* MPU region r: 2^log2 bytes at base, without the eighths in srd; AP, XN and TEX S C B as RASR has them. Interrupts off. */
+void shell_region(uint32_t r, uint32_t base, int log2, uint32_t srd, uint32_t ap, uint32_t xn, uint32_t texscb);
 int shell_init(void);                                      /* the MPU regions, once: 0 or -1 */
 
 /* Check the file and place it: its code at `code` (0: copied to SHELL_CODE; else it runs there, which must be where
