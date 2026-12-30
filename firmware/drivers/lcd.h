@@ -34,7 +34,7 @@ extern struct lcd_font lcd_fonts[FONTS];
 #define font_body  (lcd_fonts[FONT_BODY])
 #define font_small (lcd_fonts[FONT_SMALL])
 #define font_tiny  (lcd_fonts[FONT_TINY])                  /* the New Interface's scales and marks */
-extern const uint8_t font5x7[95][5];                       /* the pixel letters: columns, bit 0 the top, bit 7 below the line */
+extern struct lcd_font font_sets[2][FONTS];                /* the smooth ones, the pixel ones (once font_ready) */
 extern uint8_t font_pixel;                                 /* the pixel letters are in use */
 void font_use(int pixel);                                  /* -1: at the start (the smooth ones, nothing unpacked) */
 #else

@@ -52,12 +52,14 @@ The maintainer tests each release on one unit of each; users run it on theirs, a
 7. [Tuner, Looper and Drums](tuner-looper-drums.md)
 8. [MIDI, Bluetooth and USB audio](midi-bluetooth-usb.md)
 9. [Settings](settings.md): every setting, and the switches back to the old way
-   - [The New Interface](new-interface.md): other screens, in five styles
+   - [The Experimental shell](new-interface.md): other screens, in five styles
+   - [Shells](shells.md): choose what draws the screens, install others
 10. [DSP load and overloads](dsp-load.md)
 11. [Your own amp models and IRs](amp-models-and-irs.md)
 12. [Effect modules](effect-modules.md): installing effects anyone can write, deleting and putting back the built-in ones
 13. [FAQ and Troubleshooting](faq.md): no sound, a pedal the computer doesn't find, versions, resets, error screens
 14. [Writing effects](https://open-stomp.dev/firmware/sdk): the effect SDK, for programmers
+15. [Writing shells](https://open-stomp.dev/firmware/shell-sdk): the shell SDK, for programmers (a draft)
 
 The pictures of the screen are drawn by the firmware's own screen code (`tools/guide_screens.py`), so they match the
 current release. The presets, models and IRs in them are examples.

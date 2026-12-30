@@ -214,7 +214,7 @@ __attribute__((noipa)) static uint32_t fsm_sum(void)       /* (noipa: tests; the
 }
 /* USB (build 120): fsmap -> "fsmap l=<key>,<1st>,<2nd> r=-" (- : none) | fsmap set l|r <key> <1st> <2nd> | fsmap clear
  * l|r: the loaded preset's Per Preset footswitches (an edit of it, as on the pedal) */
-static char *fsm_usb(char *o, const char *a)
+UI_COLD static char *fsm_usb(char *o, const char *a)
 {
     char tk[5][20];
     int nt = 0;

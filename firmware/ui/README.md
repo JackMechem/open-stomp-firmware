@@ -1,8 +1,16 @@
 # Custom UI
 
-The firmware has both UIs (`CUSTOM_HOME=0` builds it with the original one only). The pedal starts in the original one. **Settings → Appearance → Use New Interface** switches to the new one and back; **Style** (AEON, LOFI, BRUTAL, SOFT or GLASS) and **Colours** are its look. Settings has the same pages in both, in the new look's colours.
+The firmware has both UIs (`CUSTOM_HOME=0` builds it with the original one only). The pedal starts in the original one. **Settings → Appearance → Shell** chooses: Original, New Interface, or an installed shell; the chosen one's settings follow (the New Interface's: Style, Colours, Font). Settings has the same pages in all of them, in the shell's colours.
 
-In the code, `UI_NEW` (`ui.h`) says which UI is on; it is 0 in a build without the option. `new_view()` (`ui.c`) says whether the new renderer draws the current screen.
+In the code, `UI_NEW` (`ui.h`) says that a shell is on; it is 0 in a build without the option. `new_view()` (`ui.c`) says whether the shell draws the current screen: a screen it doesn't list or declines is drawn as in the original interface.
+
+| File | What |
+|---|---|
+| `ui_desc.inc` (part of `ui.c`) | The screen now, as a flat description (`struct oss_desc`, [`osshell_abi.h`](../sdk/shell/osshell_abi.h)): the one loadable shells get. Says nothing about how it is drawn |
+| `ui_shell.c` | Between `ui.c` and the shell: keeps the description, the fonts and the settings; asks for a picture when something changed and sends the changed lines. The shell is a loaded file (`drivers/shell.h`), or, in the browser's and desktop's builds and with `NEWUI_BUILTIN=1`, the New Interface called as a function |
+| `ui_home_custom.c`, `ui_custom_screens.c` | The New Interface's drawing: from the description and its settings (`ui_new_set.h`) and nothing else of the firmware. `make` links them alone (`newui.elf`), so it fails otherwise |
+| `ui_new_file.h` | The New Interface's file header: its name, id, settings and their choices. `tools/uinew.py` makes the `.osshell` file and packs it into the resource area |
+| `../apps/v7-ui/shells.h` | Which shell is chosen, its settings, starting it, what happens when it fails |
 
 ## Firmware
 
@@ -14,7 +22,7 @@ nix develop -c make build/v7-ui.bin
 nix develop -c python3 -I ../tools/mkupdate.py solo build/v7-ui.bin -o build/open-stomp.bin
 ```
 
-This build compresses the fonts: `make` runs [`tools/fontpack.py`](../../tools/fontpack.py) on `drivers/font_data.h`, and the pedal unpacks them into SDRAM before the first text. Text looks the same. The pixel letters are made there too, from one 475-byte table. About 5 KB of the resource area and 5 KB of ITCM are left. `UI_BOTH` marks code that only this build moves to flash.
+This build compresses the fonts: `make` runs [`tools/fontpack.py`](../../tools/fontpack.py) on `drivers/font_data.h`, and the pedal unpacks them into SDRAM before the first text. Text looks the same. The pixel letters are made there too, from one 475-byte table. The resource area is nearly full (`arm-none-eabi-size -A build/v7-ui.elf`: `.res`, of 262,144 bytes). `UI_BOTH` marks code that only this build moves to flash.
 
 Give a `CUSTOM_HOME=0` build its own directory (`OUT=build-original`), so make keeps the two builds' objects apart.
 

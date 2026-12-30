@@ -83,6 +83,7 @@ doesn't fit, look for data that can move to the resource area, or code that can 
 | `0x60180000..0x60190000` | The update loader's staged copy: never written | |
 | `0x60200000..0x60690000` | NAM and IR slots 11 to 100, presets 21 to 100 | `drivers/slots.h`, `drivers/presets.h` |
 | `0x60700000..0x60900000` | Installed effect modules (63 places of 32 KB) | `drivers/fxstore.h` |
+| `0x60900000..0x60A80000` | Installed shells: 12 places of 128 KB, the first for their settings, 11 for at most 10 shells | `drivers/shellstore.h` |
 | `0x60EE0000..0x61000000` | NAM and IR slots 1 to 10, the last-used log, settings (two images: `0x60F59000`, then `0x60F5B000` for what doesn't fit), the crash log (`0x60F5A000`: up to 16 records of 256 bytes), each NAM model's Normalize (`0x60F5C000`, build 163), presets 1 to 20 | `drivers/slots.h`, `drivers/presets.h`, `apps/v7-ui/levels.h` |
 
 `drivers/flash.h` lists the only ranges the firmware may erase or program. Presets and settings are stored as
@@ -159,6 +160,8 @@ harness.
 | `presets.c`, `slots.c` | Presets and settings images; NAM and IR slots |
 | `fxstore.c` | Installed modules, and the registry of every module the pedal knows |
 | `fxmods.c` | The pedal's host for effect engines: loads modules into the code pool and module RAM |
+| `shellstore.c`, `shell_file.c` | Installed shells: the store, and checking a shell's file |
+| `shell.c` | The shell loader and sandbox, and its calls |
 | `modfx.c` | The module loader and sandbox (MPU, unprivileged calls, time limits) |
 | `ble.c` | The Bluetooth module |
 | `power.c`, `adc.c`, `mem.c` | Battery and charging, the knobs' ADC, SDRAM memory types and cache |

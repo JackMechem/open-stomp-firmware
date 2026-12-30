@@ -211,7 +211,8 @@ int flash_writable(uint32_t off, uint32_t len)
 {
     return (off >= FLASH_WRITABLE_LO && off < FLASH_WRITABLE_HI && len <= FLASH_WRITABLE_HI - off) ||
            (off >= FLASH_WRITABLE2_LO && off < FLASH_WRITABLE2_HI && len <= FLASH_WRITABLE2_HI - off) ||
-           (off >= FLASH_WRITABLE3_LO && off < FLASH_WRITABLE3_HI && len <= FLASH_WRITABLE3_HI - off);
+           (off >= FLASH_WRITABLE3_LO && off < FLASH_WRITABLE3_HI && len <= FLASH_WRITABLE3_HI - off) ||
+           (off >= FLASH_WRITABLE4_LO && off < FLASH_WRITABLE4_HI && len <= FLASH_WRITABLE4_HI - off);
 }
 
 /* The only path to erase/program. Checks the range first, every time. */

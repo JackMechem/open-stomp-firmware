@@ -139,13 +139,14 @@ void app_fault_report(const uint32_t *frame, uint32_t exc)
  * so the main loop's overload protection can switch the heaviest block off. A hang's record keeps that share. */
 #define HANG_TICKS   12000u                                /* 2 s */
 #define STARVE_TICKS  3000u                                /* 0.5 s */
+extern volatile uint32_t shell_beat;                       /* (drivers/shell.h: a shell's call ended) */
 static void hang_watch(const uint32_t *frame, uint32_t exc_return)
 {
-    static uint32_t last, lastb, lastf, n, fired, busy0, t0, dsp10;
+    static uint32_t last, lastb, lastf, lasts, n, fired, busy0, t0, dsp10;
     modfx_tick((uint32_t *)frame, exc_return);
-    if (main_beat != last || ble_beat != lastb || flash_beat != lastf) {   /* (v51b: text draining to Bluetooth isn't
+    if (main_beat != last || ble_beat != lastb || flash_beat != lastf || shell_beat != lasts) {   /* (v51b: text draining to Bluetooth isn't
                                                               a hang; v69: nor long flash work, e.g. flashcrc of 1 MB) */
-        last = main_beat; lastb = ble_beat; lastf = flash_beat; n = 0;
+        last = main_beat; lastb = ble_beat; lastf = flash_beat; lasts = shell_beat; n = 0;
         busy0 = audio_busy_cycles(); t0 = DWT_CYCCNT;
         return;
     }

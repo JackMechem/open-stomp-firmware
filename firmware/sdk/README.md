@@ -4,7 +4,7 @@ A small C++ library for writing pedal effects: one struct per effect, knobs as m
 DSP. Header-only, no heap, no libm. The same source builds into a module file (`.osfx`) that the pedal loads, into
 the desktop tool (`tools/osfx.py`) and into the firmware's test harness (status below). Installing a module on the
 pedal, with Open Stomp Manager: [Effect modules](https://open-stomp.dev/firmware/effect-modules) (firmware 1.1.0 or
-newer).
+newer). Screens instead of sound: [the shell SDK](shell/README.md) (a draft).
 
 ```cpp
 #include "os/osfx.h"

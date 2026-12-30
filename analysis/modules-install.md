@@ -54,6 +54,8 @@ limiter (linked) run on both sides.
 kind: 1 OD/FX, 5 Mod, 6 Delay, 7 Reverb (`dsp/fx_engine.h` K_*). unit: `"", %, dB, Hz, ms, cents, semitones, ratio,
 list` as 0..8. taper: 0 linear, 1 log.
 
+Shells (`shput`, `shlist`, `shinfo`, `shdel`) follow the same protocol: `analysis/ui-shells.md`.
+
 ## Presets and knobs
 
 - A block's type key (`od_type`, `mod_type`, `delay_type`, `rev_type`, `drive2_type`, ...) holds the factory index or

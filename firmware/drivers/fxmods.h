@@ -33,6 +33,7 @@ struct fxmods_info {
 void fxmods_slot(int slot, struct fxmods_info *o);
 const char *fxmods_why(int why);
 uint32_t fxmods_code_free(void), fxmods_code_size(void);
+uint8_t *fxmods_code_spare(uint32_t len);                  /* room in the code pool nothing has now (until the next fxmods_poll) */
 uint32_t fxmods_ram_free(void);                            /* of FXMODS_RAM_SIZE */
 extern volatile uint32_t fxmods_fails;                     /* counts failures (the UI shows the newest) */
 extern volatile float fxmods_bpm;                          /* v77: the tempo the modules get (beats per minute) */

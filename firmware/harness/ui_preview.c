@@ -10,7 +10,7 @@
 #include "font8x16.h"
 #include "drums.h"
 #ifdef OPENSTOMP_CUSTOM_HOME
-#include "ui_home_custom.h"
+#include "ui_shell.h"
 #endif
 
 static uint16_t fb[LCD_H][LCD_W];
@@ -64,6 +64,13 @@ void ui_custom_check_failed(int x, int y)
 #endif
 
 #ifdef OPENSTOMP_CUSTOM_HOME
+static void new_style(int id)                              /* the New Interface's style, by enum ui_custom_style_id */
+{
+    static const uint8_t ids[UI_CSTYLE_ROWS] = UI_CSTYLE_OF_ROW;
+    int r = UI_CSTYLE_ROWS - 1;
+    while (r && ids[r] != id) r--;
+    ui_shell_set(UI_NSET_STYLE, r);
+}
 static uint32_t png_crc32(const uint8_t *p, size_t n)
 {
     uint32_t c = 0xFFFFFFFFu;
@@ -373,7 +380,16 @@ static const char *kr(int r) { return r ? 0 : ""; }      /* v62: the menu's rows
 static const struct ui_param krows[] = {{"Settings", 0, 0, 0, 0, UI_ACTION, 0, kr},
     {"Global EQ", 0, 0, 0, 0, UI_ACTION, 0, kr}, {"Tuner", 0, 0, 0, 0, UI_ACTION, 0, kr},
     {"Looper", 0, 0, 0, 0, UI_ACTION, 0, kr}, {"Drums", 0, 0, 0, 0, UI_ACTION, 0, kr}};
-static const struct ui_group kmenu[] = {{"Menu", krows, 5, 0}};
+static const struct ui_group kmenu0[] = {{"Menu", krows, 5, 0}};
+#ifdef OPENSTOMP_CUSTOM_HOME
+#define KM(n) {n, 0, 0, 0, 0, UI_ACTION, 0, kr}
+static const struct ui_param krows1[] = {KM("Settings"), KM("Tuner"), KM("Looper"), KM("Drums"), KM("Compare With Saved"),
+    KM("Save Preset"), KM("Preset"), KM("Home Screen"), KM("Chain"), KM("Mixer"), KM("Global EQ")};   /* (main.c g_menu_new) */
+static const struct ui_group kmenu1[] = {{"Menu", krows1, 11, 0}};
+#define kmenu (UI_NEW ? kmenu1 : kmenu0)
+#else
+#define kmenu kmenu0
+#endif
 int main(int argc, char **argv)
 {
     const char *dir = argc > 1 ? argv[1] : ".";
@@ -384,8 +400,8 @@ int main(int argc, char **argv)
     od_type = 8; amp_model = 9;
     if (getenv("UI_DIALS") || getenv("UI_NAMES") || getenv("UI_METERS")) prefs();
 #ifdef OPENSTOMP_CUSTOM_HOME                               /* UI_STYLE=n: all of it in the new UI, style n (else: the original UI) */
-    if (getenv("UI_FONT")) ui_custom_set_font(atoi(getenv("UI_FONT")));   /* 1 pixel, 2 smooth (else: the style's) */
-    if (getenv("UI_STYLE")) { ui_custom_force_style(atoi(getenv("UI_STYLE"))); ui_set_new(1); }
+    if (getenv("UI_FONT")) ui_shell_set(UI_NSET_FONT, atoi(getenv("UI_FONT")));   /* 1 pixel, 2 smooth (else: the style's) */
+    if (getenv("UI_STYLE")) { new_style(atoi(getenv("UI_STYLE"))); ui_set_new(1); }
 #endif
     p_load(3); drive_on = 0; ui_input(0, 0, 0);                            shot(dir, "01-home");
     ui_input(1, 0, 0); ui_input(1, 0, 0);                                  shot(dir, "02-home-od-selected");
@@ -728,8 +744,7 @@ int main(int argc, char **argv)
         ui_set_new(1);
         for (int m = 0; m < 3; m++) {
             char nm[48];
-            ui_custom_force_theme(modes[m].idx); ui_set_theme(&ui_themes[0]);
-            ui_custom_force_style(modes[m].style);
+            ui_shell_set(UI_NSET_COLOURS, 1 + modes[m].idx); new_style(modes[m].style); ui_set_theme(&ui_themes[0]);
             pperf = 1; pscene = 2; prefs(); ui_set_chain_mode(&fixed);
             ui_init(blocks, NBLOCKS); ui_set_presets(&ui_p); ui_set_chain(pos);
             ui_set_settings(groups, 8); ui_set_info(info);
@@ -760,8 +775,7 @@ int main(int argc, char **argv)
             snprintf(nm, sizeof nm, "%s-07-tuner", modes[m].pfx); shot(dir, nm);
             ui_suspend(0);
         }
-        ui_custom_force_theme(-1); ui_set_theme(&ui_themes[0]);
-        ui_custom_force_style(UI_CSTYLE_AEON);
+        ui_shell_set(UI_NSET_COLOURS, 0); new_style(UI_CSTYLE_AEON); ui_set_theme(&ui_themes[0]);
     }
 #endif
 #ifdef UI_CUSTOM_CHECK                                     /* a random walk through every style and theme */
@@ -771,7 +785,7 @@ int main(int argc, char **argv)
         for (int k = 0; k < 6000; k++) {
             rn = rn * 1664525u + 1013904223u;
             uint32_t a = rn >> 24, v = rn >> 12 & 0xFFFu;
-            if (k % 100 == 0) { ui_custom_force_style((int)(v % 6u)); ui_custom_set_font((int)(rn >> 11) % 3); ui_set_new((int)(rn >> 9 & 3u)); ui_custom_force_theme(k % 300 ? (int)(v % UI_CTHEME_COUNT) : -1); ui_set_theme(&ui_themes[v % UI_THEMES]); }
+            if (k % 100 == 0) { new_style((int)(v % 6u)); ui_shell_set(UI_NSET_FONT, (int)(rn >> 11) % 3); ui_set_new((int)(rn >> 9 & 3u)); ui_shell_set(UI_NSET_COLOURS, k % 300 ? 1 + (int)(v % UI_CTHEME_COUNT) : 0); ui_set_theme(&ui_themes[v % UI_THEMES]); }
             if (a < 130) ui_input((int)(v % 7u) - 3, 0, 0);
             else if (a < 175) ui_input(0, 1, 0);
             else if (a < 190) ui_input(0, 0, 1);

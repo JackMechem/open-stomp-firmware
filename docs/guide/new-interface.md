@@ -1,8 +1,9 @@
-# The New Interface
+# The Experimental Shell
 
-Other screens for Home, the blocks and the lists, in five styles. The rest of this guide shows the usual interface. Turn
-the new one on with **Settings > Appearance > Use New Interface**; the same switch goes back. Presets, sounds and settings
-are the same in both.
+Other screens for Home, the blocks and the lists, in five styles, by [psicojimi](https://github.com/psicojimi). It was called
+the New Interface before build 184. The rest of this guide shows the usual interface. Turn
+it on with **Settings > Appearance > Shell > Experimental**, and off with **Original**. Presets, sounds and
+settings are the same in both. To get the original one back at power-on, hold the edit knob: see [Shells](shells.md).
 
 ## Getting around
 
@@ -45,7 +46,7 @@ Without that, the preset you were on stays. Presets chosen over MIDI or USB load
 
 - **Style**: Aeon, Lofi, Brutal, Soft or Glass.
 - **Colours**: 10 dark and 10 light themes, or **Auto**: from **Theme**. Settings takes these colours too.
-- **Font**: **Pixel** or **Smooth** letters, for every screen of the New Interface and for Settings. **Auto**: the style's
+- **Font**: **Pixel** or **Smooth** letters, for every screen of this shell and for Settings. **Auto**: the style's
   own, Pixel in Aeon and Lofi, Smooth in Brutal, Soft and Glass. The small % inside the battery is always in pixel digits.
 
 Glass draws more than the others, so it reacts a little slower.

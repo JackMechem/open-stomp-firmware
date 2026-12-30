@@ -87,6 +87,7 @@ __attribute__((naked)) void SysTick_Handler(void)
 static struct modfx *volatile chain[2];
 static float knobs[2][8];
 static volatile uint32_t blocks, hash, rs;
+static volatile uint32_t hash_at, hash_then;                    /* (shells.h: the hash after that many blocks) */
 static float noise(void) { rs = rs * 1664525u + 1013904223u; return (float)((int32_t)rs >> 9) * (1.0f / 8388608.0f); }
 void dsp_irq(void)
 {
@@ -97,7 +98,7 @@ void dsp_irq(void)
     uint32_t h = hash;
     for (int i = 0; i < 128; i++) { h ^= b[i]; h *= 16777619u; }
     hash = h;
-    blocks++;
+    if (++blocks == hash_at) hash_then = h;
 }
 static void run_blocks(uint32_t n)                 /* n blocks, one at a time (the DSP interrupts this) */
 {
@@ -132,6 +133,13 @@ static int load(struct modfx *m, int fi, uint8_t *code, uint8_t *ram, float *kn)
 }
 static int sentinel_ok(void) { for (int i = 0; i < 256; i++) if (sentinel[i] != PATTERN(i)) return 0; return 1; }
 
+#ifdef QEMU_SHELLS
+#include "shells.h"
+#endif
+#ifdef QEMU_SHOTS
+#include "shots.h"
+#endif
+
 /* ---- start --------------------------------------------------------------------------------------------------- */
 static void mpu_like_the_pedal(void)
 {
@@ -158,6 +166,17 @@ int main(void)
     SYST_RVR = 4166u; SYST_CSR = 7u;                               /* 6 kHz at 25 MHz */
     __asm volatile("cpsie i");
     modfx_limit_start = 300;                                       /* 50 ms */
+#ifdef QEMU_SHOTS
+    shots();
+#elif defined QEMU_SHELLS
+    shells();
+    out_s(fails ? "FAILED\n" : "all ok\n");
+    qemu_exit(!fails);
+#endif
+#ifdef QEMU_SHOTS
+    out_s(fails ? "FAILED\n" : "all ok\n");
+    qemu_exit(!fails);
+#endif
 
     /* 1. good modules: started from the main loop, run by the DSP; the output hashed (modfx_check.py compares
      *    it with the same file run in its emulator) */

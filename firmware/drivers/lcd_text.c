@@ -68,7 +68,7 @@ static void text_pal(uint16_t *pal, uint16_t fg, uint16_t bg)
 }
 #ifdef OPENSTOMP_CUSTOM_HOME
 /* The pixel letters (ASCII 0x20..0x7E): 5 columns, bit 0 the top row, bit 6 on the line, bit 7 below it. */
-const uint8_t font5x7[95][5] FONT_RO = {
+static const uint8_t font5x7[95][5] FONT_RO = {
     {0x00, 0x00, 0x00, 0x00, 0x00}, /* ' ' */
     {0x00, 0x00, 0x5F, 0x00, 0x00}, /* '!' */
     {0x00, 0x07, 0x00, 0x07, 0x00}, /* '"' */
@@ -177,7 +177,7 @@ static const struct px_size { uint8_t c[5], r[8], gap, space; } px_size[FONTS] F
 };
 struct lcd_font lcd_fonts[FONTS] FONT_OCRAM;
 uint8_t font_pixel FONT_OCRAM;
-static struct lcd_font made[2][FONTS] FONT_OCRAM;          /* the smooth ones, the pixel ones */
+struct lcd_font font_sets[2][FONTS] FONT_OCRAM;         /* the smooth ones, the pixel ones */
 static struct lcd_glyph made_g[FONTS][95] FONT_SDRAM;      /* [FONT_NOTE]: the smooth font_tiny's */
 static uint8_t made_px[92 * 1024] FONT_SDRAM;
 static uint8_t *made_at FONT_OCRAM;
@@ -191,7 +191,7 @@ static inline void put_cov(uint8_t *p, int *k, int a)
 /* the pixel letters in size f, their capitals where the smooth font's are (its line, so every place fits them) */
 FONT_COLD static void make_pixel(int f)
 {
-    const struct lcd_font *s = &made[0][f];
+    const struct lcd_font *s = &font_sets[0][f];
     const uint8_t *cw = px_size[f].c, *rh = px_size[f].r, *px = made_at;
     int cap = 0, k = 0;
     for (int r = 0; r < 7; r++) cap += rh[r];
@@ -216,7 +216,7 @@ FONT_COLD static void make_pixel(int f)
                     for (int y = 0; y < rh[r]; y++) put_cov(made_at, &k, b[c] >> r & 1 ? 15 : 0);
     }
     made_at += (k + 1) >> 1;
-    made[1][f] = (struct lcd_font){made_g[f], px, s->height, (uint8_t)(top + cap), 1};
+    font_sets[1][f] = (struct lcd_font){made_g[f], px, s->height, (uint8_t)(top + cap), 1};
 }
 /* the smooth font_tiny: font_title at half its size */
 FONT_COLD static void make_tiny(void)
@@ -242,11 +242,11 @@ FONT_COLD static void make_tiny(void)
             }
     }
     made_at = made_px + ((k + 1) >> 1);
-    made[0][FONT_TINY] = (struct lcd_font){t, made_px, s->height / 2, s->base / 2, 1};
+    font_sets[0][FONT_TINY] = (struct lcd_font){t, made_px, s->height / 2, s->base / 2, 1};
 }
 static void font_make(void)
 {
-    for (int f = 0; f < FONT_TINY; f++) made[0][f] = made[1][f] = font_smooth[f];   /* (font_note: only smooth) */
+    for (int f = 0; f < FONT_TINY; f++) font_sets[0][f] = font_sets[1][f] = font_smooth[f];   /* (font_note: only smooth) */
     make_tiny();
     for (int f = FONT_HUGE; f < FONTS; f++) make_pixel(f);
 }
@@ -254,7 +254,7 @@ void font_use(int pixel)
 {
     if (pixel >= 0 && !font_ready) font_load();
     font_pixel = pixel > 0;
-    for (int f = 0; f < FONTS; f++) if (pixel >= 0 || f < FONT_TINY) lcd_fonts[f] = pixel < 0 ? font_smooth[f] : made[pixel > 0][f];
+    for (int f = 0; f < FONTS; f++) if (pixel >= 0 || f < FONT_TINY) lcd_fonts[f] = pixel < 0 ? font_smooth[f] : font_sets[pixel > 0][f];
 }
 #ifndef __arm__
 __attribute__((constructor)) static void font_start(void) { font_use(-1); }   /* (the pedal: main) */

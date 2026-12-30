@@ -60,6 +60,19 @@ int modfx_process(struct modfx *m, float *x, float *y, int n, int on, const floa
 /* time limits, in modfx_tick calls (6 kHz on the pedal: 6 = 1 ms) */
 extern uint32_t modfx_limit_process, modfx_limit_start;
 
+/* A guest: other code than an effect, in the same sandbox: a shell (shell.h). Runs entry(arg) from the main loop,
+ * unprivileged, on the stack below stack_top, with `region` (an MPU region set up for it: privileged only between calls)
+ * as the only memory it can write: the effects' is closed to it meanwhile. The DSP may interrupt it and run effects:
+ * for them it is the other way round, so neither can read or spoil the other's memory. limit: in ticks; those that find
+ * an effect running don't count. Returns MODFX_OK, MODFX_FAULT or MODFX_TIME, and how it ended. */
+struct modfx_end { uint32_t pc, cfsr, addr, ticks; };
+int modfx_guest(uint32_t entry, void *arg, uint32_t stack_top, int region, uint32_t limit, struct modfx_end *end);
+
+/* The relocations of a file's code and data (as sdk/os/osfx_abi.h's): checked, then applied to a copy of one segment */
+int modfx_relocs_ok(const uint8_t *code, uint32_t code_size, const uint8_t *data, uint32_t data_size, uint32_t bss_size,
+                    const uint8_t *rel, uint32_t nrel);
+void modfx_relocate(uint8_t *seg, int data, const uint8_t *rel, uint32_t nrel, uint32_t data_at, uint32_t code_at);
+
 /* From an interrupt above the DSP, regularly: frame = the stacked registers of what it interrupted (from PSP when
  * exc_return says so), exc_return = its LR on entry. */
 void modfx_tick(uint32_t *frame, uint32_t exc_return);

@@ -26,6 +26,11 @@ the pedal's own, from build 70; 1209:0001 before).
     oslink.py fx install FILE.osfx   install a module (tools/osfx.py build makes one); the same id again replaces it
     oslink.py fx delete NUM|ID       delete an installed module; a factory one is hidden (fx restore shows it again)
     oslink.py fx restore             show every factory module again
+    oslink.py shell                  the shells on the pedal (firmware/sdk/shell); *: the one in use
+    oslink.py shell install FILE.osshell    install one (tools/osshell.py build makes it); the same id again replaces it
+    oslink.py shell use NUM|ID          choose one (0: the original interface)
+    oslink.py shell delete NUM|ID       (the one that comes with the firmware: off the pedal's lists)
+    oslink.py shell restore NUM|ID      ... and back
 
 No dependencies: finds the port through sysfs, sets raw mode with termios.
 """
@@ -151,6 +156,34 @@ class Link:
         r = self.read(10, ("ok fxput", "err"))
         if not r or not r[-1].startswith("ok"):
             raise RuntimeError(r[-1] if r else "no reply after the module")
+        return r[-1]
+
+    def shell_list(self):
+        """the shells installed: a list of dicts (shinfo's fields, strings decoded; the settings as they come)"""
+        from urllib.parse import unquote
+        r = self.command("shlist", ("shlist", "err", "? shlist"), 6)
+        if not r or not r[-1].startswith("shlist"):
+            raise RuntimeError("the pedal doesn't know shlist (its firmware has no shells)")
+        top = dict(t.split("=", 1) for t in r[-1].split()[1:] if "=" in t)
+        self.shell_used = top.get("cur", "0")
+        n = int(top["n"].split("/")[0])
+        out = []
+        for i in range(n):
+            r = self.command(f"shinfo {i}", ("shinfo", "err"), 3)
+            out.append({k: unquote(v) if k in ("id", "name", "author") else v
+                        for k, v in (t.split("=", 1) for t in r[-1].split()[1:] if "=" in t)} if r else {})
+        return out
+
+    def shell_install(self, data):
+        import zlib
+        r = self.command(f"shput {len(data)} {zlib.crc32(data) & 0xFFFFFFFF}", ("ready", "err"), 2)
+        if not r or not r[-1].startswith("ready"):
+            raise RuntimeError(r[-1] if r else "no reply to shput")
+        for i in range(0, len(data), 512):
+            os.write(self.fd, data[i:i + 512])
+        r = self.read(20, ("ok shput", "err"))             # (32 sectors to erase, at most)
+        if not r or not r[-1].startswith("ok"):
+            raise RuntimeError(r[-1] if r else "no reply after the shell")
         return r[-1]
 
     def save(self, slot):
@@ -513,6 +546,30 @@ def main():
                     print(f"{kinds.get(m.get('kind'), m.get('kind')):7s} {m.get('name', ''):24s} {m.get('where', ''):9s} "
                           f"v{m.get('ver', '?'):3s} {m.get('id', ''):24s} num {m.get('num', ''):>8s} val {m.get('val', ''):>8s} "
                           f"{int(m.get('size', 0)):6,} B{st}")
+        except RuntimeError as e:
+            sys.exit(str(e))
+        return
+    elif cmd == "shell":
+        os.close(fd)
+        link = Link()
+        sub = sys.argv[2] if len(sys.argv) > 2 else "list"
+        try:
+            if sub == "install":
+                print(link.shell_install(Path(sys.argv[3]).read_bytes()))
+            elif sub in ("delete", "use", "restore"):
+                arg = sys.argv[3]
+                if not arg.isdigit():
+                    hit = [m for m in link.shell_list() if m.get("id") == arg]
+                    if not hit:
+                        sys.exit(f"no shell {arg!r} on the pedal")
+                    arg = hit[0]["num"]
+                r = link.command(f"{dict(use='shsel', delete='shdel', restore='shrestore')[sub]} {arg}", ("ok", "err"), 10)
+                print(r[-1] if r else "no reply")
+            else:
+                for m in link.shell_list():
+                    print(f"{'*' if m.get('num') == link.shell_used else ' '} {m.get('name', ''):24s} v{m.get('ver', '?'):3s} {m.get('id', ''):24s} {m.get('state', ''):6s} "
+                          f"num {m.get('num', ''):>8s} {int(m.get('size', 0)):7,} B"
+                          + (" factory" if m.get("factory") == "1" else "") + (" (removed)" if m.get("hidden") == "1" else "") + (" off (it failed)" if m.get("off") == "1" else ""))
         except RuntimeError as e:
             sys.exit(str(e))
         return

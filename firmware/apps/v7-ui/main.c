@@ -48,6 +48,7 @@
 #include "drums.h"
 #include "fxmods.h"                                        /* v75: every effect type a module */
 #include "fxstore.h"                                       /* v77: installed modules, the registry */
+#include "shellstore.h"                                    /* installed shells */
 #include "modfx.h"
 #include "fx_host.h"
 #define NAM_TARGET_LOUDNESS -18.0f                     /* level matching target (metadata loudness) */
@@ -131,10 +132,10 @@ static volatile float rev_kv[5][4] = {{0.5f, 0.6f, 0.3f}, {0.5f, 20, 0.5f, 0.35f
 /* build 139: the main loop's upload buffers in SDRAM (cached; not zeroed: written before they are read), to leave
  * OCRAM for the second Amp's and Cab's engines */
 #define SDRAM_BUF __attribute__((section(".sdram.buf"), aligned(8)))
-static uint8_t rx_buf[UPLOAD_MAX] SDRAM_BUF;             /* uploads; also slot loads */
+static uint8_t rx_buf[SHELL_FILE_MAX] SDRAM_BUF;         /* uploads (UPLOAD_MAX at most, a shell's file: more); also slot loads */
 static uint8_t usb_nam_image[NAM_IMAGE_MAX] SDRAM_BUF;
 static uint8_t usb_ir_image[IR_IMAGE_MAX] SDRAM_BUF;
-static struct { int active; uint32_t len, got, crc, last_ms; int ble; uint32_t dw; int fx; int keep; uint32_t lw; } up;   /* lw: build 140 loopwrite, its offset + 1 */   /* fx: v77 fxput; keep: build 139 'upload .. keep' */   /* ble: the data comes through the tunnel (v48); dw: v67 datawrite, its offset + 1 */
+static struct { int active; uint32_t len, got, crc, last_ms; int ble; uint32_t dw; int fx; int keep; uint32_t lw; } up;   /* lw: build 140 loopwrite, its offset + 1 */   /* fx: v77 fxput, 2 shput; keep: build 139 'upload .. keep' */   /* ble: the data comes through the tunnel (v48); dw: v67 datawrite, its offset + 1 */
 static int data_restored;                                 /* v67: after a datawrite: settings are no longer saved (restart) */
 static int out_ble;                                         /* v48: the command running came through the tunnel */
 /* v49b: the status line over Bluetooth: only the fields that changed since the last one sent ("t=" always). The Manager
@@ -1731,13 +1732,11 @@ static const char *const tc_role[TC_N] = {"bg", "panel", "sel", "accent", "text"
                                           "gate", "od", "amp", "cab", "eq", "mod", "delay", "rev"};
 static const char *theme_label(int i) { return i >= 0 && i < UI_THEMES ? ui_themes[i].name : i == UI_THEMES ? "Custom" : "?"; }
 #ifdef OPENSTOMP_CUSTOM_HOME
-#include "ui_home_custom.h"
-static volatile float s_palette = 1 + UI_CTHEME_TOKYO_NEON;
-static const char *lab_palette(int i)
-{
-    if (i <= 0 || i > UI_CTHEME_COUNT) return i ? "?" : "Auto";
-    return ui_custom_get_theme((uint8_t)(i - 1))->name;
-}
+#include "ui_shell.h"
+static volatile float s_palette = 1 + UI_CTHEME_TOKYO_NEON;   /* these four: the New Interface's as older Managers know them (shells.h) */
+static volatile float s_new_ui = 0;                        /* it is the shell chosen */
+static volatile float s_ui_style = UI_CSTYLE_AEON;         /* (enum ui_custom_style_id, whatever the list's order) */
+static volatile float s_font UI_OCRAM;
 /* the palettes of saved settings from before the twenty ("scheme"): "palette" (1..28), then "colours" (1..11) */
 UI_COLD static float palette_migrate(float v, int n28)
 {
@@ -1746,19 +1745,7 @@ UI_COLD static float palette_migrate(float v, int n28)
     int i = (int)(v + 0.5f);
     return i > 0 && i < (n28 ? 29 : 12) ? (float)(n28 ? a[i] : b[i]) : 0.0f;
 }
-static volatile float s_ask_edits = 1;                     /* the new UI: another preset over unsaved edits asks first */
-static volatile float s_new_ui = 0;                        /* Settings > Appearance > New Interface (off: the original) */
-static volatile float s_ui_style = UI_CSTYLE_AEON;         /* (saved: enum ui_custom_style_id, whatever the list's order) */
-static volatile float s_style_row = 0;                     /* its row in the list: style_rows (theme_apply) */
-static volatile float s_font UI_OCRAM;                     /* Settings > Appearance > Font: lab_font */
-static const char *lab_font(int i) { return i == 1 ? "Pixel" : i == 2 ? "Smooth" : i ? "?" : "Auto"; }
-static const uint8_t style_rows[] = {UI_CSTYLE_AEON, UI_CSTYLE_GHIBLI, UI_CSTYLE_BRUTAL, UI_CSTYLE_SOFT, UI_CSTYLE_GLASS};
-#define STYLE_ROWS ((int)sizeof style_rows)
-static const char *lab_ui_style(int i)
-{
-    static const char *const nm[STYLE_ROWS] = {"Aeon", "Lofi", "Brutal", "Soft", "Glass"};
-    return (i >= 0 && i < STYLE_ROWS) ? nm[i] : "?";
-}
+static volatile float s_ask_edits = 1;                     /* with a shell: another preset over unsaved edits asks first */
 #endif
 /* v62: Settings > Menu (the Tiny Stomp only: no HOME / SYS / SAVE / G-EQ). Holding the knob is Back there. Open the
  * menu: 0 the icon on Home and a hold on Home, 1 the icon only, 2 a hold only (always one of them: Settings is in it).
@@ -1768,6 +1755,7 @@ static volatile float s_ko_btns = 1;                       /* build 152: the Per
 /* Display */
 static volatile float s_bright = 1;                         /* #104: Settings > Appearance > Screen Brightness */
 static volatile float s_name_size = 0, s_tiles = 0, s_bar = 1, s_dsp = 1, s_battery = 0, s_msg = 1;
+static volatile float s_dsp_blk = 1;                       /* build 185: DSP on Blocks */
 static volatile float s_edited_word = 0;                   /* v60g: Display > Edited mark */
 static volatile float s_meters = 0;                        /* build 92 (#19): Display > Level meters (Off: as before) */
 static volatile float s_mix_gtr = 0;                       /* build 92: the Mixer's Guitar, dB (-40: Off; gtr_gain) */
@@ -1983,7 +1971,7 @@ LABELS(lab_fs_dim, "Off", "Dim")
 LABELS(lab_fs_loopc, "Mode colour", "By state")
 LABELS(lab_fs_tunc, "Yellow", "Colours")
 static const char *bind_row(int a, int run);
-static char *btn_usb(char *o, const char *a);
+UI_COLD static char *btn_usb(char *o, const char *a);
 static char *fsl_usb(char *o, const char *a);
 #define BIND_FN(i) static const char *act_bind##i(int run) { return bind_row(i, run); }
 BIND_FN(0) BIND_FN(1) BIND_FN(2) BIND_FN(3) BIND_FN(4) BIND_FN(5) BIND_FN(6) BIND_FN(7) BIND_FN(8) BIND_FN(9)
@@ -2371,15 +2359,19 @@ static const struct ui_param g_dsp[] = {
     SW("Wait After Switch", &s_ovl_grace), DEP("Wait Length", &s_grace_t, 4, lab_grace_t),
     HEAD("Warning"), SW("DSP Limit Warning", &s_ovl_warn), DEP("Warn After", &s_warn_t, 4, lab_warn_t),
     HEAD("Guard"), SW("Overload Guard", &s_ovl_guard), DEP("Guard Limit", &s_ovl_lim, 5, lab_ovl_lim),
-    HEAD("Display"), SW("DSP Load in Top Bar", &s_dsp),
+    HEAD("Display"), SW("DSP Load in Top Bar", &s_dsp), SW("DSP on Blocks", &s_dsp_blk),
 };
 static const char *const h_dsp[] = {
     0, "Action when DSP load is too high.", "How long it waits before acting.", "No action just after a preset change.",
     "How long that wait is.",
     0, "A message when the load nears the limit.", "How long it stays near it first.",
     0, "Keeps blocks off that would go over the limit.", "The load the guard keeps under.",
-    0, "The DSP load at the top of every page.",
+    0, "The DSP load at the top of every page.", "What each block takes, on its tile and page.",
 };
+#ifdef OPENSTOMP_CUSTOM_HOME
+static volatile float s_shell UI_OCRAM;                    /* the row Shell (shells.h) */
+static const char *lab_shell(int i);
+#endif
 static const struct ui_param g_look[] = {
     HEAD("Look"), {"Theme", &set_theme, 0, UI_THEMES, 1, UI_LIST, 0, theme_label},
     {"Screen Brightness", &s_bright, 0.1f, 1.0f, 0.05f, UI_PCT, 0, 0},
@@ -2391,8 +2383,7 @@ static const struct ui_param g_look[] = {
     HEAD("Top Bar"), SW("DSP Load", &s_dsp), LST("Battery", &s_battery, 3, lab_battery), SW("Footswitch Bar", &s_bar),
     HEAD("Messages"), LST("Message Time", &s_msg, 3, lab_msg),
 #ifdef OPENSTOMP_CUSTOM_HOME
-    HEAD("New Interface"), SW("Use New Interface", &s_new_ui), DEP("Style", &s_style_row, STYLE_ROWS - 1, lab_ui_style),
-    DEP("Colours", &s_palette, UI_CTHEME_COUNT, lab_palette), DEP("Font", &s_font, 2, lab_font),
+    HEAD("Interface"), LST("Shell", &s_shell, 0, lab_shell),   /* (its settings' rows here: rows_new_ui) */
     {"Ask Before Losing Edits", &s_ask_edits, 0, 1, 1, UI_ONOFF, UI_DEP, 0},
 #endif
 };
@@ -2406,8 +2397,7 @@ static const char *const h_look[] = {
     0, "The DSP load at the top.", "The battery at the top.", "Home's footswitch bar.",
     0, "How long messages stay.",
 #ifdef OPENSTOMP_CUSTOM_HOME
-    0, "Other screens for Home, blocks and lists.", "How the new screens are drawn.",
-    "Their colours. Auto: from the Theme above.", "Their letters. Auto: the style's own.",
+    0, "What draws the pedal's screens.",
     "Another preset over unsaved edits: only when asked for twice.",
 #endif
 };
@@ -2817,6 +2807,7 @@ static const struct { const char *key; volatile float *v; float lo, hi; } skeys[
     {"bt_nm1", &s_btnm[0], 0, 2097151}, {"bt_nm2", &s_btnm[1], 0, 2097151}, {"bt_nm3", &s_btnm[2], 0, 2097151},   /* build 178 */
     {"bt_nm4", &s_btnm[3], 0, 2097151},
     {"nz_level", &s_nz_level, -12, 12},                    /* build 163 (#98): Normalize Level (levels.h) */
+    {"dsp_blocks", &s_dsp_blk, 0, 1},                      /* build 185: each block's share of the DSP on it */
 #ifdef OPENSTOMP_CUSTOM_HOME
     {"ask_edits", &s_ask_edits, 0, 1}, {"ui_font", &s_font, 0, 2},   /* build 181: ui_font */
 #endif
@@ -2842,29 +2833,6 @@ UI_BOTH __attribute__((noipa)) static void theme_apply(void)       /* noipa: tes
     int changed = set_theme != last;
     for (int i = 0; i < TC_N; i++) changed |= tc[i] != last_c[i];
 #ifdef OPENSTOMP_CUSTOM_HOME
-    static float last_pal = -1.0f;
-    static float last_style = -1.0f;
-    static float last_font UI_OCRAM;
-    if (s_font != last_font) {
-        last_font = s_font;
-        ui_custom_set_font((int)(s_font + 0.5f));
-        changed = 1;
-    }
-    if (s_palette != last_pal) {
-        last_pal = s_palette;
-        ui_custom_force_theme((int)(s_palette + 0.5f) - 1);
-        changed = 1;
-    }
-    int row = (int)(s_style_row + 0.5f) % STYLE_ROWS;
-    if (s_ui_style == last_style) s_ui_style = style_rows[row];   /* (the list was turned) */
-    if (s_ui_style != last_style) {
-        int i = STYLE_ROWS - 1;
-        while (i && style_rows[i] != (int)(s_ui_style + 0.5f)) i--;   /* (none of them: the first) */
-        s_style_row = (float)i;
-        s_ui_style = last_style = style_rows[i];
-        ui_custom_force_style((int)(s_ui_style + 0.5f));
-        changed = 1;
-    }
 #endif
     if (!changed) return;
     last = set_theme;
@@ -2932,6 +2900,9 @@ __attribute__((noipa)) static void settings_defaults(void)  /* at start, before 
     for (unsigned k = 0; k < NSKEYS; k++) set_default[k] = *skeys[k].v;
 }
 /* Reset all settings (a button in Settings): the first press arms it, a second within 3 s does it. */
+#ifdef OPENSTOMP_CUSTOM_HOME
+static void shells_reset(void);                            /* (shells.h) */
+#endif
 static uint32_t reset_armed_ms;
 static int reset_armed;
 static const char *act_reset(int run)
@@ -2942,6 +2913,9 @@ static const char *act_reset(int run)
     reset_armed = 0;
     for (unsigned k = 0; k < NSKEYS; k++) *skeys[k].v = set_default[k];
     cc_settings_reset();                                   /* v55: the global CC map too */
+#ifdef OPENSTOMP_CUSTOM_HOME
+    shells_reset();
+#endif
     return "Settings reset to defaults";
 }
 
@@ -2961,29 +2935,14 @@ static void db_follow(const volatile float *db, float *seen, volatile float *gai
     if (*db != *seen) { *seen = *db; *gain = db_gain(*seen); }
 }
 #ifdef OPENSTOMP_CUSTOM_HOME
-static void cmp_swap(int on);
-static void pp_rows_build(void);
-static void rows_new_ui(void);                             /* (settings.h) */
-/* New Interface switched (Settings, USB, a load, a reset): its menu and Preset page; Live and Compare are only its */
-UI_COLD static void new_ui_apply(void)
-{
-    static int was = -1;
-    int on = s_new_ui > 0.5f;
-    if (!on && s_home > 1.5f) s_home = 0;                  /* (Live) */
-    if (on == was) return;
-    int first = was < 0;
-    was = on;
-    if (!on && cmp_on) cmp_swap(0);
-    ui_set_menu(on ? menu_page_new : tiny ? menu_page : 0);
-    ui_set_new(on);
-    if (!first) { pp_rows_build(); rows_new_ui(); }
-}
+#include "shells.h"                                        /* the shells: which one is chosen, its settings */
 #else
-#define new_ui_apply() ((void)0)
+#define shells_poll() ((void)0)
+#define shells_go(o) ((void)(o))
 #endif
 __attribute__((noipa)) static void prefs_apply(void)       /* every main-loop pass: cheap, and the UI copies (tests call it) */
 {
-    new_ui_apply();
+    shells_poll();
     struct ui_prefs p = {
         .name_size = (uint8_t)sidx(&s_name_size), .tiles = (uint8_t)sidx(&s_tiles), .show_bar = s_bar > 0.5f,
         .show_dsp = s_dsp > 0.5f, .battery = (uint8_t)sidx(&s_battery), .msg_ticks = msg_ticks_tab[sidx(&s_msg) & 3],
@@ -3071,12 +3030,22 @@ static void settings_apply(const struct preset *p)
 }
 __attribute__((noipa)) static void settings_load(void)     /* noipa: tests call it */
 {
+#ifdef OPENSTOMP_CUSTOM_HOME
+    int none = 0;                                          /* (which of the New Interface's no image has: shells_load) */
+    for (int i = 0; i < 4; i++) *sh_olds[i] = -1.0f;
+#endif
     if (flash_ok) {                                        /* (the second first: if both have a key, the first wins) */
         set_two = !settings2_read(&pbuf) && pbuf.n;
         if (set_two) settings_apply(&pbuf);
         if (!settings_read(&pbuf)) settings_apply(&pbuf);
     }
+#ifdef OPENSTOMP_CUSTOM_HOME
+    for (int i = 0; i < 4; i++) if (*sh_olds[i] < 0.0f) { none |= 1 << i; *sh_olds[i] = sh_defs[i]; }
+#endif
     for (unsigned k = 0; k < NSKEYS; k++) set_saved[k] = set_seen[k] = *skeys[k].v;
+#ifdef OPENSTOMP_CUSTOM_HOME
+    shells_load(none);                                         /* (they may set "new_ui" and the like: saved then) */
+#endif
 }
 
 __attribute__((noipa)) static int settings_save(void)      /* only when something differs from flash */
@@ -3108,6 +3077,18 @@ __attribute__((noipa)) static int settings_save(void)      /* only when somethin
     }
     if (!e) { for (unsigned k = 0; k < NSKEYS; k++) set_saved[k] = *skeys[k].v; ccg_dirty = 0; settings_gen++; }
     return e;
+}
+
+__attribute__((noipa)) static int settings_all_save(void)                         /* the shells' first (shells.h: a power cut in between; tests call it) */
+{
+#ifdef OPENSTOMP_CUSTOM_HOME
+    int e = sh_dirty ? sh_save() : 0;
+    e |= settings_save();
+    if (!e && flash_ok) shv_followed();
+    return e;
+#else
+    return settings_save();
+#endif
 }
 
 static int rem_turn, rem_press, rem_back, rem_sys, rem_save, rem_fs, rem_hold, rem_geq;
@@ -3475,6 +3456,28 @@ __attribute__((noipa)) static void preset_settled(void)  /* a loaded preset's mo
     if (scene_pend >= 0) { int c = scene_pend; scene_pend = -1; ctl_scene(c, scene_pend_src); }   /* (MIDI: PC, CC 69) */
 }
 
+/* build 185: what each block takes of the DSP, for the screen and the status line: its mean over half a second (the DSP
+ * times every block, os_dsp.h dsp_load). A change of less than 0.3 % isn't one: the figures would flicker */
+static uint16_t blk_dsp[NINST] UI_OCRAM;
+UI_COLD static void block_dsp_poll(uint32_t ms)
+{
+    static uint32_t was[NINST] UI_OCRAM, was_n UI_OCRAM, last UI_OCRAM;
+    if (ms - last < 500u) return;
+    last = ms;
+    uint32_t sum[NINST];
+    irq_off();
+    const uint32_t n = dsp_load(sum), dn = n - was_n;
+    irq_on();
+    was_n = n;
+    for (int b = 0; b < NINST; b++) {
+        const uint32_t d = sum[b] - was[b];
+        was[b] = sum[b];
+        if (!dn) continue;                                 /* (the chain rested: the tuner, a dropout) */
+        const uint32_t t = d / dn * 1000u / dsp_period, o = blk_dsp[b];
+        if (!d || !o || t > o + 2u || t + 2u < o) blk_dsp[b] = (uint16_t)(d && !t ? 1u : t);
+    }
+    ui_set_block_dsp(s_dsp_blk > 0.5f ? blk_dsp : 0);
+}
 /* ---- build 92 (#19): level meters -------------------------------------------------------------------------------
  * Every ~66 ms (15 Hz) while Settings > Display > Level meters is on: the interrupt's peaks since the last read (mtr_pk)
  * -> a value per meter in dBFS: up at once, down 20 dB/s, with a peak-hold that stays 1 s; -99 is silence. The screen
@@ -3545,6 +3548,9 @@ __attribute__((noipa)) static char *meters_status(char *o)
 static char *report_usb(char *buf, char *o);              /* build 104: settings.h */
 static char *restest_usb(char *o, const char *a);         /* build 105: settings.h */
 static char *crashlog_usb(char *o, const char *q);         /* crash.h */
+#ifdef SHELL_TEST
+#include "shelltest.h"
+#endif
 #include "commands.h"                                      /* the USB / Bluetooth commands */
 
 
@@ -3587,6 +3593,24 @@ __attribute__((noinline)) static char *accept_fxput(char *b)
     o = put(o, " val="); o = fmt_u(o, (uint32_t)g->val);
     o = put(o, " id="); return put_pct(o, g->id);
 }
+
+#ifdef SHELL_COMMANDS
+UI_COLD static char *accept_shput(char *b)                 /* install a received shell; the reply into b, returns its end */
+{
+    if (crc32_image(rx_buf, up.len, CRC_NO_SKIP) != up.crc) return put(b, "err shput crc");
+    const struct shellinfo *s = 0;
+    shs_n();
+    const struct oss_header *h = (const struct oss_header *)(const void *)rx_buf;
+    int e = h->magic == OSS_MAGIC && osfx_number(h->id) == SH_NEW ? SHSE_CLASH : shellstore_put(rx_buf, up.len, &s);
+    if (e) return put(put(b, "err shput "), shs_why(e));
+    sh_store_changed(s->num, 0);
+    ui_message("Shell installed: ", s->name);
+    char *o = put(b, "ok shput num="); o = fmt_u(o, s->num);
+    o = put(o, " id="); return put_pct(o, s->id);
+}
+#else
+#define accept_shput accept_fxput
+#endif
 
 /* Check a received slot image; on success copy it to its picker's USB entry. Returns 0 or an error reply. */
 __attribute__((noinline)) static const char *accept_upload(void)
@@ -3978,8 +4002,12 @@ UI_COLD static void fx_fail_said(void)                             /* v75: an ef
     }
 }
 static void fx_fail_note(void) { if (fxmods_fails != fx_fails_seen) fx_fail_said(); }
-static void link_poll(uint32_t ms)                          /* USB / Bluetooth: an upload's bytes, else a command line; MIDI in */
+__attribute__((noipa)) static void link_poll(uint32_t ms)                          /* USB / Bluetooth: an upload's bytes, else a command line; MIDI in */
 {
+    if (up.active && !up.ble && !usb_connected()) {        /* unplugged, or the port closed: what is left isn't a file */
+        while (usb_read_raw(rx_buf, (int)sizeof rx_buf) > 0) { }
+        up.active = 0;
+    }
     if (up.active) {
         int n = up.ble ? ble_read_raw(rx_buf + up.got, (int)(up.len - up.got))
                        : usb_read_raw(rx_buf + up.got, (int)(up.len - up.got));
@@ -3987,7 +4015,7 @@ static void link_poll(uint32_t ms)                          /* USB / Bluetooth: 
         else if (!up.last_ms) up.last_ms = ms;
         if (up.got == up.len) {
             char b[128], *o;
-            if (up.fx) o = accept_fxput(b);
+            if (up.fx) o = up.fx == 2 ? accept_shput(b) : accept_fxput(b);
             else if (up.lw) o = put(b, accept_loopwrite());   /* build 140 */
             else {
                 const char *err = up.dw ? accept_datawrite() : accept_upload();
@@ -4204,6 +4232,7 @@ int main(void)
     lcd_init();
 #ifdef OPENSTOMP_CUSTOM_HOME
     font_use(-1);
+    ui_shell_model = (uint8_t)hw_model;
 #endif
     fb_ok = lcd_framebuffer_on();                           /* draw off-screen, send only changes (lcd.h) */
     perf_apply();                                           /* SDRAM cached (defaults; the settings follow) */
@@ -4283,6 +4312,7 @@ int main(void)
     uint32_t t0 = DWT_CYCCNT;
     while ((uint32_t)(DWT_CYCCNT - t0) < 1000u * CYCLES_PER_MS) { main_beat++; usb_task(); }   /* codecs settle, outputs off */
     if (!tiny) GPIO_DR_SET(OUT_EN_PORT) = OUT_EN_BITS;     /* (the Tiny Stomp's outputs: tiny_setup) */
+    shells_go(bt_down >> BT_EDIT & 1u);                     /* the shell chosen (the edit knob held: the original) */
     ui_input(0, 0, 0);                                      /* the first screen, after the start-up screen */
     ui_footer(0);
     lcd_flush();
@@ -4315,9 +4345,12 @@ int main(void)
         for (unsigned k = 0; k < NSKEYS; k++)               /* settings: saved 1 s after the last change */
             if (*skeys[k].v != set_seen[k]) { set_seen[k] = *skeys[k].v; set_change_ms = ms; set_pending = 1; }
         if (ccg_dirty == 1) { ccg_dirty = 2; set_change_ms = ms; set_pending = 1; }   /* v55: the global CC map */
+#ifdef OPENSTOMP_CUSTOM_HOME
+        if (sh_dirty == 1) { sh_dirty = 2; set_change_ms = ms; set_pending = 1; }   /* a shell chosen, its settings */
+#endif
         if (set_pending && ms - set_change_ms >= 1000 && !up.active && !data_restored) {
             set_pending = 0;
-            if (settings_save()) ui_message("Could not save the settings", "");
+            if (settings_all_save()) ui_message("Could not save the settings", "");
         }
         chain_normalize();                                 /* USB, presets and the UI move blocks by position */
         chain_poll();                                      /* v58: the free chain (chain.h) */
@@ -4393,6 +4426,7 @@ int main(void)
         }
         theme_apply();                                     /* (Settings or USB may have changed it) */
         prefs_apply();
+        block_dsp_poll(ms);
         meters_poll(ms);                                   /* build 92 (#19): Level meters */
         perf_apply();
         eq_presets_poll();                                 /* an EQ Preset row moved: apply it; else name the values */
@@ -4467,6 +4501,10 @@ int main(void)
             o = put(o, "t="); o = fmt_fix(o, (int32_t)(ms / 100), 1);
             o = put(o, " dsp="); o = fmt_fix(o, (int32_t)((uint64_t)s.dsp_cycles * 1000u / period), 1);
             o = put(o, " max="); o = fmt_fix(o, (int32_t)((uint64_t)dmax * 1000u / period), 1);
+            if (chain_len) {                               /* build 185: each block's share: id:tenths of a %, ... */
+                o = put(o, " bdsp=");
+                for (int k = 0; k < chain_len; k++) { int b2 = chain_list[k]; if (k) *o++ = ','; o = fmt_u(o, (uint32_t)b2); *o++ = ':'; o = fmt_u(o, blk_dsp[b2]); }
+            }
             o = put(o, " late="); o = fmt_u(o, s.late);
             o = put(o, " ovl="); o = fmt_u(o, s.overloads);
             o = put(o, " ovl_gap="); o = fmt_fix(o, (int32_t)((uint64_t)s.ovl_gap * 1000u / period), 1);   /* v59g: % of */

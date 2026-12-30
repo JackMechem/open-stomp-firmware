@@ -10,14 +10,14 @@ New features come out first in betas: pre-releases like `1.1.0-beta.1`, for tryi
 
 ## [1.2.2] - in beta
 
-Not a stable release yet: these changes are in 1.2.2-beta.4 (build 177). The earlier betas have some of them: see
+Not a stable release yet: these changes are in 1.2.2-beta.5 (build 185). The earlier betas have some of them: see
 **Betas** below.
 
 ### Added
 
-- **New Interface** (Settings > Appearance > Use New Interface, off at first), by
-  [psicojimi](https://github.com/psicojimi): other screens for Home, the blocks and the lists. Off is the usual
-  interface, unchanged. See [The New Interface](new-interface.md). ([#101](https://github.com/JackMechem/open-stomp-firmware/issues/101))
+- **The Experimental shell** (Settings > Appearance > Shell > Experimental; called New Interface in the betas), by
+  [psicojimi](https://github.com/psicojimi): other screens for Home, the blocks and the lists. The original
+  interface is the default, unchanged. See [The Experimental shell](https://open-stomp.dev/firmware/new-interface). ([#101](https://github.com/JackMechem/open-stomp-firmware/issues/101))
   With it on:
   - **Five styles** (Settings > Appearance > Style): Aeon, Lofi, Brutal, Soft and Glass.
   - **20 colour themes** (Settings > Appearance > Colours), 10 dark and 10 light, with checked contrast. Settings takes
@@ -43,6 +43,13 @@ Not a stable release yet: these changes are in 1.2.2-beta.4 (build 177). The ear
   - **Volume**: turning the volume knob shows its level.
   - **Scene names**: a name from a list for each scene, kept in the preset.
   - **Split**: the knob goes through both rows from the chain itself, with a "+" at the end of each.
+- **Shells** (Settings > Appearance > Shell): what draws the pedal's screens can be chosen: **Original**,
+  **Experimental**, or one you installed (up to 10). It replaces the switch **Use New Interface**; what you had set stays. Each shell's own
+  settings follow below the row. A shell runs closed in: if it fails, the original interface comes up with a message and the
+  sound goes on. Open Stomp Manager installs and removes them, **Experimental** too. The edit knob held at power-on starts the original interface. See [Shells](https://open-stomp.dev/firmware/shells). To write a shell: the
+  [shell SDK](https://open-stomp.dev/firmware/shell-sdk). The SDK is a draft: a shell made now may have to be built again for 1.2.2.
+- **DSP on Blocks** (Settings > DSP and Overloads, on; build 185): each block shows how much of the processor it takes, on
+  its tile and its page. See [DSP load](https://open-stomp.dev/firmware/dsp-load).
 - **Two Native Amps at once**, by [sung-woo-lee](https://github.com/sung-woo-lee): two NAM models (A2-Lite, as Open
   Stomp Manager converts them) now fit on the processor together, at about 82 %. One Amp takes about 42 %; it was
   47-49 %. They sound the same as before. ([#112](https://github.com/JackMechem/open-stomp-firmware/pull/112))
@@ -99,6 +106,9 @@ Not a stable release yet: these changes are in 1.2.2-beta.4 (build 177). The ear
 
 ### Betas
 
+- **1.2.2-beta.5** (build 185): shells, with an SDK to write your own (a draft); the second interface is now the shell
+  **Experimental**, much of it reworked; each block's share of the DSP; a list of Bluetooth connections with Disconnect
+  All, and a Bluetooth name of your own. Use it with Open Stomp Manager 0.13.2-beta.4.
 - **1.2.2-beta.4** (build 177): two Native Amps at once, and a second interface to switch to, with five styles and 20
   colour themes. Use it with Open Stomp Manager 0.13.2-beta.2, which doesn't show the new interface's settings: change
   them on the pedal.
