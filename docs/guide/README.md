@@ -54,6 +54,7 @@ The maintainer tests each release on one unit of each; users run it on theirs, a
 9. [Settings](settings.md): every setting, and the switches back to the old way
    - [The Experimental shell](new-interface.md): other screens, in five styles
    - [Shells](shells.md): choose what draws the screens, install others
+   - [Doom](doom.md): play it on the pedal, for fun
 10. [DSP load and overloads](dsp-load.md)
 11. [Your own amp models and IRs](amp-models-and-irs.md)
 12. [Effect modules](effect-modules.md): installing effects anyone can write, deleting and putting back the built-in ones
