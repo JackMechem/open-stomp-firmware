@@ -708,6 +708,12 @@ static inline uint32_t cyc_now(void) { return *(volatile uint32_t *)0xE0001004u;
 static inline uint32_t cyc_now(void) { return 0; }
 #endif
 static uint32_t prof_cur[DSP_INST], prof_worst[DSP_INST + 1], prof_worst_total;
+static uint32_t prof_sum[DSP_INST], prof_blocks;           /* build 185: added up, for each block's share (dsp_load) */
+extern "C" uint32_t dsp_load(uint32_t *sum)
+{
+    for (int i = 0; i < DSP_INST; i++) sum[i] = prof_sum[i];
+    return prof_blocks;
+}
 extern "C" uint32_t dsp_prof(uint32_t *each, int reset)
 {
     uint32_t t = prof_worst_total;
@@ -724,6 +730,8 @@ extern "C" void dsp_process(const float *in, float *out, int n, const struct dsp
     for (int i = 0; i < DSP_INST; i++) prof_cur[i] = 0;
     dsp_process_(in, out, n, p);
     uint32_t t = cyc_now() - t0;
+    for (int i = 0; i < DSP_INST; i++) prof_sum[i] += prof_cur[i];
+    prof_blocks++;
     if (t > prof_worst_total) {
         uint32_t sum = 0;
         for (int i = 0; i < DSP_INST; i++) { prof_worst[i] = prof_cur[i]; sum += prof_cur[i]; }

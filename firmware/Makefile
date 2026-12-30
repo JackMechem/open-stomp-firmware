@@ -29,15 +29,35 @@ CMSIS_SRC = $(addprefix $(TP)/CMSIS-DSP/Source/FilteringFunctions/, arm_fir_inte
 DSP_OBJ = $(OUT)/dsp/os_dsp.o $(OUT)/dsp/tuner.o $(OUT)/dsp/looper.o $(OUT)/dsp/drums.o $(OUT)/dsp/nam_a2.o $(OUT)/dsp/ir_conv.o $(OUT)/dsp/nam_light.o $(OUT)/dsp/dcblock.o \
           $(patsubst $(TP)/CMSIS-DSP/Source/FilteringFunctions/%.c,$(OUT)/dsp/%.o,$(CMSIS_SRC))
 OUT     = build
-# Both UIs (Settings > Appearance > Use New Interface): ui/README.md. CUSTOM_HOME=0: the original one only.
+APP_LD  = apps/common/app.ld
+# Both UIs (Settings > Appearance > Shell): ui/README.md. CUSTOM_HOME=0: the original one only.
 CUSTOM_HOME ?= 1
+# NEWUI_BUILTIN=1: a test build with the New Interface compiled in, as until build 181, to compare its speed with the loaded
+# file's (USB "perf bench" in both). It runs no other shell and has no USB commands for them.
+NEWUI_BUILTIN ?= 0
+
+# SHELL_TEST=1: a test build with a small shell in it and the USB command "shelltest" (analysis/ui-shells.md, stage 0)
+SHELL_TEST ?= 0
+ifeq ($(SHELL_TEST),1)
+CFLAGS += -DSHELL_TEST
+SHELL_OBJ += $(OUT)/shelltest.o
+endif
 
 APPS    = v0-lights v1-display v2-meters v3-passthrough v4-volume v5-drive v6-usb v7-ui
 DRIVERS = $(patsubst drivers/%.c,$(OUT)/drivers/%.o,$(wildcard drivers/*.c)) $(OUT)/drivers/ui.o $(OUT)/drivers/tuner_ui.o
 ifeq ($(CUSTOM_HOME),1)
 CFLAGS  += -DOPENSTOMP_CUSTOM_HOME
-DRIVERS += $(OUT)/drivers/ui_home_custom.o $(OUT)/drivers/ui_home_custom_adapter.o $(OUT)/drivers/ui_custom_screens.o
-UI_CUSTOM_H = ui/ui_home_custom.h ui/ui_custom_screens.h ui/ui_custom_snapshot.inc
+# (750 bytes less of the resource area, which is full; no slower: measured)
+UI_SMALL = -fno-move-loop-invariants -fno-tree-pre -fno-reorder-blocks
+DRIVERS += $(OUT)/drivers/ui_shell.o
+ifeq ($(NEWUI_BUILTIN),1)
+CFLAGS  += -DNEWUI_BUILTIN
+DRIVERS += $(OUT)/drivers/ui_home_custom.o $(OUT)/drivers/ui_custom_screens.o
+APP_LD   = $(OUT)/app.ld
+else
+SHELL_OBJ += $(OUT)/newui.o
+endif
+UI_CUSTOM_H = ui/ui_home_custom.h ui/ui_custom_screens.h ui/ui_new_set.h ui/ui_new_file.h ui/ui_math.h ui/ui_shell.h ui/ui_desc.inc sdk/shell/osshell_abi.h
 # Literals would land in ITCM (app.ld puts every .rodata there); move them to .res like the rest of the custom UI
 RES_STR = --rename-section .rodata.str1.1=.res.rodata.str1.1,alloc,load,readonly,data,contents \
           --rename-section .rodata.str1.4=.res.rodata.str1.4,alloc,load,readonly,data,contents
@@ -64,7 +84,7 @@ $(OUT)/selector.elf: selector/selector.c selector/tramp.S selector/selector.ld i
 	$(SIZE) $@
 
 # Drivers go in an archive: an app links a driver (and its strong IRQ handlers) only if it uses it.
-$(OUT)/drivers/%.o: drivers/%.c $(wildcard drivers/*.h include/*.h)
+$(OUT)/drivers/%.o: drivers/%.c $(wildcard drivers/*.h include/*.h) sdk/shell/osshell_abi.h
 	@mkdir -p $(OUT)/drivers
 	$(CC) $(CFLAGS) -c $< -o $@
 
@@ -76,24 +96,39 @@ $(OUT)/font_packed.h: drivers/font_data.h ../tools/fontpack.py
 	@mkdir -p $(OUT)
 	python3 -I ../tools/fontpack.py $< $@
 
-$(OUT)/drivers/ui.o: ui/ui.c ui/ui.h $(UI_CUSTOM_H) drivers/lcd.h
+$(OUT)/drivers/ui.o: ui/ui.c ui/ui.h ui/ui_math.h $(UI_CUSTOM_H) drivers/lcd.h
 	@mkdir -p $(OUT)/drivers
-	$(CC) $(CFLAGS) -Iui -c $< -o $@
+	$(CC) $(CFLAGS) -Iui $(UI_SMALL) -c $< -o $@
 
-$(OUT)/drivers/ui_home_custom.o: ui/ui_home_custom.c ui/ui_home_custom.h ui/ui.h drivers/lcd.h
+$(OUT)/drivers/ui_home_custom.o: ui/ui_home_custom.c $(UI_CUSTOM_H)
 	@mkdir -p $(OUT)/drivers
-	$(CC) $(CFLAGS) -Iui -c $< -o $@
+	$(CC) $(CFLAGS) -Iui $(UI_SMALL) -c $< -o $@
 
-$(OUT)/drivers/ui_home_custom_adapter.o: ui/ui_home_custom_adapter.c ui/ui_home_custom.h ui/ui.h
+$(OUT)/drivers/ui_shell.o: ui/ui_shell.c ui/ui.h drivers/lcd.h drivers/shell.h drivers/modfx.h version.mk $(UI_CUSTOM_H)
 	@mkdir -p $(OUT)/drivers
-	$(CC) $(CFLAGS) -Iui -c $< -o $@
+	$(CC) $(CFLAGS) $(VERFLAGS) -Iui $(UI_SMALL) -c $< -o $@
 	$(OBJCOPY) $(RES_STR) $@
 
-$(OUT)/drivers/ui_custom_screens.o: ui/ui_custom_screens.c ui/ui_custom_screens.h ui/ui_home_custom.h ui/ui.h
+$(OUT)/drivers/ui_custom_screens.o: ui/ui_custom_screens.c $(UI_CUSTOM_H)
 	@mkdir -p $(OUT)/drivers
-	$(CC) $(CFLAGS) -Iui -c $< -o $@
+	$(CC) $(CFLAGS) -Iui $(UI_SMALL) -c $< -o $@
 
-$(OUT)/drivers/tuner_ui.o: ui/tuner_ui.c ui/ui.h drivers/lcd.h
+# The New Interface as a shell (sdk/shell), a file packed into the resource area: linked by itself, so it fails when it uses
+# anything of the firmware's
+NEWUI_OPT = -Os $(UI_SMALL)
+$(OUT)/newui.elf: ui/ui_home_custom.c ui/ui_custom_screens.c $(UI_CUSTOM_H) sdk/shell/shell.ld apps/common/mini_libc.c
+	@mkdir -p $(OUT)
+	$(CC) $(CPU) $(NEWUI_OPT) -g -ffreestanding -fno-builtin -nostdlib -ffunction-sections -fdata-sections -Wall -Wextra -Werror -DOSS_SHELL \
+	    -T sdk/shell/shell.ld -Wl,-e,ui_new_shell -Wl,--defsym=oss_entry=ui_new_shell -Wl,--gc-sections -Wl,-q -Wl,--no-warn-rwx-segments \
+	    ui/ui_home_custom.c ui/ui_custom_screens.c apps/common/mini_libc.c -lgcc -o $@
+$(OUT)/newui.S: $(OUT)/newui.elf ui/ui_new_file.h ../tools/uinew.py ../tools/osshell_pack.py ../tools/fxmods.py
+	printf '#include "ui_new_file.h"\nconst struct ui_new_file f = UI_NEW_FILE;\n' | $(CC) $(CPU) -Iui -xc -c - -o $(OUT)/newui_front.o
+	$(OBJCOPY) -O binary -j .rodata $(OUT)/newui_front.o $(OUT)/newui_front.bin
+	python3 -I ../tools/uinew.py $< $(OUT)/newui_front.bin $(OUT)
+$(OUT)/newui.o: $(OUT)/newui.S
+	$(CC) $(CPU) -c $< -o $@
+
+$(OUT)/drivers/tuner_ui.o: ui/tuner_ui.c ui/ui.h drivers/lcd.h $(UI_CUSTOM_H)
 	@mkdir -p $(OUT)/drivers
 	$(CC) $(CFLAGS) -Iui -c $< -o $@
 
@@ -157,16 +192,20 @@ $(OUT)/libdsp.a: $(DSP_OBJ)
 USB_REQ = -Wl,--require-defined=tud_descriptor_device_cb -Wl,--require-defined=tud_descriptor_configuration_cb \
           -Wl,--require-defined=tud_descriptor_string_cb
 .SECONDEXPANSION:
-$(OUT)/%.elf: $$(if $$(filter v7-ui,$$*),$(OUT)/fxpack.o) $$(wildcard apps/$$*/*.c apps/$$*/*.h) ui/ui.h dsp/eq_design.h dsp/os_math.h dsp/os_dsp.h dsp/tuner.h dsp/drums.h dsp/looper.h drivers/presets.h drivers/slots.h drivers/flash.h $(COMMON) apps/common/app.ld include/rt.h version.mk $(OUT)/libdrivers.a $(OUT)/libdsp.a $(OUT)/libusb.a
+# (no shell's memory: .sdram, which then holds the New Interface's pixels, has its whole megabyte)
+$(OUT)/app.ld: apps/common/app.ld
+	@mkdir -p $(OUT)
+	sed -e 's/ORIGIN = 0x80140000, LENGTH = 0x01EC0000/ORIGIN = 0x80100000, LENGTH = 0x01F00000/' $< > $@
+$(OUT)/%.elf: $$(if $$(filter v7-ui,$$*),$(OUT)/fxpack.o $(SHELL_OBJ)) $$(wildcard apps/$$*/*.c apps/$$*/*.h) ui/ui.h dsp/eq_design.h dsp/os_math.h dsp/os_dsp.h dsp/tuner.h dsp/drums.h dsp/looper.h drivers/presets.h drivers/slots.h drivers/flash.h $(COMMON) $(APP_LD) include/rt.h version.mk $(OUT)/libdrivers.a $(OUT)/libdsp.a $(OUT)/libusb.a
 	@mkdir -p $(OUT)
 	@mkdir -p $(OUT)/apps/$*
 	@# (v74: the app's own sources as objects, so app.ld can find apps/v7-ui/main.o's read-only data by name)
 	for f in $(wildcard apps/$*/*.c); do \
 	    $(CC) $(CFLAGS) $(VERFLAGS) -Idsp -Iusb -Iui -I$(TUSB) -I$(TP)/CMSIS-Core/Include -c $$f -o $(OUT)/apps/$*/$$(basename $$f .c).o || exit 1; \
 	done
-	$(CC) $(CFLAGS) $(VERFLAGS) -Idsp -Iusb -Iui -I$(TUSB) -I$(TP)/CMSIS-Core/Include $(LDFLAGS) -T apps/common/app.ld -Wl,-Map=$(OUT)/$*.map \
+	$(CC) $(CFLAGS) $(VERFLAGS) -Idsp -Iusb -Iui -I$(TUSB) -I$(TP)/CMSIS-Core/Include $(LDFLAGS) -T $(APP_LD) -Wl,-Map=$(OUT)/$*.map \
 	    $(if $(wildcard apps/$*/usb_descriptors.c),$(USB_REQ)) \
-	    $(COMMON) $(patsubst apps/$*/%.c,$(OUT)/apps/$*/%.o,$(wildcard apps/$*/*.c)) $(if $(filter v7-ui,$*),$(OUT)/fxpack.o) \
+	    $(COMMON) $(patsubst apps/$*/%.c,$(OUT)/apps/$*/%.o,$(wildcard apps/$*/*.c)) $(if $(filter v7-ui,$*),$(OUT)/fxpack.o $(SHELL_OBJ)) \
 	    $(OUT)/libusb.a $(OUT)/libdsp.a $(OUT)/libdrivers.a -lgcc -o $@
 	$(SIZE) $@
 
@@ -178,6 +217,11 @@ $(OUT)/fxpack.S: $(FXMOD_DEPS)
 	env -u CXX -u CC python3 -I ../tools/fxmods.py $(OUT)   # (its measuring program is for this computer)
 $(OUT)/fxpack.o: $(OUT)/fxpack.S
 	$(CC) $(CPU) -c $< -o $@
+
+$(OUT)/shelltest.o: sdk/shell/test/tiny_home.cpp sdk/shell/osshell_abi.h sdk/shell/shell.ld ../tools/osshell_pack.py
+	@mkdir -p $(OUT)
+	python3 -I ../tools/osshell_pack.py $< $(OUT)/shelltest.osshell --id open-stomp.test --name "Tiny Home" --pie --asm $(OUT)/shelltest.S
+	$(CC) $(CPU) -c $(OUT)/shelltest.S -o $@
 
 $(OUT)/%.bin: $(OUT)/%.elf
 	$(OBJCOPY) -O binary -R .res $< $@

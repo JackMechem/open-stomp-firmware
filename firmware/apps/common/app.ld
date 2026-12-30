@@ -5,7 +5,8 @@ MEMORY
     ITCM (rwx) : ORIGIN = 0x00000000, LENGTH = 0x3F000
     DTCM (rw)  : ORIGIN = 0x20000000, LENGTH = 0x40000
     OCRAM (rw) : ORIGIN = 0x20200000, LENGTH = 0x40000
-    SDRAM (rw) : ORIGIN = 0x80100000, LENGTH = 0x01F00000  /* 32 MB at 0x80000000 (BR0); the first 1 MB: framebuffer */
+    SDRAM (rw) : ORIGIN = 0x80140000, LENGTH = 0x01EC0000  /* 32 MB at 0x80000000 (BR0); before this: the framebuffer, and from
+                                                             0x80080000 the memory of a UI shell (drivers/shell.h SHELL_END) */
     RES (r)    : ORIGIN = 0x600C0000, LENGTH = 0x40000     /* v48: read in place (XIP). v68: after both app slots (the
                                                              one file for every model holds the app at 0x60040000 and
                                                              again at 0x60080000, mkupdate solo); stock tables there */
@@ -47,7 +48,7 @@ SECTIONS
     /DISCARD/ : { *(.ARM.exidx*) *(.ARM.attributes) *(.comment) }
     __stack_top = ORIGIN(DTCM) + LENGTH(DTCM);
     ASSERT(__bss_end + 0x6000 <= __stack_top, "DTCM: less than 24 KB left for the stack (stack margin)")
-    ASSERT(ADDR(.sdram) + SIZEOF(.sdram) <= 0x80200000, ".sdram: past its 1 MB (MPU region 9)")
+    ASSERT(ADDR(.sdram) + SIZEOF(.sdram) <= 0x80200000, ".sdram: past its 768 KB (MPU region 9: 1 MB from 0x80100000)")
     ASSERT(SIZEOF(.tuner) <= 0x100000, ".tuner: past its 1 MB (MPU region 11)")
     ASSERT(SIZEOF(.looper) <= 0x1900000, ".looper: past the SDRAM's end")
     ASSERT(__modcode_end - __modcode_start >= 0xC000, "ITCM: less than 48 KB left for the effect modules' code")

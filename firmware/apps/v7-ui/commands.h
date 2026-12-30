@@ -6,7 +6,7 @@
 /* build 131 (#70): a checksum (FNV-1a) of what fxinfo tells about every module, for fxlist's sum= */
 static uint32_t fx_h(uint32_t h, uint32_t v) { for (int i = 0; i < 4; i++) { h ^= v >> (8 * i) & 255u; h *= 16777619u; } return h; }
 static uint32_t fx_hs(uint32_t h, const char *t) { for (; t && *t; t++) { h ^= (uint8_t)*t; h *= 16777619u; } return fx_h(h, 0); }
-static uint32_t fx_sum(void)
+UI_COLD static uint32_t fx_sum(void)
 {
     uint32_t h = 2166136261u;
     int n = fxreg_count();
@@ -32,6 +32,19 @@ static uint32_t fx_sum(void)
     return h;
 }
 
+#ifdef SHELL_COMMANDS
+/* Shells (drivers/shellstore.h): what an install or a delete says, by its number. In flash, with its strings */
+UI_COLD static const char *shs_why(int e)
+{
+    static const char *const w[] = {"", "not a shell", "made for older firmware", "made for newer firmware", "length", "damaged", "too big",
+        "bad id", "code too big", "needs too much memory", "not made for this pedal", "id clash", "full", "flash", "no such shell"};
+    return w[e];
+}
+#endif
+
+#ifdef SHELL_COMMANDS
+UI_COLD static char *put_int(char *o, int v) { if (v < 0) *o++ = '-'; return fmt_u(o, (uint32_t)(v < 0 ? -v : v)); }
+#endif
 UI_COLD static void command(const char *c)
 {
     char buf[CMD_BUF], *o = buf;                          /* (long replies go out in pieces: ROOM) */
@@ -436,6 +449,132 @@ UI_COLD static void command(const char *c)
         if (e) { *o++ = ' '; o = put(o, e); }
         goto done;
     }
+#ifdef SHELL_COMMANDS
+    if (word(c, "shlist")) {                               /* the shells: the factory one, those installed (shinfo: each one) */
+        uint32_t h = fx_h(2166136261u, NEW_CRC);
+        int n = shs_n();
+        for (int i = 0; i < n; i++) { h = fx_h(h, shellstore_at(i)->num); h = fx_h(h, shellstore_at(i)->crc); }
+        h = fx_h(h, (uint32_t)sh_gone());
+        o = put(o, "shlist n="); o = fmt_u(o, (uint32_t)n + 1u); *o++ = '/'; o = fmt_u(o, SHELLSTORE_MAX);
+        o = put(o, " max="); o = fmt_u(o, SHELL_FILE_MAX);
+        o = put(o, " format="); o = fmt_u(o, OSS_FORMAT); o = put(o, " abi="); o = fmt_u(o, OSS_ABI);
+        o = put(o, " sum="); o = fmt_u(o, h); o = put(o, " cur="); o = fmt_u(o, sh_run);
+        goto done;
+    }
+    if ((r = word(c, "shinfo"))) {
+        uint32_t i = 0;
+        const char *q = r;
+        while (*q == ' ') q++;
+        const struct shellinfo *s = *q >= '0' && *q <= '9' ? (q = parse_u(q, &i), i > SHELLSTORE_MAX ? 0 : sh_at((int)i)) : 0;
+        if (!s) { o = put(o, "err shinfo <i>"); goto done; }
+        o = put(o, "shinfo i="); o = fmt_u(o, i); o = put(o, " num="); o = fmt_u(o, s->num);
+        o = put(o, " factory="); o = fmt_u(o, s->num == SH_NEW); o = put(o, " off="); o = fmt_u(o, sh_off(s->num));
+        o = put(o, " hidden="); o = fmt_u(o, s->num == SH_NEW && sh_gone());
+        o = put(o, " ver="); o = fmt_u(o, s->version); o = put(o, " abi="); o = fmt_u(o, s->abi);
+        o = put(o, " state="); o = put(o, s->state == SHS_OK ? "ok" : s->state == SHS_OLDER ? "older" : s->state == SHS_NEWER ? "newer" : "model");
+        o = put(o, " size="); o = fmt_u(o, s->size); o = put(o, " screens="); o = fmt_u(o, s->screens);
+        o = put(o, " models="); o = fmt_u(o, s->models);
+        o = put(o, " id="); o = put_pct(o, s->id); o = put(o, " name="); o = put_pct(o, s->name);
+        o = put(o, " author="); o = put_pct(o, s->author);
+        o = put(o, " settings="); o = fmt_u(o, s->nsettings);
+        for (int k = 0; k < s->nsettings; k++) {
+            struct oss_setting t;
+            if (sh_setting(s, k, &t)) break;
+            ROOM();
+            const int v[4] = {t.lo, t.hi, t.def, t.step};
+            o = put(o, " s"); o = fmt_u(o, (uint32_t)k); *o++ = '='; o = put_pct(o, t.name);
+            *o++ = ','; o = fmt_u(o, t.key); *o++ = ','; o = fmt_u(o, t.type);
+            for (int j = 0; j < 4; j++) { *o++ = ','; o = put_int(o, v[j]); }
+            *o++ = ','; o = put_pct(o, t.unit); *o++ = ',';
+            for (int j = 0; j < t.nlabels; j++) {
+                char l[17];
+                ROOM();
+                if (j) *o++ = ';';
+                if (!sh_label(s, k, j, l)) o = put_pct(o, l);
+            }
+        }
+        goto done;
+    }
+    if ((r = word(c, "shput"))) {                          /* install a shell: shput <len> <crc32>, then the file (as fxput) */
+        uint32_t len = 0, crc = 0;
+        const char *q = r;
+        while (*q == ' ') q++;
+        q = parse_u(q, &len);
+        while (*q == ' ') q++;
+        if (!(*q >= '0' && *q <= '9')) { o = put(o, "err shput <len> <crc32>"); goto done; }
+        parse_u(q, &crc);
+        if (out_ble || !flash_ok || len < sizeof(struct oss_header) || len > SHELL_FILE_MAX) { o = put(o, "err shput size"); goto done; }
+        shs_n();
+        up.active = 1; up.ble = 0; up.len = len; up.got = 0; up.crc = crc; up.last_ms = 0; up.dw = 0; up.fx = 2; up.lw = 0;
+        o = put(o, "ready");
+        goto done;
+    }
+    if ((r = word(c, "shdel")) || (r = word(c, "shrestore"))) {   /* off the pedal; the factory one: off its lists, and back */
+        const int back = c[2] == 'r';
+        uint32_t num = 0;
+        const char *q = r;
+        while (*q == ' ') q++;
+        if (!(*q >= '0' && *q <= '9')) { o = put(o, back ? "err shrestore <num>" : "err shdel <num>"); goto done; }
+        parse_u(q, &num);
+        shs_n();
+        int e = !flash_ok ? SHSE_FLASH : num == SH_NEW ? sh_factory(!back) ? SHSE_NONE : 0 : back ? SHSE_NONE : shellstore_del(num);
+        o = put(put(o, e ? "err " : "ok "), back ? "shrestore" : "shdel");
+        if (e) { *o++ = ' '; o = put(o, shs_why(e)); }
+        else if (num != SH_NEW) sh_store_changed(num, 1);
+        goto done;
+    }
+    if ((r = word(c, "shsel")) || (r = word(c, "shget")) || (r = word(c, "shset"))) {   /* choose one (0: the original); its
+                                                              settings' values: all, or change one */
+        const char what = c[2], *q = r;                    /* 's'el, 'g'et, 's'et */
+        const int set = c[3] == 'e' && c[4] == 't' && what == 's';
+        uint32_t num = 0, key = 0, v = 0;
+        while (*q == ' ') q++;
+        if (!(*q >= '0' && *q <= '9')) { o = put(o, set ? "err shset <num> <key> <value>" : what == 'g' ? "err shget <num>" : "err shsel <num>"); goto done; }
+        q = parse_u(q, &num);
+        const struct shellinfo *s = num && !(num == SH_NEW && sh_gone()) ? sh_info(num) : 0;
+        if (!s && (num || what == 'g' || set)) { o = put(put(put(o, "err "), set ? "shset" : what == 'g' ? "shget" : "shsel"), " no such shell"); goto done; }
+        struct oss_setting t;
+        if (what == 'g') {
+            o = put(o, "shget num="); o = fmt_u(o, num);
+            for (int k = 0; k < s->nsettings && !sh_setting(s, k, &t); k++) {
+                ROOM();
+                *o++ = ' '; o = fmt_u(o, t.key); *o++ = '='; o = put_int(o, sh_value(num, &t));
+            }
+            goto done;
+        }
+        if (!set) {
+            static const uint8_t why[4] = {SHSE_OK, SHSE_OLDER, SHSE_NEWER, SHSE_MODEL};
+            const char *e = s && s->state != SHS_OK ? shs_why(why[s->state]) : sh_choose(num) ? "failed" : 0;
+            if (e) { o = put(put(o, "err shsel "), e); goto done; }
+            o = fmt_u(put(o, "ok shsel num="), num);
+            goto done;
+        }
+        while (*q == ' ') q++;
+        const char *q0 = q;
+        q = parse_u(q, &key);
+        const int some = q != q0;
+        while (*q == ' ') q++;
+        const int neg = *q == '-';
+        if (neg) q++;
+        q0 = q;
+        q = parse_u(q, &v);
+        if (!some || q == q0) { o = put(o, "err shset <num> <key> <value>"); goto done; }
+        int k = 0;
+        while (k < s->nsettings && (sh_setting(s, k, &t) || t.key != key)) k++;
+        const char *e = 0;
+        const int val = v > 32768u ? 40000 : neg ? -(int)v : (int)v;
+        if (k == s->nsettings) e = "no such setting";
+        else if (val < t.lo || val > t.hi || (t.type == OSS_NUMBER && t.step > 1 && (val - t.lo) % t.step)) e = "range";
+        else {
+            if (sh_put(num, &t, k, val)) { o = put(o, "err shset no room"); goto done; }
+            sh_olds_out();
+            if (sh_save()) e = "flash";
+        }
+        if (e) { o = put(put(o, "err shset "), e); goto done; }
+        o = put(o, "ok shset num="); o = fmt_u(o, num); *o++ = ' '; o = fmt_u(o, key); *o++ = '='; o = put_int(o, val);
+        goto done;
+    }
+#endif
     if (word(c, "report")) { o = report_usb(buf, o); goto done; }   /* build 104: Developer > Save a Report */
     if (word(c, "prof")) {                                 /* v59e: the dearest DSP block since the last 'prof', by block */
         uint32_t each[DSP_INST + 1], t = dsp_prof(each, 1);
@@ -662,6 +801,9 @@ UI_COLD static void command(const char *c)
         goto done;
     }
     if ((r = word(c, "restest"))) { o = restest_usb(o, *r ? r + 1 : r); goto done; }   /* build 105 (settings.h) */
+#ifdef SHELL_TEST
+    if ((r = word(c, "shelltest"))) { o = shelltest_usb(o, r); goto done; }   /* shelltest.h: not in a release */
+#endif
     if (word(c, "version")) {                             /* v63: ok version <MAJOR.MINOR.PATCH> build <n> model=<n> */
         o = put(o, "ok version " FW_VERSION " build "); o = fmt_u(o, FW_BUILD);
         o = put(o, " model="); o = fmt_u(o, (uint32_t)hw_model);

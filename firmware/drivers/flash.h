@@ -18,6 +18,10 @@
  * this firmware and by the boot program; flashing the official file writes them back) */
 #define FLASH_WRITABLE3_LO 0x00700000u
 #define FLASH_WRITABLE3_HI 0x00900000u
+/* installed shells (drivers/shellstore.h), in the same old resources: also unused by the boot program, the unit config and
+ * the update loader, and the same in every unit's flash as in the official file (analysis/ui-shells.md) */
+#define FLASH_WRITABLE4_LO 0x00900000u
+#define FLASH_WRITABLE4_HI 0x00A80000u
 int flash_writable(uint32_t off, uint32_t len);               /* the whole range inside one writable range */
 
 int flash_init(void);                                         /* stock's LUT, 60 MHz, 16 MB */

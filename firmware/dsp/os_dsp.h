@@ -164,6 +164,9 @@ void dsp_process(const float *in, float *out, int n, const struct dsp_params *p)
 /* v59e: the dearest block since the last reset: its cycles (returned) and each instance's (each[0..DSP_INST); each[DSP_INST]:
  * the rest of dsp_process). Zero on the desktop. */
 uint32_t dsp_prof(uint32_t *each, int reset);
+/* build 185: every instance's cycles since the start, added up in sum[DSP_INST] (they wrap: take differences); returns the
+ * blocks they are of. Call it with the audio interrupt off */
+uint32_t dsp_load(uint32_t *sum);
 /* v73: where the Native / Light crossfade is (0 Native .. 1 Light). At 1, Native is idle (its history stale): the app
  * prewarms it (nam_reset, while amp_light is still 1) before sending 0. */
 float dsp_amp_light(void);

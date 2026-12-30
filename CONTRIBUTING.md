@@ -18,6 +18,7 @@ step-by-step notes for the most common changes.
 - **Improve the user guide** in [`docs/guide/`](docs/guide/README.md): fixes to anything unclear or wrong.
 - **Write an effect** with the [effect SDK](firmware/sdk/README.md). An effect is a module that the pedal installs,
   so it needs no change to the firmware.
+- **Write a shell**, another look for the pedal's screens, with the [shell SDK](firmware/sdk/shell/README.md) (a draft).
 - **Write code.** The README's [to-do list](README.md#to-do) and the
   [open issues](https://github.com/JackMechem/open-stomp-firmware/issues) are where help is wanted.
 
@@ -159,7 +160,7 @@ Run steps 1 to 3 before you open a pull request.
 | `firmware/dsp/` | The sound: the chain, the effect engines, NAM, IR convolution, tuner, looper, drums |
 | `firmware/drivers/` | Hardware and storage: audio, screen, flash, presets, model / IR slots, the module loader and sandbox, Bluetooth, power |
 | `firmware/usb/` | USB (TinyUSB): serial, audio, MIDI |
-| `firmware/sdk/` | The effect SDK |
+| `firmware/sdk/` | The effect SDK, and the shell SDK in `shell/` |
 | `firmware/harness/`, `tests/` | Desktop checks and emulator tests |
 | `tools/` | Update files, the flasher, model and IR conversion, the USB console, the guide's pictures |
 | `analysis/` | Notes on the hardware and on design decisions, one per topic |

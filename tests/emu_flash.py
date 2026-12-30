@@ -13,6 +13,7 @@ checks against SORAN's own flash tables need images/app1_master.bin (vendor, pri
 import os
 import re
 import struct
+import subprocess
 import sys
 import zlib
 from pathlib import Path
@@ -194,6 +195,8 @@ mu.hook_add(UC_HOOK_MEM_WRITE, on_write, begin=FX, end=FX + 0x400)
 mu.hook_add(UC_HOOK_CODE, lambda uc, a, s, d: uc.emu_stop() if a == STOP else None, begin=STOP, end=STOP)
 import thumb_it  # noqa: E402  (Unicorn's IT-block bug)
 thumb_it.install(mu, elf, default=False)       # (not needed here: tests/thumb_it.py)
+import emu_guest  # noqa: E402  (the shell that draws the New Interface runs in the sandbox)
+emu_guest.install(mu, sym)
 # boot LUT (FCFB) as the boot ROM leaves it
 fcfb = struct.unpack_from("<64I", FLASH0, 0x80)
 st["lut"] = list(fcfb)
@@ -349,7 +352,8 @@ BUF, BUF2 = 0x20230000, 0x20238000
 LO, HI = 0x00EE0000, 0x01000000
 LO2, HI2 = 0x00200000, 0x00690000                       # v33: slots 11-50, presets 21-100; v38: slots 51-100 (flash.h)
 LO3, HI3 = 0x00700000, 0x00900000                       # v77: installed effect modules (flash.h, fxstore.h)
-inside = lambda i: LO <= i < HI or LO2 <= i < HI2 or LO3 <= i < HI3
+LO4, HI4 = 0x00900000, 0x00A80000                       # installed shells (flash.h, shellstore.h)
+inside = lambda i: LO <= i < HI or LO2 <= i < HI2 or LO3 <= i < HI3 or LO4 <= i < HI4
 
 # 1. init
 r = call("flash_init")
@@ -438,7 +442,9 @@ check("presets 21 and 100 are at 0x3E0000 and 0x42F000; 101 is none", call("pres
 check("the guard refuses the update loader, its staged copy, the app and the gap", all(
       call("flash_writable", a, 0x1000) == 0 for a in (0x20000, 0x40000, 0x7F000, 0x180000, 0x1FF000, 0x690000, 0xEDF000))
       and call("flash_writable", 0x200000, 0x1000) == 1 and call("flash_writable", 0x42F000, 0x1000) == 1
-      and call("flash_writable", 0x68F000, 0x1000) == 1 and call("flash_writable", 0x68F000, 0x2000) == 0)
+      and call("flash_writable", 0x68F000, 0x1000) == 1 and call("flash_writable", 0x68F000, 0x2000) == 0
+      and call("flash_writable", 0xA7F000, 0x1000) == 1 and call("flash_writable", 0xA7F000, 0x2000) == 0
+      and call("flash_writable", 0xA80000, 0x1000) == 0 and call("flash_writable", 0xC00000, 0x1000) == 0 and call("flash_writable", 0xE40000, 0x1000) == 0)
 r = call("slot_save", 2, 9, BUF, len(img))
 check("IR kind rejects a NAM image", r < 0)
 st["ops"].clear()
@@ -4317,6 +4323,129 @@ if "command" in sym and "accept_upload" in sym:
     diff = [i for i in range(0, 0x1000000, 0x1000) if flash[i:i + 0x1000] != FLASH0[i:i + 0x1000]]
     check("app (v77): still nothing outside the writable ranges changed", all(inside(i) for i in diff))
 
+    # 8i. installed shells (drivers/shellstore.c, the commands in commands.h): shput / shlist / shinfo / shdel in the
+    # store's own flash range. Files made here: the store never runs one (tests/shell_sdk_check.py does)
+    import osshell_pack as SP
+    def shell(id_, name="Night Drive", ver=1, code=4000, prog=b"", screens=2, settings=(), models=0xE, stack=1024, arena=0, abi=SP.ABI, fmt=SP.FORMAT, **raw):
+        rows = b"".join(struct.pack("<20sBB2xhhhh4sI8x", s["name"].encode(), s["type"], len(s["labels"]), s["lo"], s["hi"], s["def"],
+                                    s["step"], s["unit"].encode(), s["key"]) for s in settings)
+        lab = [l for s in settings for l in s["labels"]]
+        rows += b"".join(struct.pack("<16s", l.encode()) for l in lab)
+        b_ = rows + bytes(-len(rows) % 32) + (prog or bytes((i_ * 7 + ver) & 255 for i_ in range(code)))
+        h_ = dict(size=SP.struct.calcsize(SP.HDR) + len(b_), code=len(prog) or code, data=0, bss=64, entry=1, nrel=0, nset=len(settings), nlab=len(lab))
+        h_.update(raw)
+        f_ = bytearray(struct.pack(SP.HDR, SP.MAGIC, fmt, abi, h_["size"], 0, h_["code"], h_["data"], h_["bss"], h_["entry"], h_["nrel"], stack, arena,
+                                   screens, models, 0, ver, h_["nset"], h_["nlab"], id_.encode(), name.encode(), b"Test", 4096, b"") + b_)
+        struct.pack_into("<I", f_, 12, zlib.crc32(f_) & 0xFFFFFFFF)
+        return bytes(f_)
+    def shput(f, crc=None):
+        mu.mem_write(sym["rx_buf"], f)
+        wr(UP + 4, len(f)); wr(UP + 8, len(f)); wr(UP + 12, zlib.crc32(f) & 0xFFFFFFFF if crc is None else crc)
+        e = call("accept_shput", BUF)
+        return bytes(mu.mem_read(BUF, e - BUF)).decode()
+    def shinfo(i):
+        return dict(t.split("=", 1) for t in fxcmd(f"shinfo {i}").split()[1:] if "=" in t)
+    hw_ = rd(sym["hw_model"]); wr(sym["hw_model"], 2); model_ = 2
+    def again():                                           # (as after a restart)
+        return call("shellstore_build", model_)
+    before = bytes(flash)
+    for a_ in range(LO4, HI4, 0x1000): flash[a_:a_ + 0x1000] = b"\x5a" * 0x1000   # (the official file's old data there)
+    again(); l0 = fxcmd("shlist")
+    st["ops"].clear()
+    check("app (shells): shlist: an empty store (the factory one is always there), though its flash holds something else", l0.startswith("shlist n=1/10 max=131008 format=1 abi=0 ") and l0.endswith(" cur=0"), l0)
+    look = dict(name="Colours", type=0, lo=0, hi=2, step=1, unit="", key=7, labels=["Pedal", "Night, Blue", "Paper"]); look["def"] = 1
+    num_ = dict(name="Corners", type=2, lo=-4, hi=10, step=2, unit="px", key=9, labels=[]); num_["def"] = 4
+    a1 = shell("test.night-drive", settings=(look, num_))
+    r_ = shput(a1); n1 = fnv("test.night-drive")
+    check("app (shells): shput installs one in place 1 (0x920000: its record, then the file), inside its range only",
+          r_ == f"ok shput num={n1} id=test.night-drive" and bytes(flash[0x920040:0x920040 + len(a1)]) == a1 and flash[0x920000:0x920004] == b"SHST"
+          and st["ops"] and all(LO4 <= a and a + n <= HI4 for _, a, n, _w in st["ops"]), r_)
+    check("app (shells): the record is written last", st["ops"][-1][0] == "program" and st["ops"][-1][1] == 0x920000, str(st["ops"][-1]))
+    i0 = shinfo(1)
+    check("app (shells): shinfo: who it is, its settings and their choices",
+          i0.get("num") == str(n1) and i0.get("state") == "ok" and i0.get("name") == "Night%20Drive" and i0.get("author") == "Test" and i0.get("ver") == "1"
+          and i0.get("settings") == "2" and i0.get("s0") == "Colours,7,0,0,2,1,1,,Pedal;Night%2C%20Blue;Paper" and i0.get("s1") == "Corners,9,2,-4,10,4,2,px,",
+          str(i0)[:400])
+    dam = bytearray(a1); dam[-1] ^= 1
+    outs = [shput(bytes(dam)), shput(a1, crc=1), shput(shell("Bad Id")), shput(shell("x.y", fmt=0)), shput(shell("x.y", abi=1)), shput(a1[:300]), shput(b"x" * 400),
+            shput(shell("x.y", models=1 << 3)), shput(shell("x.y", arena=0x18000)), shput(shell("x.y", stack=0xFFFFFFF8)),
+            shput(shell("x.y", code=4000, entry=2)), shput(shell("x.y", settings=(dict(look, hi=5),))), shput(shell("x.y", nlab=3)), shput(shell("x.y", name=""))]
+    check("app (shells): refused, each with its reason: damaged, a bad transfer, a bad id, older / newer, cut off, no shell, another pedal's, too much "
+          "memory, parts that don't add up, settings that make no sense, no name",
+          outs == ["err shput " + w for w in ("damaged", "crc", "bad id", "made for older firmware", "made for newer firmware", "length", "not a shell",
+                   "not made for this pedal", "needs too much memory", "damaged", "damaged", "damaged", "damaged", "bad id")], str(outs))
+    c_ = [fxcmd(x) for x in (f"shput {131009} 1", "shput 100 1", "shput 5000", "shinfo", "shinfo 5", "shdel", "shdel 12345")]
+    check("app (shells): the commands' own errors", c_ == ["err shput size", "err shput size", "err shput <len> <crc32>", "err shinfo <i>", "err shinfo <i>",
+          "err shdel <num>", "err shdel no such shell"] and again() == 1, str(c_))
+    r_ = fxcmd(f"shput {len(a1)} 1"); act = (rd(UP), rd(UP + 28)); wr(UP, 0)
+    check("app (shells): shput <len> <crc32> asks for the file", r_ == "ready" and act == (1, 2), f"{r_} {act}")
+
+    # power lost after every single flash operation of an update, and in the middle of each: the old one or the new one
+    a2 = shell("test.night-drive", ver=2, code=9000, settings=(look, num_))
+    start = bytes(flash); snaps = []
+    def cut(i_state):
+        flash[:] = i_state
+        n_ = again()
+        s_ = shinfo(1) if n_ else {}
+        good = n_ == 1 and s_.get("ver") in ("1", "2")
+        if good:                                           # (and the file it stands for is whole)
+            want = a1 if s_["ver"] == "1" else a2
+            at_ = call("shellstore_file", call("shellstore_at", 0))
+            good = bytes(flash[at_:at_ + len(want)]) == want
+        return good, s_.get("ver")
+    class Ops(list):                                       # (after each operation: the flash as it is)
+        def append(self, op):
+            list.append(self, op); snaps.append((op, None))
+    keep = st["ops"]; st["ops"] = Ops()
+    r_ = shput(a2); ops_ = list(st["ops"]); st["ops"] = keep
+    after = bytes(flash)
+    flash[:] = start                                       # played back, one operation at a time
+    res_, half = [], 0
+    src_ = {}
+    for a_ in range(LO4, HI4, 0x100):
+        if after[a_:a_ + 0x100] != start[a_:a_ + 0x100]: src_[a_] = after[a_:a_ + 0x100]
+    img = bytearray(start)
+    for kind, a_, n_, _w in ops_:
+        for part in (2, 1):                                # half of it, then all
+            now = bytearray(img)
+            m_ = (0x1000 if kind == "erase" else n_) // part
+            b0 = a_ & ~0xFFF if kind == "erase" else a_
+            now[b0:b0 + m_] = b"\xff" * m_ if kind == "erase" else bytes(x & y for x, y in zip(img[b0:b0 + m_], after[b0:b0 + m_]))
+            res_.append(cut(now))
+        img = now
+    check("app (shells): an update cut off after or in the middle of any flash operation leaves the old version or the new one, whole",
+          r_.startswith("ok shput") and len(res_) > 40 and all(g for g, _ in res_) and {v for _, v in res_} == {"1", "2"} and bytes(img) == after,
+          f"{r_} {len(res_)} states, {sum(not g for g, _ in res_)} bad, versions {[v for _, v in res_].count('1')} / {[v for _, v in res_].count('2')}")
+    flash[:] = after; again()
+    check("app (shells): the update took another place, the old one's record is erased", flash[0x940000:0x940004] == b"SHST" and
+          flash[0x920000:0x920040] == b"\xff" * 0x40 and shinfo(1).get("ver") == "2")
+    # both records there (power lost between the last two steps): the newer counts; deleting it doesn't bring the old one back
+    both = bytearray(after); both[0x920000:0x930000] = start[0x920000:0x930000]
+    flash[:] = both; n_ = again(); v_ = shinfo(1).get("ver"); d_ = fxcmd(f"shdel {n1}")
+    check("app (shells): with both versions' records there, the newer one counts; shdel removes both",
+          (n_, v_, d_) == (1, "2", "ok shdel") and again() == 0, f"{n_} {v_} {d_}")
+
+    # full: 10 shells, one place left for updates
+    outs = [shput(shell(f"test.s{i_}", name=f"Shell {i_}", code=800)) for i_ in range(11)]
+    up_ = shput(shell("test.s5", name="Shell 5", ver=9, code=800))
+    vers = [shinfo(i_ + 1).get("ver") for i_ in range(10)]
+    check("app (shells): 10 fit, the next is refused; one of them can still be updated", all(o_.startswith("ok") for o_ in outs[:10]) and
+          outs[10] == "err shput full" and up_.startswith("ok") and fxcmd("shlist").startswith("shlist n=11/10 ") and vers.count("9") == 1, f"{outs[8:]} {up_}")
+    big_ = shell("test.big", code=(131008 - 192) & ~7)
+    d_ = [fxcmd(f"shdel {fnv(f'test.s{i_}')}") for i_ in range(10)]
+    r_ = shput(big_); t_ = shput(shell("test.big2", code=((131008 - 192) & ~7) + 8))
+    check("app (shells): deleted, all of them; the largest file fits, a larger one is refused", set(d_) == {"ok shdel"} and r_.startswith("ok") and
+          t_ == "err shput too big" and fxcmd("shlist").startswith("shlist n=2/10 "), f"{set(d_)} {r_} {t_}")
+    # one made for another firmware's ABI is listed (so that it can be updated or deleted), not as one that runs
+    at_ = call("shellstore_file", call("shellstore_at", 0))
+    flash[at_ + 6:at_ + 8] = struct.pack("<H", 1)
+    again()
+    check("app (shells): an installed one this firmware can't run is listed as such", shinfo(1).get("state") == "newer" and shinfo(1).get("settings") == "0",
+          str(shinfo(1))[:200])
+    other = bytes(flash[:LO4]) + bytes(flash[HI4:])
+    check("app (shells): nothing outside the store's range changed", other == before[:LO4] + before[HI4:])
+    flash[:] = before; wr(sym["hw_model"], hw_); again()
+
     # v74: the interrupt code (the audio processor with every block on, the input tick, the overload guard) reads
     # nothing from the resource area (the app's read-only data in flash: unreadable while a flash command runs).
     # (Only while they run: a read hook on the whole run changes the emulator's timing.) Statically: res_check.py.
@@ -4368,7 +4497,7 @@ if "command" in sym and "accept_upload" in sym:
     check("app (#104): Screen Brightness 50 %: half of each colour is sent, the framebuffer unchanged; 100 %: sent as drawn",
           list(g50) == [half(c_) for c_ in px_] and struct.unpack("<8H", bytes(mu.mem_read(0x80000000, 16))) == tuple(px_)
           and d50 == 0x80040000 and d100 == 0x80000000, f"{[hex(x) for x in g50]} {d50:#x} {d100:#x}")
-    if BOTH:                                               # Settings > Appearance > Use New Interface
+    if BOTH:                                               # Settings > Appearance > Shell: the New Interface
         def both_bg(n_=2):
             for _ in range(n_): call("prefs_apply"); call("theme_apply"); call("ui_refresh")
         def both_look(k_):                                 # Appearance, its row k_
@@ -4383,14 +4512,17 @@ if "command" in sym and "accept_upload" in sym:
             both_look(3); a_ = both_scr(); call("ui_go_home"); call("ui_sys_button"); both_bg(); a_ += both_scr()
             call("ui_go_home"); call("ui_home_view_sync", 0); both_bg(); return a_, both_scr(), both_name(0)
         wf(sym["s_new_ui"], 0.0); wf(sym["s_home"], 0.0); call("ui_footer", 500); both_bg(110); v0 = both_views()
-        both_look(19); call("ui_input", 0, 1, 0); both_bg(); on_ = (fl(sym["s_new_ui"]), mu.mem_read(sym["ui_new"], 1)[0], ustr())
-        v1 = both_views(); call("settings_save"); wf(sym["s_home"], 2.0); both_bg()
-        both_look(18); call("ui_input", 0, 1, 0); both_bg(); v2 = both_views(); hv_ = fl(sym["s_home"])
-        call("settings_load"); both_bg(); again = mu.mem_read(sym["ui_new"], 1)[0]
-        wf(sym["s_new_ui"], 0.0); both_bg()
-        check("app (new interface): the switch turns it on and off from its row, the knob stays on it (Dial Position "
+        def pick_(row_, d_):                               # the row Shell's list: d_ on, and a press
+            both_look(row_); call("ui_input", 0, 1, 0); both_bg(); call("ui_input", d_, 0, 0); both_bg()
+            was_ = mu.mem_read(sym["ui_new"], 1)[0]; call("ui_input", 0, 1, 0); both_bg(); return was_
+        w1_ = pick_(19, 1); on_ = (fl(sym["s_new_ui"]), mu.mem_read(sym["ui_new"], 1)[0], ustr())
+        v1 = both_views(); wr(sym["main_ms"], rd(sym["main_ms"]) + 200); both_bg(); call("settings_all_save"); wf(sym["s_home"], 2.0); both_bg(); img_ = bytes(flash)
+        w2_ = pick_(18, -1); v2 = both_views(); hv_ = fl(sym["s_home"])
+        call("settings_all_save"); flash[:] = img_; call("settings_load"); call("shells_go", 0); both_bg(); again = mu.mem_read(sym["ui_new"], 1)[0]
+        wf(sym["s_new_ui"], 0.0); both_bg(); on_ += (w1_, w2_)
+        check("app (new interface): it is chosen in the list Shell, and the original too, once the list is closed; the knob stays on the row (Dial Position "
               "goes); Settings takes the new look's colours; Home and the Preset page change, and come back as they were (from the Live view too); it is saved",
-              on_ == (1.0, 1, "settings:5.18") and v0[0] != v1[0] and v0[0] == v2[0] and v0[1] != v1[1] and v0[1] == v2[1]
+              on_ == (1.0, 1, "settings:5.18", 0, 1) and v0[0] != v1[0] and v0[0] == v2[0] and v0[1] != v1[1] and v0[1] == v2[1]
               and (v0[2], v1[2], v2[2]) == ("Volume", "Save", "Volume") and hv_ == 0.0 and again == 1,
               f"{on_} {v0[0] == v1[0]} {v0[0] == v2[0]} {v0[1] != v1[1]} {v0[1] == v2[1]} {v0[2]} {v1[2]} {v2[2]} {hv_} {again}")
         # The New Interface: nothing loads over unsaved edits, or saves, without being asked for. nu_: Lite, Home = Performance
@@ -4546,7 +4678,7 @@ if "command" in sym and "accept_upload" in sym:
             m9.append([o_["Appearance"].get("Home Screen"), n_["Appearance"].get("Home Screen"), set(o_["Appearance"]) ^ set(n_["Appearance"]),
                        sorted(gone_ & set(o_.get("Knob and Buttons", {}))), set(o_.get("Knob and Buttons", {})) ^ set(n_.get("Knob and Buttons", {}))])
         check("app (new interface): Settings: Home Screen has Live too; the Tiny Stomp's settings for the original menu only show "
-              "with that one", m9 == [[1.0, 2.0, {"Dial Position"}, [], set()], [1.0, 2.0, {"Dial Position"}, sorted(gone_), gone_]], f"{m9}")
+              "with that one", m9 == [[1.0, 2.0, {"Dial Position", "Style", "Colours", "Font"}, [], set()], [1.0, 2.0, {"Dial Position", "Style", "Colours", "Font"}, sorted(gone_), gone_]], f"{m9}")
         # 4, 46, 47: Block Controls, Chain Tiles Show, Tile Labels and Level Meters change the new screens too (the EQ page: no dials)
         def shot_(page_, **set_):
             was_ = {k_: fl(sym[k_]) for k_ in set_}
@@ -4566,13 +4698,13 @@ if "command" in sym and "accept_upload" in sym:
         check("app (new interface): dials in a block's boxes (not the EQ's), Chain Tiles Show, Tile Labels and Level Meters are drawn",
               m4 == [True, False, True, True, True, True, True], f"{m4}")
         # Font: Auto is the style's own; it is on the settings link and saved; the original interface keeps the smooth letters
-        m5_ = []; sty_ = fl(sym["s_style_row"]); px_ = lambda: rb8("font_pixel"); hc_ = stub("usb_write", grab_write)
-        for r_ in range(5):
-            wf(sym["s_style_row"], float(r_)); fresh_(); m5_.append(px_())
+        m5_ = []; sty_ = fl(sym["s_ui_style"]); px_ = lambda: rb8("font_pixel"); hc_ = stub("usb_write", grab_write)
+        for r_ in (0, 1, 3, 4, 5):                         # (as saved: Aeon, Lofi, Brutal, Soft, Glass)
+            wf(sym["s_ui_style"], float(r_)); fresh_(); m5_.append(px_())
         cmd("ui_font 1"); both_bg(); m5_.append(px_()); a_ = both_scr(); cmd("ui_font 2"); both_bg(); m5_ += [px_(), a_ != both_scr()]
-        cmd("ui_font 1"); both_bg(); m5_.append(a_ == both_scr()); call("settings_save"); wf(sym["s_font"], 0.0); both_bg(); call("settings_load"); both_bg()
+        cmd("ui_font 1"); both_bg(); m5_.append(a_ == both_scr()); wr(sym["main_ms"], rd(sym["main_ms"]) + 200); both_bg(); call("settings_all_save"); wf(sym["s_font"], 0.0); both_bg(); call("settings_load"); call("shells_go", 0); both_bg()
         m5_ += [fl(sym["s_font"]), px_()]; wf(sym["s_new_ui"], 0.0); both_bg(); m5_.append(px_()); cmd("ui_font 3"); m5_.append(fl(sym["s_font"]))
-        mu.hook_del(hc_); wf(sym["s_font"], 0.0); wf(sym["s_style_row"], sty_); call("settings_save"); fresh_()
+        mu.hook_del(hc_); wf(sym["s_font"], 0.0); wf(sym["s_ui_style"], sty_); call("settings_save"); fresh_()
         check("app (new interface): Font: Auto is pixel letters in Aeon and Lofi, smooth in the others; Pixel and Smooth work in any "
               "style, over USB and saved; the original interface stays smooth",
               m5_ == [1, 1, 0, 0, 0, 1, 0, True, True, 1.0, 1, 0, 2.0], f"{m5_}")
@@ -4615,4 +4747,283 @@ if "command" in sym and "accept_upload" in sym:
               "from there: over the page it was held on", m8 == ["home", 700, "home", 700, True, 2, True], f"{m8}")
         model_(0); fresh_()
         wf(sym["s_list_hold"], was_lh); wf(sym["s_list_load"], was_ll); wf(sym["s_new_ui"], 0.0); wf(sym["s_home"], 0.0); both_bg()
+
+        # 8j. the shells chosen (apps/v7-ui/shells.h, drivers/shellval.c): the row Shell, the USB commands, the settings older Managers
+        # know, power cuts, shells that fail. Test shells: machine code that draws a stripe; its setting "Fail" 1: it faults, 2: it hangs
+        P0 = 0x900000; NEW = fnv("os.new-interface"); hk_ = stub("usb_connected"); model_(0)
+        PROG = bytes.fromhex("4169012900d101df022900d102df026e4ff61f0340f6002122f8023b0139fbd1012141674160704700bf00bfaff30080")
+        fail = dict(name="Fail", type=2, lo=0, hi=9, step=1, unit="", key=5, labels=[]); fail["def"] = 0
+        hue = dict(name="Hue", type=0, lo=0, hi=2, step=1, unit="", key=6, labels=["Red", "Green", "Blue"]); hue["def"] = 1
+        glow = dict(name="Glow", type=1, lo=0, hi=1, step=1, unit="", key=8, labels=[]); glow["def"] = 1
+        mk_ = lambda id_, name_="Stripes", ver=1, **s_: shell(id_, name=name_, ver=ver, prog=PROG, settings=(dict(fail, **s_), hue, glow, dict(num_, name="Edge")), screens=2)
+        A_, B_ = fnv("test.stripes"), fnv("test.other")
+        i32 = lambda n_: rd(sym[n_])
+        cur_ = lambda: int(fxcmd("shlist").split("cur=")[1])
+        def sh_all():                                      # every shell by its num
+            n_ = int(fxcmd("shlist").split("n=")[1].split("/")[0]); r_ = [shinfo(k_) for k_ in range(n_)]
+            return {int(x["num"]): x for x in r_}
+        vals_ = lambda n_: dict(t.split("=") for t in fxcmd(f"shget {n_}").split()[2:])
+        toast_ = lambda: bytes(mu.mem_read(sym["msg"], 48)).split(b"\0")[0].decode()
+        def wait_(ms_=400): wr(sym["main_ms"], i32("main_ms") + ms_); both_bg()
+        def on_again(knob=0, clean=1):                     # power off and on (clean 0: before it had drawn)
+            if clean: wait_(); call("settings_all_save")
+            for n_ in ("sh_run", "sh_down", "sh_dirty", "sh_mark"): wr(sym[n_], 0)
+            call("ui_shell_end"); call("ui_set_new", 0); mu.mem_write(sym["msg"], bytes(48))
+            for n_, v_ in (("s_new_ui", 0.0), ("s_ui_style", 0.0), ("s_palette", 8.0), ("s_font", 0.0)): wf(sym[n_], v_)
+            call("shellstore_build", 2); call("settings_load"); call("prefs_apply"); call("theme_apply")
+            call("shells_go", knob); both_bg(); return cur_()
+        look_ = lambda: [bytes(mu.mem_read(rd(rows_ + 28 * k_), 24)).split(b"\0")[0].decode() for k_ in range(18, mu.mem_read(rows_n, 1)[0])]
+        flash[P0:P0 + 0x20000] = b"\x5a" * 0x20000; call("settings_save")   # (the official file's old data, as after the first update)
+        gl_ = sym["groups"]
+        for k_ in range(24):                               # (Appearance's rows: the group with this name)
+            if bytes(mu.mem_read(rd(gl_ + 36 * k_), 11)) == b"Appearance\0": gl_ += 36 * k_; break
+        rows_, rows_n = rd(gl_ + 4), gl_ + 8
+
+        # moving from build 180 / 181: only the settings image has it; and an older Manager's writes
+        def old_image(new_, style_, col_, font_):
+            for n_, v_ in (("s_new_ui", new_), ("s_ui_style", style_), ("s_palette", col_), ("s_font", font_)): wf(sym[n_], float(v_))
+            both_bg(); call("settings_save"); flash[P0:P0 + 0x20000] = b"\xff" * 0x20000
+        r_ = []
+        for im_, want in (((1, 4, 12, 2), {"1": "3", "2": "12", "3": "2"}), ((0, 5, 0, 1), {"1": "4", "2": "0", "3": "1"}), ((1, 0, 8, 0), {"1": "0", "2": "8", "3": "0"})):
+            old_image(*im_); c_ = on_again(); r_.append((c_ == (NEW if im_[0] else 0), vals_(NEW) == want, rb8("ui_new") == im_[0],
+                                                         tuple(int(fl(sym[k_])) for k_ in ("s_new_ui", "s_ui_style", "s_palette", "s_font")) == im_))
+        check("app (shells): from build 180 / 181: the switch, style, colours and font are taken over", all(all(x) for x in r_), f"{r_}")
+        cmd2 = lambda t_: (fxcmd(t_), both_bg())[0]
+        cmd2("new_ui 1"); a_ = cur_(); cmd2("ui_style 3"); cmd2("scheme 5"); cmd2("ui_font 1"); v_ = vals_(NEW); cmd2("new_ui 0")
+        check("app (shells): an older Manager's new_ui, ui_style, scheme and ui_font still work, and are kept", (a_, v_, cur_()) == (NEW, {"1": "2", "2": "5", "3": "1"}, 0)
+              and on_again() == 0 and vals_(NEW) == v_, f"{a_} {v_} {vals_(NEW)}")
+
+        # the list, the commands
+        i0 = shinfo(0)
+        check("app (shells): the New Interface is in the list, a factory one, with its settings", fxcmd("shlist").startswith("shlist n=1/10 ") and
+              list(i0)[:4] == ["i", "num", "factory", "off"] and (i0["num"], i0["factory"], i0["off"], i0["state"], i0["name"]) == (str(NEW), "1", "0", "ok", "Experimental")
+              and i0["author"] == "psicojimi" and i0["hidden"] == "0"
+              and i0["s0"] == "Style,1,0,0,4,0,1,,Aeon;Lofi;Brutal;Soft;Glass" and i0["s2"] == "Font,3,0,0,2,0,1,,Auto;Pixel;Smooth", f"{i0}")
+        r_ = [shput(mk_("test.stripes")), shput(mk_("os.new-interface")), fxcmd(f"shrestore {NEW}"), fxcmd(f"shrestore {A_}")]
+        check("app (shells): one with the factory one's id is refused; shrestore: only a removed factory one", r_ == [f"ok shput num={A_} id=test.stripes", "err shput id clash",
+              "err shrestore no such shell", "err shrestore no such shell"] and fxcmd("shlist").startswith("shlist n=2/10 ") and shinfo(1)["factory"] == "0", f"{r_}")
+        # the factory one removed, and restored
+        fxcmd(f"shset {NEW} 1 3"); fxcmd(f"shsel {NEW}"); both_bg(); sum_ = lambda: fxcmd("shlist").split("sum=")[1].split()[0]; s0_ = sum_()
+        r_ = [cur_() == NEW, fxcmd(f"shdel {NEW}")]; both_bg()
+        r_ += [cur_(), rb8("ui_new"), fl(sym["s_new_ui"]), shinfo(0)["hidden"], sum_() != s0_, i32("sh_nn"), fxcmd(f"shdel {NEW}"), fxcmd(f"shsel {NEW}"), fxcmd(f"shget {NEW}")]
+        check("app (shells): the factory one can be removed: the original draws, it is in no list, can't be chosen",
+              r_ == [True, "ok shdel", 0, 0, 0.0, "1", True, 2, "err shdel no such shell", "err shsel no such shell", "err shget no such shell"], f"{r_}")
+        keep_ = [(a_, rd(a_)) for a_ in (rd(sym["skeys"] + 16 * k_ + 4) for k_ in range(int(re.search(r" (\w+) \w skeys$", subprocess.run(["arm-none-eabi-nm", "-S", elf_path], capture_output=True, text=True).stdout, re.M)[1], 16) // 16))]
+        cmd2("new_ui 1"); r_ = [cur_(), fl(sym["s_new_ui"])]
+        r_ += [on_again(), shinfo(0)["hidden"], i32("sh_nn")]
+        call("act_reset", 1); call("act_reset", 1); both_bg(); r_ += [shinfo(0)["hidden"], on_again(), shinfo(0)["hidden"]]
+        check("app (shells): it stays removed: an older Manager's new_ui 1, power off and on, Reset Settings", r_ == [0, 0.0, 0, "1", 2, "1", 0, "1"], f"{r_}")
+        for a_, v_ in keep_: wr(a_, v_)                    # (the tests below are written for these settings)
+        both_bg()
+        r_ = [fxcmd(f"shrestore {NEW}"), shinfo(0)["hidden"], cur_(), i32("sh_nn"), vals_(NEW)["1"], fxcmd(f"shrestore {NEW}"), fxcmd("shrestore"), on_again(), shinfo(0)["hidden"], sum_() == s0_,
+              fxcmd(f"shsel {NEW}"), cur_() == NEW]; fxcmd("shsel 0"); both_bg()
+        check("app (shells): shrestore brings it back, with its defaults, and it can be chosen", r_ == ["ok shrestore", "0", 0, 3, "0", "err shrestore no such shell",
+              "err shrestore <num>", 0, "0", True, f"ok shsel num={NEW}", True], f"{r_}")
+        r_ = [fxcmd(x) for x in ("shsel 5", "shsel", f"shget 5", f"shset 5 1 1", f"shset {A_} 77 1", f"shset {A_} 5 10", f"shset {A_} 5 -1", f"shset {A_} 9 1", f"shset {A_} 9 -5",
+                                 f"shset {A_} 9 -2", f"shset {NEW} 1 4", f"shset {A_} 9", f"shget {A_}")]
+        check("app (shells): shsel, shget, shset: what they answer", r_ == ["err shsel no such shell", "err shsel <num>", "err shget no such shell", "err shset no such shell",
+              "err shset no such setting", "err shset range", "err shset range", "err shset range", "err shset range", f"ok shset num={A_} 9=-2", f"ok shset num={NEW} 1=4",
+              "err shset <num> <key> <value>", f"shget num={A_} 5=0 6=1 8=1 9=-2"], f"{r_}")
+        g0 = i32("settings_gen"); r_ = fxcmd(f"shsel {A_}"); both_bg(); wait_(); call("settings_all_save"); g1 = i32("settings_gen")
+        top_ = both_scr()[:640]
+        check("app (shells): shsel: it draws at once; new_ui reads off; sgen moves; it is there after power-on", r_ == f"ok shsel num={A_}" and cur_() == A_ and rb8("ui_new") == 1
+              and top_ == b"\x1f\xf8" * 320 and fl(sym["s_new_ui"]) == 0.0 and g1 > g0 and on_again() == A_ and vals_(A_)["9"] == "-2" and both_scr()[:640] == top_,
+              f"{r_} {cur_()} {top_[:4]} {g0} {g1}")
+        # Appearance: the rows, one value changed with the knob, and what the original has
+        both_look(18); n1_ = look_(); g0 = i32("settings_gen")
+        wf(sym["sh_val"] + 4, 2.0); both_bg(); wait_(); call("settings_all_save"); g1 = i32("settings_gen"); hue_ = vals_(A_)["6"]
+        fxcmd(f"shsel {NEW}"); both_bg(); n2_ = look_(); fxcmd("shsel 0"); both_bg(); n3_ = look_()
+        check("app (shells): Appearance: Shell, the chosen one's settings, Ask Before Losing Edits; a row changes its value (and sgen)",
+              (n1_, n2_, n3_) == (["Shell", "Fail", "Hue", "Glow", "Edge", "Ask Before Losing Edits"], ["Shell", "Style", "Colours", "Font", "Ask Before Losing Edits"],
+                                  ["Interface", "Shell", "Ask Before Losing Edits"]) and hue_ == "2" and g1 > g0, f"{n1_} {n2_} {n3_} {hue_}")
+
+        # the SDK's examples, for real: on Home the knob is never on something the picture doesn't show; a block's page and back
+        import subprocess, tempfile
+        ROOT = Path(__file__).resolve().parent.parent
+        names_i = lambda l_, n_: next(i_ for i_, x in enumerate(l_[1:]) if x[0] == n_)
+        def walk_(name_):
+            with tempfile.TemporaryDirectory() as t_:
+                subprocess.run([sys.executable, str(ROOT / "tools/osshell.py"), "build", str(ROOT / f"firmware/sdk/shell/shells/{name_}.h"), "-o", t_ + "/x"], check=True, capture_output=True)
+                f_ = open(t_ + "/x", "rb").read()
+            num_x = int(shput(f_).split("num=")[1].split()[0]); fxcmd("mode home"); wf(sym["s_home"], 0.0); fxcmd(f"shsel {num_x}"); both_bg()
+            for _ in range(3):
+                if ustr().startswith("perf"): break
+                call("ui_home_button"); both_bg()
+            if ustr() != "perf": call("ui_home_button"); both_bg()
+            both_bg(170); hid_ = both_scr(); seen_ = []; at_ = []      # (the knob hidden, the line about it gone)
+            call("ui_input", 0, 1, 0); both_bg(); at_.append((ustr(), both_scr())); call("ui_input", -30, 0, 0); both_bg(); at_.append((ustr(), both_scr()))
+            for _ in range(24):
+                call("ui_input", 1, 0, 0); both_bg()
+                if ustr() == at_[-1][0]: break
+                at_.append((ustr(), both_scr()))
+            for _ in at_[1:]:                              # (each without that line, from the last one back)
+                call("ui_input", 0, 0, 0); both_bg(62); seen_.append((ustr(), both_scr())); call("ui_input", -1, 0, 0); both_bg()
+            blk_ = [n_ for n_, _s in at_ if n_.startswith("perf:block:")]; back_ = []
+            if blk_:
+                call("ui_input", at_[1:].index(next(x for x in at_[1:] if x[0] == blk_[1])), 0, 0); both_bg()
+                call("ui_input", 0, 1, 0); both_bg(); back_ = [ustr()]; call("ui_input", 0, 0, 1); both_bg(); back_.append(ustr())
+            def every_():                                  # the screen now: the knob from its first stop to its last
+                call("ui_input", -40, 0, 0); both_bg(62); r_ = [(ustr(), both_scr())]
+                for _ in range(40):
+                    call("ui_input", 1, 0, 0); both_bg()
+                    if ustr() == r_[-1][0]: return r_
+                    r_.append((ustr(), both_scr()))
+            call("ui_input", 0, 1, 0) if ustr() == "perf" else None
+            call("ui_input", -30, 0, 0); call("ui_input", names_i(at_, "perf:chain"), 0, 0); call("ui_input", 0, 1, 0); both_bg(); chain_ = every_()
+            call("ui_input", 30, 0, 0); call("ui_input", -1, 0, 0); call("ui_input", 0, 1, 0); both_bg(); page_ = every_()
+            call("ui_go_home"); both_bg()
+            marked_ = [([n_ for n_, _s in w_], len({s_ for _n, s_ in w_}) == len(w_)) for w_ in (chain_, page_)]
+            fxcmd("shsel 0"); both_bg(); fxcmd(f"shdel {num_x}"); both_bg()
+            names_ = [n_ for n_, _s in at_[1:]]
+            return names_, len(seen_) == len(names_) and all(s_ != hid_ and n_ != "perf" for n_, s_ in seen_), len({s_ for _n, s_ in at_[1:]}) == len(names_), back_, blk_[1:2], marked_
+        for x_ in ("stage", "dashboard"):
+            w_ = walk_(x_)
+            check(f"app (shells): the example {x_}: every stop of the knob on Home, in the chain and on a page is there to see" + (", a block opens its page and Back is on it again" if w_[4] else ""),
+                  w_[1] and w_[2] and all(m_ for _n, m_ in w_[5]) and w_[0][:2] == ["perf:menu", "perf:preset"] and "perf:chain" in w_[0] and
+                  (x_ == "stage" or (w_[4] and not w_[3][0].startswith(("perf", "home")) and w_[3][1] == w_[4][0])), f"{w_}")
+        # Live comes back with the shell; Chain, chosen in between, stays
+        r_ = []
+        for home_ in (None, 1.0):
+            fxcmd(f"shsel {NEW}"); both_bg(); wf(sym["s_home"], 2.0); both_bg(); fxcmd("shsel 0"); both_bg(); r_.append(fl(sym["s_home"]))
+            if home_ is not None: wf(sym["s_home"], home_); both_bg()
+            fxcmd(f"shsel {NEW}"); both_bg(); r_.append(fl(sym["s_home"]))
+        check("app (shells): Home Screen: Live is there again after the original interface, unless another was chosen", r_ == [0.0, 2.0, 0.0, 1.0], f"{r_}")
+        wf(sym["s_home"], 0.0); r_ = []
+        for c_ in range(21): fxcmd(f"shset {NEW} 2 {c_}"); both_bg(); r_.append(rb8("look_flags") >> 2 & 1)
+        fxcmd(f"shset {NEW} 2 0"); both_bg(); o_ = sym["sdram_test"] if "sdram_test" in sym else sym["sh_file"]; keep_ = bytes(mu.mem_read(o_, 24)); q_ = []
+        for t_ in ((0x0000, 0x1082, 0x2104, 0xFD80, 0xFFFF, 0x9CD3, 0x528A, 0x0841), (0x0000, 0x1082, 0x2104, 0xFD80, 0x1082, 0x9CD3, 0x528A, 0x0841), (0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFE0, 0xFFFF, 0xFFFF, 0xFFFF)):
+            mu.mem_write(o_, struct.pack("<8H", *t_)); q_.append(call("look_ok", o_))
+        mu.mem_write(o_, keep_); fxcmd("shsel 0"); both_bg()
+        check("app (shells): Settings has a shell's colours only when they can be read (all of the New Interface's can)", r_ == [0] + [1] * 20 and q_ == [1, 0, 0], f"{r_} {q_}")
+
+        # shells that fail: the original at once, a message, the next power-on tries again, three times
+        r_ = []
+        for how_ in (1, 2):
+            fxcmd(f"shset {A_} 5 0"); fxcmd(f"shsel {A_}"); both_bg(); g0 = i32("settings_gen")
+            wr(sym["main_ms"], i32("main_ms") + 400); both_bg()
+            x_ = fxcmd(f"shset {A_} 5 {how_}"); both_bg(4); i_ = sh_all()[A_]
+            r_.append((x_[:2], cur_(), i_["off"], rb8("ui_new"), toast_(), i32("settings_gen") > g0, fl(sym["s_new_ui"])))
+        check("app (shells): one that faults, one that hangs: ended, the original draws, a message says so; cur=0, off=1, sgen moves",
+              r_ == [("ok", 0, "1", 0, "Stripes stopped", True, 0.0)] * 2, f"{r_}")
+        fxcmd(f"shset {A_} 5 0"); fxcmd(f"shsel {A_}"); both_bg(); fxcmd(f"shset {A_} 5 1"); both_bg(4); r_ = []
+        for k_ in range(3): r_.append((on_again(), toast_(), sh_all()[A_]["off"]))
+        check("app (shells): it is tried again at power-on, and stays off after the third time", r_ == [(0, "Stripes can't start", "1")] * 2 +
+              [(0, "Stripes is off", "1")], f"{r_}")
+        x_ = fxcmd(f"shsel {A_}"); y_ = (cur_(), sh_all()[A_]["off"]); fxcmd(f"shset {A_} 5 0"); z_ = fxcmd(f"shsel {A_}"); both_bg()
+        check("app (shells): chosen again: failed while it can't start; then it runs, off=0, and at power-on", x_ == "err shsel failed" and y_ == (0, "1") and
+              z_ == f"ok shsel num={A_}" and (cur_(), sh_all()[A_]["off"]) == (A_, "0") and on_again() == A_, f"{x_} {y_} {z_} {cur_()}")
+        fxcmd("shsel 0"); both_bg(); fxcmd(f"shsel {A_}"); r_ = [on_again(clean=0), toast_(), sh_all()[A_]["off"], on_again(), toast_()]
+        check("app (shells): the pedal restarted while it was starting: it stays off, and says so", r_ == [0, "Stripes is off", "1", 0,
+              "Stripes is off"], f"{r_}")
+        fxcmd(f"shsel {NEW}"); both_bg(); r_ = [on_again(clean=0), sh_all()[NEW]["off"], toast_()]; cmd2("new_ui 1"); r_ += [cur_() == NEW, on_again() == NEW]
+        check("app (shells): the same for the New Interface; an older Manager's new_ui 1 chooses it again", r_ == [0, "1", "Experimental is off", True, True], f"{r_}")
+        fxcmd(f"shsel {A_}"); both_bg(); r_ = [on_again(knob=1), toast_(), rb8("ui_new"), on_again()]
+        check("app (shells): the edit knob held at power-on: the original interface, from then on", r_ == [0, "Original interface: knob held", 0, 0], f"{r_}")
+
+        # another version, a deletion
+        fxcmd(f"shsel {A_}"); both_bg(); fxcmd(f"shset {A_} 6 0"); wait_(); r_ = [shput(mk_("test.stripes", ver=2))[:2], cur_() == A_, vals_(A_)["6"], shinfo(1)["ver"]]
+        shput(mk_("test.other", "Other")); fxcmd(f"shsel {B_}"); both_bg(); r_ += [cur_() == B_, fxcmd(f"shdel {A_}"), cur_() == B_, fxcmd(f"shdel {B_}"), cur_(), rb8("ui_new")]
+        both_bg(); shput(mk_("test.stripes")); r_ += [vals_(A_)["6"], on_again()]
+        check("app (shells): a new version goes on with its values; another one deleted changes nothing; the one in use deleted: the original; its values are gone",
+              r_ == ["ok", True, "0", "2", True, "ok shdel", True, "ok shdel", 0, 0, "1", 0], f"{r_}")
+        r_ = [shput(mk_("test.long", "Twelve Rows"))[:2]]
+        many = shell("test.many", name="A Name Of 24 Characters.", prog=PROG, settings=[dict(num_, name=f"Row {k_ + 1}", key=20 + k_) for k_ in range(12)], screens=2)
+        r_.append(shput(many)[:2]); fxcmd(f"shsel {fnv('test.many')}"); both_look(18); n_ = look_()
+        for k_ in range(14): call("ui_input", 1, 0, 0); both_bg(1)
+        r_ += [len(n_), ustr(), fxcmd(f"shset {fnv('test.many')} 20 4")[:2]]
+        check("app (shells): one with twelve settings: every row can be reached", r_ == ["ok", "ok", 14, "settings:5.31", "ok"], f"{r_} {n_}")
+        for x_ in ("test.long", "test.many"): fxcmd(f"shdel {fnv(x_)}")
+
+        # the power goes at any moment of a choice or a change: what was before, or what came after
+        def state_():
+            c_ = on_again(clean=0); v_ = vals_(NEW)
+            return c_, tuple(v_.values()), vals_(A_)["6"], tuple(int(fl(sym[k_])) for k_ in ("s_new_ui", "s_ui_style", "s_palette", "s_font"))
+        def cuts_(do_):
+            wait_(); call("settings_all_save"); both_bg(); start = bytes(flash); st["ops"].clear(); do_(); wait_(); call("settings_all_save"); ops_ = list(st["ops"]); progs = list(tx_log); after = bytes(flash)
+            img = bytearray(start); seen_ = []; bad_ = []
+            flash[:] = start; s0 = state_(); flash[:] = after; s1 = state_()
+            p_ = 0
+            for kind, a_, n_, _w in ops_:
+                d_ = None
+                if kind == "program": d_ = progs[p_]; p_ += 1
+                for part in (2, 1):
+                    now = bytearray(img); b0 = a_ & ~0xFFF if kind == "erase" else a_; m_ = (0x1000 if kind == "erase" else n_) // part
+                    now[b0:b0 + m_] = b"\xff" * m_ if kind == "erase" else bytes(x & y for x, y in zip(img[b0:b0 + m_], d_))
+                    flash[:] = now; g_ = state_(); seen_.append(g_)
+                    # (a restart while it started: off, the original shows; the choice and the values are kept)
+                    if g_[1:3] not in (s0[1:3], s1[1:3]) or (g_[0] not in (s0[0], s1[0], 0)): bad_.append((kind, hex(a_), n_, part, g_))
+                img = now
+            flash[:] = after; on_again()
+            return len(ops_), s0, s1, len(set(seen_)), bad_
+        tx_log = []; fin_ = finish_program
+        def finish_program():
+            tx_log.append(bytes(st["tx"][:st["tx_need"]])); fin_()
+        r_ = []
+        for first, do_ in ((NEW, lambda: fxcmd(f"shsel {A_}")), (A_, lambda: fxcmd(f"shsel {NEW}")), (NEW, lambda: fxcmd("shsel 0")), (0, lambda: fxcmd(f"shsel {A_}")),
+                           (NEW, lambda: fxcmd(f"shset {NEW} 1 3")), (A_, lambda: fxcmd(f"shset {A_} 6 2")), (NEW, lambda: cmd2("ui_style 1"))):
+            fxcmd(f"shsel {first}"); both_bg(); wait_(); call("settings_all_save"); tx_log.clear()
+            q_ = [None]
+            def go_(d_=do_): tx_log.clear(); d_(); both_bg()
+            r_.append(cuts_(go_))
+        finish_program = fin_
+        check("app (shells): power lost after or in the middle of any flash operation of a choice or a change: the old state or the new one", all(not x[4] and x[0] >= 3 for x in r_) and
+              all(x[1] != x[2] for x in r_), "; ".join(f"{x[0]} ops, {x[3]} states {x[4][:2]} {x[1]} {x[2]}" if x[4] or x[1] == x[2] else f"{x[0]} ops ok" for x in r_))
+        # the store damaged: the copy before it counts; none left: the settings image
+        fxcmd(f"shsel {A_}"); both_bg(); wait_(); call("settings_all_save"); fxcmd(f"shset {A_} 6 2"); fxcmd(f"shset {A_} 6 0")
+        seqs = {k_: struct.unpack_from("<2I", flash, P0 + 0x1000 * k_) for k_ in range(32)}
+        top = max((v_[1], k_) for k_, v_ in seqs.items() if v_[0] == 0x4C564853)[1]
+        keep_ = bytes(flash); flash[P0 + 0x1000 * top + 70] ^= 0x10; r_ = [on_again(clean=0) == A_, vals_(A_)["6"]]
+        flash[:] = keep_; flash[P0:P0 + 0x20000] = b"\x00" * 0x20000; r_ += [on_again(clean=0), vals_(A_)["6"], on_again()]
+        check("app (shells): the newest copy damaged: the one before; all of it: what the settings image says", r_ == [True, "2", 0, "1", 0], f"{r_}")
+        # an older firmware ran in between (it writes the settings image only)
+        fxcmd(f"shsel {A_}"); both_bg(); wait_(); call("settings_all_save"); keep_ = bytes(flash[P0:P0 + 0x20000]); on_again()
+        cmd2("new_ui 1"); cmd2("ui_style 5"); wait_(); call("settings_all_save"); flash[P0:P0 + 0x20000] = keep_; r_ = [on_again(clean=0) == NEW, vals_(NEW)["1"]]
+        check("app (shells): settings an older firmware changed in between count", r_ == [True, "4"], f"{r_}")
+        # an upload cut off: the port closes, and commands work again
+        mu.hook_del(hk_); conn_ = [1]
+        def conn_h(uc): uc.reg_write(UC_ARM_REG_R0, conn_[0])
+        hk_ = [stub("usb_connected", conn_h), stub("usb_read_raw", lambda uc: uc.reg_write(UC_ARM_REG_R0, 0))]
+        r_ = [fxcmd(f"shput 5000 1"), rd(UP)]; call("link_poll", i32("main_ms") + 1); r_.append(rd(UP)); conn_[0] = 0; call("link_poll", i32("main_ms") + 2); r_.append(rd(UP))
+        conn_[0] = 1; r_ += [fxcmd("shlist")[:7]]
+        for h_ in hk_: mu.hook_del(h_)
+        check("app (shells): an upload cut off: gone once the port closes; commands work again", r_ == ["ready", 1, 1, 0, "shlist "], f"{r_}")
+        # Reset Settings, and all of it stayed in its places
+        fxcmd(f"shsel {A_}"); both_bg(); r_ = [cur_() == A_]; call("act_reset", 1); call("act_reset", 1); both_bg(); r_ += [cur_(), vals_(A_)["6"], vals_(NEW)["1"], on_again()]
+        check("app (shells): Reset Settings: the original interface, every shell's defaults", r_ == [True, 0, "1", "0", 0], f"{r_}")
+        check("app (shells): nothing outside the writable ranges was written", all(inside(a_) and inside(a_ + n_ - 1) for _, a_, n_, _w in st["ops"]))
+        # a setting with the pedal's own key, or a key twice: not installed
+        def ks_(key, name="Evil"):
+            k_ = dict(name=name, type=2, lo=0, hi=300, step=1, unit="", key=key, labels=[]); k_["def"] = 0; return k_
+        E_ = fnv("test.evil"); r_ = [shput(shell("test.evil", name="Evil", prog=PROG, settings=(dict(fail), ks_(k_)), screens=2)) for k_ in (0xFFFFFFFF, fail["key"], 77)]
+        check("app (shells): a file with the pedal's own key, or one key twice, is refused", ["ok shput" in x_ for x_ in r_] == [False, False, True], f"{r_}")
+        # a new version without a setting: its value goes
+        fxcmd(f"shset {E_} 77 12"); n0_ = call("shv_get", E_, 77, 5); shput(shell("test.evil", name="Evil", prog=PROG, settings=(dict(fail),), screens=2, ver=2))
+        check("app (shells): a new version: values of settings it no longer has go", (n0_, call("shv_get", E_, 77, 5)) == (12, 5), f"{n0_}")
+        fxcmd(f"shdel {E_}")
+        # the table full of an installed one's values: what the pedal keeps itself still goes in, and a setting that doesn't is said
+        for i_ in range(400): call("shv_set", A_, 1000 + i_, 1)
+        n0_ = i32("shv_n"); shput(mk_("test.other", "Other")); O_ = fnv("test.other"); r_ = [n0_, fxcmd(f"shset {O_} 6 2"), fxcmd(f"shsel {O_}")]; both_bg()
+        r_ += [on_again(clean=0), sh_all()[O_]["off"], on_again(clean=0)]; fxcmd("shsel 0"); both_bg(); r_ += [fxcmd(f"shdel {NEW}")[:2], shinfo(0)["hidden"], fxcmd(f"shrestore {NEW}")[:2]]
+        check("app (shells): a full table of values: a shell that restarts the pedal is still off, the factory one removed; a setting says no room",
+              r_ == [272, "err shset no room", f"ok shsel num={O_}", 0, "1", 0, "ok", "1", "ok"], f"{r_}")
+        fxcmd(f"shdel {O_}"); call("shv_drop", A_)
+        # the one chosen was made for another firmware: the original, with a message, and Live put away
+        fxcmd(f"shsel {A_}"); both_bg(); wf(sym["s_home"], 2.0); both_bg(); wait_(); call("settings_all_save")
+        at_ = call("shellstore_file", call("shellstore_find", A_)); keep_ = bytes(flash); flash[at_ + 6:at_ + 8] = b"\x01\x00"
+        r_ = [on_again(clean=0), toast_(), fl(sym["s_home"]), sh_all()[A_]["off"], call("shv_get", A_, 0xFFFFFFFF, 0) & 255]
+        check("app (shells): the one chosen is for another firmware: the original, and it says so", r_[0] == 0 and "too new" in r_[1] and r_[2:] == [0.0, "1", 0], f"{r_}")
+        flash[:] = keep_; call("shellstore_build", 2); fxcmd("shsel 0"); both_bg()
+        # each call of a shell is a sign of life for the hang watch
+        b0_ = rd(sym["shell_beat"]); fxcmd(f"shsel {A_}"); both_bg()
+        check("app (shells): the hang watch sees each call of a shell", (rd(sym["shell_beat"]) - b0_) & 0xFFFFFFFF >= 3, f"{rd(sym['shell_beat']) - b0_}")
+        fxcmd("shsel 0"); both_bg()
+        # build 185: each block's share of the DSP
+        def pb_(b_, one_=0): call("block_dsp", b_, BUF, one_); return bytes(mu.mem_read(BUF, 8)).split(b"\0")[0].decode()
+        if "block_dsp" in sym:
+            on_ = next(b_ for b_ in range(8) if call("is_on", b_) and call("posof", b_) >= 0); r_ = []
+            call("ui_set_block_dsp", sym["blk_dsp"])
+            for v_ in (3, 24, 382, 0): mu.mem_write(sym["blk_dsp"] + 2 * on_, struct.pack("<H", v_)); r_.append((pb_(on_), pb_(on_, 1)))
+            call("ui_set_block_dsp", 0); mu.mem_write(sym["blk_dsp"] + 2 * on_, struct.pack("<H", 99)); r_.append(pb_(on_))
+            check("app: each block's DSP: whole, with a decimal below 10 %, and not with the setting off", r_ == [("<1%", "0.3%"), ("2%", "2.4%"), ("38%", "38%"), ("", ""), ""], f"{r_}")
+        fxcmd(f"shdel {A_}")
     sys.exit(0 if ok else 1)

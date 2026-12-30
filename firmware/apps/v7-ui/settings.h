@@ -29,15 +29,15 @@ UI_COLD __attribute__((noipa)) static void groups_order(void)
 }
 
 #ifdef OPENSTOMP_CUSTOM_HOME
-/* The rows that differ while the New Interface is on: a copy of a group's without `drop` (a bit each), the rest of groups[]
- * as it is. Home Screen: Live too; the Tiny Stomp: without the menu settings that only the original has. */
-#define NR_MAX 24
+/* The rows that differ while a shell draws: a copy of a group's without `drop` (a bit each), the rest of groups[]
+ * as it is. Appearance: the shells there are, the chosen one's own settings (shells.h). Home Screen: Live too; the Tiny Stomp: without the menu settings that only the original has. */
+#define NR_MAX (sizeof g_look / sizeof g_look[0] + OSS_MAX_SET)
 static struct { struct ui_param p[NR_MAX]; const char *h[NR_MAX]; } nr_look SDRAM_CC, nr_kb SDRAM_CC;
 #define NR_COPY(to, g, drop) rows_copy((to)->p, (to)->h, g, drop)
 UI_COLD static void rows_copy(struct ui_param *p, const char **h, struct ui_group *g, uint32_t drop)
 {
     int n = 0;
-    for (int i = 0; i < g->n && n < NR_MAX; i++) {
+    for (int i = 0; i < g->n && n < (int)NR_MAX; i++) {
         if (drop >> i & 1u) continue;
         p[n] = g->p[i]; h[n++] = g->help[i];
     }
@@ -49,11 +49,18 @@ UI_COLD static void rows_new_ui(void)
     const volatile float *at = ui_settings_row(0);          /* (the knob stays on its row) */
     l->p = g_look; l->help = h_look; l->n = sizeof g_look / sizeof g_look[0];
     if (tiny) { k->p = g_kb_tiny; k->help = h_kb_tiny; k->n = sizeof g_kb_tiny / sizeof g_kb_tiny[0]; }
-    if (s_new_ui > 0.5f) {
-        uint32_t drop = 0;
-        for (int i = 0; i < l->n; i++) if (l->p[i].v == &s_dial_pos) drop = 1u << i;   /* (its dials are in the boxes) */
-        NR_COPY(&nr_look, l, drop);
-        for (int i = 0; i < l->n; i++) if (nr_look.p[i].v == &s_home) nr_look.p[i].max = HOME_VIEWS - 1;
+    uint32_t drop = 0;
+    if (sh_run) for (int i = 0; i < l->n; i++) if (l->p[i].v == &s_dial_pos) drop = 1u << i;   /* (its dials are in the boxes) */
+    NR_COPY(&nr_look, l, drop);
+    int r = 0;
+    for (int i = 0; i < l->n; i++) {
+        if (sh_run && nr_look.p[i].v == &s_home) nr_look.p[i].max = HOME_VIEWS - 1;
+        if (nr_look.p[i].v == &s_shell) { nr_look.p[i].max = (float)(sh_nn - 1); r = i + 1; }
+    }
+    for (int i = l->n; i-- > r;) { nr_look.p[i + sh_ns] = nr_look.p[i]; nr_look.h[i + sh_ns] = nr_look.h[i]; }
+    for (int k = 0; k < sh_ns; k++) sh_row(k, &nr_look.p[r + k], &nr_look.h[r + k]);
+    l->n = (uint8_t)(l->n + sh_ns);
+    if (sh_run) {
         drop = 0;
         for (int i = 0; tiny && i < k->n; i++)
             if (k->p[i].v == &s_ko_menu || k->p[i].v == &s_ko_dbl || k->p[i].v == &s_ko_btns) drop |= 1u << i;
@@ -103,7 +110,8 @@ UI_COLD static int set_isdef(volatile float *v, float x)
     for (int i = 0; i < 7; i++) if (v == &s_mo[i]) return (x > 0.5f) == (79 >> i & 1);
     for (int i = 0; i < 3; i++) if (v == &s_mport[i]) return (x > 0.5f) == (3 >> i & 1);
 #ifdef OPENSTOMP_CUSTOM_HOME
-    if (v == &s_style_row) return x == 0;                  /* (AEON) */
+    const int d = sh_row_def(v, x);
+    if (d >= 0) return d;
 #endif
     for (unsigned k = 0; k < NSKEYS; k++) if (skeys[k].v == v) return x == set_default[k];
     return -1;

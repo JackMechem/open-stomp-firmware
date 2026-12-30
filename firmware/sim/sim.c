@@ -215,6 +215,15 @@ const char *fxstore_put(const uint8_t *f, uint32_t len, const struct fxreg **got
 const char *fxstore_del(uint32_t num) { (void)num; return "not here"; }
 const char *fxstore_restore(uint32_t num) { (void)num; return 0; }
 int fxstore_used(void) { return 0; }
+/* nor shells */
+#include "shellstore.h"
+int shellstore_build(int model) { (void)model; return 0; }
+int shellstore_count(void) { return 0; }
+const struct shellinfo *shellstore_at(int i) { (void)i; return 0; }
+int shellstore_setting(const struct shellinfo *s, int k, struct oss_setting *out) { (void)s; (void)k; (void)out; return -1; }
+int shellstore_label(const struct shellinfo *s, int k, int j, char out[17]) { (void)s; (void)k; (void)j; out[0] = 0; return -1; }
+int shellstore_put(const uint8_t *f, uint32_t len, const struct shellinfo **got) { (void)f; (void)len; *got = 0; return SHSE_FULL; }
+int shellstore_del(uint32_t num) { (void)num; return SHSE_NONE; }
 void modfx_tick(uint32_t *frame, uint32_t exc_return) { (void)frame; (void)exc_return; }
 void audio_monitor(int ch) { (void)ch; }
 void audio_set_gain(float g) { (void)g; }

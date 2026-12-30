@@ -40,6 +40,8 @@ struct ctx {
 _Static_assert(__builtin_offsetof(struct ctx, why) == 44 && __builtin_offsetof(struct ctx, fpscr) == 40, "modfx: ctx");
 
 struct ctx *volatile modfx_cur;          /* the call running now (innermost) */
+static int ram_region = -1;              /* the effects' */
+static volatile int guest_ram = -1;      /* the region of a guest (a shell) running or interrupted now; -1: none */
 
 /* Where a module returns to, and where it is sent to end a call early: the SVC below. In ITCM like all code:
  * unprivileged code may run it. */
@@ -153,7 +155,7 @@ void modfx_tick(uint32_t *frame, uint32_t exc_return)
     if (!c) return;
     c->ticks++;
     if ((exc_return & 0xCu) != 0xCu || c->why || c->ticks <= c->limit) return;   /* (it must be what was running) */
-    c->why = MODFX_TIME;
+    c->why = c->cfsr ? MODFX_FAULT : MODFX_TIME;              /* (cfsr: modfx_fault gave up its floats) */
     c->pc = frame[6];
     send_home(frame);
 }
@@ -161,8 +163,20 @@ void modfx_tick(uint32_t *frame, uint32_t exc_return)
 uint32_t modfx_fault(uint32_t *frame, uint32_t exc_return)
 {
     struct ctx *c = modfx_cur;
-    if (!c || (exc_return & 0xCu) != 0xCu) return 0;          /* not a module's (privileged code, or no call) */
     uint32_t cfsr = SCB_CFSR;
+    if (c && (exc_return & 0xCu) != 0xCu && (cfsr & 0x2020u) && (FPU_FPCCR & 2u)) {
+        /* MLSPERR, LSPERR (FPCCR.USER: unprivileged code's): an interrupt used a float first, so the module's floats
+         * went to its stack only now, and there is no memory where its stack pointer says: the module's crime, not the
+         * interrupt's. They are given up, the interrupt carries on, and the module ends at the next tick (or by itself:
+         * they can't be read back either). */
+        c->cfsr = cfsr;
+        c->limit = 0;
+        FPU_FPCCR &= ~1u;
+        SCB_CFSR = cfsr;
+        SCB_HFSR = SCB_HFSR;
+        return exc_return;
+    }
+    if (!c || (exc_return & 0xCu) != 0xCu) return 0;          /* not a module's (privileged code, or no call) */
     c->why = MODFX_FAULT;
     c->cfsr = cfsr;
     c->addr = (cfsr & 0x80u) ? SCB_MMFAR : (cfsr & 0x8000u) ? SCB_BFAR : 0;
@@ -197,6 +211,39 @@ __attribute__((naked, used)) void fault_entry(void)
         "b fault_handler\n");
 }
 
+/* a RAM region for unprivileged code (1) or not (0); its type, size and base stay (interrupts off, or in the DSP's) */
+static void region_open(int r, int open)
+{
+    MPU_RNR = (uint32_t)r;
+    MPU_RASR = (MPU_RASR & ~(7u << 24)) | (open ? 3u : 1u) << 24;
+}
+
+int modfx_guest(uint32_t entry, void *arg, uint32_t stack_top, int region, uint32_t limit, struct modfx_end *end)
+{
+    struct ctx c;
+    c.entry = entry;
+    c.arg = (uint32_t)arg;
+    c.psp_top = stack_top;
+    c.basepri = 0;
+    c.limit = limit;
+    c.pc = c.cfsr = c.addr = 0;
+    uint32_t pm = irq_save();
+    if (ram_region >= 0) region_open(ram_region, 0);
+    region_open(region, 1);
+    guest_ram = region;
+    __asm volatile("dsb\n isb");
+    irq_restore(pm);
+    int why = modfx_enter(&c);
+    pm = irq_save();
+    guest_ram = -1;
+    region_open(region, 0);
+    if (ram_region >= 0) region_open(ram_region, 1);
+    __asm volatile("dsb\n isb");
+    irq_restore(pm);
+    *end = (struct modfx_end){c.pc, c.cfsr, c.addr, c.ticks};
+    return why;
+}
+
 static int call(struct modfx *m, uint32_t limit)
 {
     struct ctx c;
@@ -208,7 +255,21 @@ static int call(struct modfx *m, uint32_t limit)
     c.basepri = ipsr ? dsp_basepri : 0u;                       /* (from the main loop: the DSP may interrupt it) */
     c.limit = limit;
     c.pc = c.cfsr = c.addr = 0;
+    int g = guest_ram;
+    if (__builtin_expect(g >= 0, 0)) {                         /* it interrupted a shell: neither gets at the other's memory */
+        uint32_t f;
+        __asm volatile("vmrs %0, fpscr" : "=r"(f));            /* (the shell's floats to its stack now, while it is open) */
+        (void)f;
+        region_open(g, 0);
+        region_open(ram_region, 1);
+        __asm volatile("dsb\n isb");
+    }
     int why = modfx_enter(&c);
+    if (__builtin_expect(g >= 0, 0)) {
+        region_open(ram_region, 0);
+        region_open(g, 1);
+        __asm volatile("dsb\n isb");
+    }
     if (why) { m->pc = c.pc; m->cfsr = c.cfsr; m->addr = c.addr; }
     return why;
 }
@@ -237,6 +298,7 @@ int modfx_sandbox_init(int code_reg, int ram_reg, uint32_t ram_base, int ram_log
                ((uint32_t)(ram_log2 - 1) << 1) | 1u;
     __asm volatile("dsb\n isb");
     code_region = code_reg;
+    ram_region = ram_reg;
     dsp_basepri = dsp_prio & 0xFFu;
     SCB_SHPR2 = (SCB_SHPR2 & 0x00FFFFFFu) | (((dsp_prio & 0xF0u) - 0x10u) << 24);   /* SVC: one level above */
     SCB_CCR |= 1u;                                             /* NONBASETHRDENA: Thread mode from inside an exception */
@@ -250,8 +312,8 @@ int modfx_sandbox_init(int code_reg, int ram_reg, uint32_t ram_base, int ram_log
 
 /* Apply the relocations of one segment (data: bit 31 of each entry set) to its copy at seg: a word pointing into the
  * module's data (bit 30) moves to where its data is now, one pointing into its code to where its code is. (Checked
- * before: modfx_load.) */
-static void relocate(uint8_t *seg, int data, const uint8_t *rel, uint32_t nrel, uint32_t data_at, uint32_t code_at)
+ * before: modfx_relocs_ok.) */
+void modfx_relocate(uint8_t *seg, int data, const uint8_t *rel, uint32_t nrel, uint32_t data_at, uint32_t code_at)
 {
     for (uint32_t i = 0; i < nrel; i++) {
         uint32_t r = rd32le(rel + 4u * i);
@@ -260,6 +322,18 @@ static void relocate(uint8_t *seg, int data, const uint8_t *rel, uint32_t nrel, 
         uint32_t v = rd32le(p);
         wr32le(p, (r >> 30) & 1u ? v - OSFX_DATA_BASE + data_at : v + code_at);
     }
+}
+
+int modfx_relocs_ok(const uint8_t *code, uint32_t code_size, const uint8_t *data, uint32_t data_size, uint32_t bss_size,
+                    const uint8_t *rel, uint32_t nrel)
+{
+    for (uint32_t i = 0; i < nrel; i++) {
+        uint32_t r = rd32le(rel + 4u * i), off = r & 0x3FFFFFFFu, seg = (r >> 31) ? data_size : code_size;
+        if (off + 4u > seg) return 0;
+        uint32_t v = rd32le(((r >> 31) ? data : code) + off);
+        if ((r >> 30) & 1u ? (v < OSFX_DATA_BASE || v - OSFX_DATA_BASE > data_size + bss_size) : v > code_size + 1u) return 0;
+    }
+    return 1;
 }
 
 uint32_t modfx_ram_need(const struct osfx_header *h)
@@ -287,26 +361,21 @@ int modfx_load(struct modfx *m, const uint8_t *f, uint32_t size, uint8_t *code_a
     if (h.code_size > code_room || need > ram_room || ((uint32_t)code_at & 7u) || ((uint32_t)ram_at & 63u)) return MODFX_E_ROOM;
     const uint8_t *code = f + o, *data = code + h.code_size, *rel = data + h.data_size;
     uint32_t call = (uint32_t)ram_at + h.stack, data_at = A64(call + (uint32_t)sizeof(struct osfx_call));
-    for (uint32_t i = 0; i < h.nreloc; i++) {                  /* every relocation checked before anything is written */
-        uint32_t r = rd32le(rel + 4u * i), off = r & 0x3FFFFFFFu, seg = (r >> 31) ? h.data_size : h.code_size;
-        if (off + 4u > seg) return MODFX_E_LAYOUT;
-        uint32_t v = rd32le(((r >> 31) ? data : code) + off);
-        if ((r >> 30) & 1u ? (v < OSFX_DATA_BASE || v - OSFX_DATA_BASE > h.data_size + h.bss_size) : v > h.code_size + 1u)
-            return MODFX_E_LAYOUT;
-    }
+    if (!modfx_relocs_ok(code, h.code_size, data, h.data_size, h.bss_size, rel, h.nreloc)) return MODFX_E_LAYOUT;   /* (before
+                                                              anything is written) */
     /* the code: into ITCM, which is read-only (code_region) except for this moment, with interrupts off (a
      * module running in the meantime couldn't run its code) */
     uint32_t pm = irq_save(), rasr = 0;
     if (code_region >= 0) { MPU_RNR = (uint32_t)code_region; rasr = MPU_RASR; MPU_RASR = rasr & ~1u; __asm volatile("dsb\n isb"); }
     for (uint32_t i = 0; i < h.code_size; i += 4) *(volatile uint32_t *)(code_at + i) = rd32le(code + i);
-    relocate(code_at, 0, rel, h.nreloc, data_at, (uint32_t)code_at);
+    modfx_relocate(code_at, 0, rel, h.nreloc, data_at, (uint32_t)code_at);
     if (code_region >= 0) { MPU_RNR = (uint32_t)code_region; MPU_RASR = rasr; }
     __asm volatile("dsb\n isb");
     irq_restore(pm);
     /* its RAM: data, relocated; bss zeroed (the arena: Host::alloc zeroes what it hands out) */
     uint8_t *d = (uint8_t *)data_at;
     for (uint32_t i = 0; i < h.data_size; i++) d[i] = data[i];
-    relocate(d, 1, rel, h.nreloc, data_at, (uint32_t)code_at);
+    modfx_relocate(d, 1, rel, h.nreloc, data_at, (uint32_t)code_at);
     for (uint32_t i = 0; i < h.bss_size; i++) d[h.data_size + i] = 0;
     m->h = h;
     m->code = code_at;

@@ -456,3 +456,14 @@ costs no code space.
   - A limit per kind (`fxmods_ram_room`), checked at install, keeps one module from filling the pool.
 - **Cost.** A module's header states its cost in instructions per block, which the overload guard uses (see above).
   `tools/osfx.py` measures it.
+
+## Shells
+
+`drivers/shellstore.c`, `drivers/shell.c`, `sdk/shell/`. See also [the shell SDK](../../firmware/sdk/shell/README.md) and
+`analysis/ui-shells.md`. The SDK's interface is a draft until 1.2.2 (`OSS_ABI 0`).
+
+- **A place more than shells.** 11 places, at most 10 shells. **Why:** an update is written beside the old version, then
+  the old one is erased, so it needs a free place even when the store is full.
+- **The record has a CRC and a number that counts up.** **Why:** a record cut off by a power loss is no record, and when
+  both versions' records are there, the higher number is the new one.
+- **The store runs at the first shell command.** **Why:** a pedal without shells behaves as before, power-on included.

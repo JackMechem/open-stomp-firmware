@@ -34,6 +34,8 @@ CMD[sdk_cost]="(cd firmware && python3 -I ../tests/sdk_cost.py $OUT)"   # the ef
 CMD[pitch_check]="python3 -I tests/pitch_check.py"              # the SDK's PolyShift (#13): clean on chords, quick on picks
 CMD[osfx_check]="python3 -I tests/osfx_check.py"                # tools/osfx.py: new, run, info, compare (--fit), bench
 CMD[modfx_check]="python3 -I tests/modfx_check.py"              # loaded modules: the loader and sandbox on QEMU (Cortex-M7 + MPU)
+CMD[shell_check]="python3 -I tests/shell_check.py"              # UI shells: the loader and sandbox on QEMU, effects interrupting them
+CMD[shell_sdk]="python3 -I tests/shell_sdk_check.py"            # the shell SDK, its examples (computer = emulator = the loader on QEMU), osshell.py
 CMD[fxdsp_check]="(cd firmware && python3 -I ../tests/fxdsp_check.py $OUT)"   # v75: the DSP chain with every effect a module = built in (QEMU)
 CMD[res_check]="python3 -I tests/res_check.py $ELF"       # v74: interrupt code reads nothing from the resource area
 CMD[test_gate]="python3 -I tools/mkupdate.py solo $BIN -o $LOGS/gate-solo.bin >/dev/null && python3 -I tests/test_gate.py $LOGS/gate-solo.bin"

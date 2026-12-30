@@ -109,6 +109,9 @@ def status(p, t):
          "loop_len_ms=0", "loop_pos_ms=0", "loop_undo=0", "drums=0", "cc=0/0", "cc_learn=0", "btn_learn=-",
          f"fs_mode={round(p.getf('s_fs_mode'))}", "scene_vals=0", f"preset={i32('preset_cur') + 1}",
          f"edited={p.call('p_edited')}", f"model={3 if p.is_tiny else 2}", f"exp=0,0,0,A,0,0,0,0,0,0,0,{i32('pl_mode')}"]
+    if "blk_dsp" in s:                                     # build 185: each block's share of the DSP
+        ids = p.mu.mem_read(s["chain_list"], rd(s["chain_len"]))         # (int8_t each)
+        f.append("bdsp=" + ",".join(f"{b}:{struct.unpack('<H', p.mu.mem_read(s['blk_dsp'] + 2 * b, 2))[0]}" for b in ids))
     pd = []                                                # (build 124: each pedal's state, position, reading: pdr[])
     for d in range(8):
         pos, _, st, raw = struct.unpack("<ffii", p.mu.mem_read(s["pdr"] + 24 * d, 16))

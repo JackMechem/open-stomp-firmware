@@ -140,6 +140,11 @@ static int enough(const uint32_t *need) { return need[CODE] <= pool_free(CODE) &
 
 uint32_t fxmods_code_free(void) { return pool_free(CODE); }
 uint32_t fxmods_code_size(void) { return pool_size(CODE); }
+COLD uint8_t *fxmods_code_spare(uint32_t len)
+{
+    uint32_t at;
+    return pool_fit(-1, CODE, (len + 7u) & ~7u, &at) ? 0 : __modcode_start + at;
+}
 uint32_t fxmods_ram_free(void) { return pool_free(RAM); }
 
 /* load and start what a slot was asked for */

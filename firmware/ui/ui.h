@@ -13,7 +13,9 @@
 #if defined(__arm__) && !defined(OS_SIM)
 #define UI_COLD __attribute__((section(".res.code"), noinline))
 #define UI_OCRAM __attribute__((section(".ocram"), aligned(4)))   /* build 109: main-loop-only data, out of DTCM */
+#define UI_RES_RO __attribute__((section(".res.rodata")))   /* a table only UI_COLD code reads */
 #else
+#define UI_RES_RO
 #define UI_COLD
 #define UI_OCRAM
 #endif
@@ -132,6 +134,7 @@ int ui_selected(volatile float **v, char *label);
 int ui_param_text(volatile float *v, char *name, char *value);
 /* v55: a Settings group's rows changed (count, names): redraw, the selection kept in range */
 void ui_settings_changed(void);
+int ui_in_list(void);                                      /* a list is open, or a row being edited: its value changes as it is turned */
 const volatile float *ui_settings_row(const volatile float *to);   /* (the both-UI build) the control the knob is on in Settings; to: go there */
 /* The start-up screen: the Open Stomp logo, "Open Stomp", and a line under it (e.g. the build). Drawn at once. */
 void ui_splash(const char *line);
@@ -141,6 +144,7 @@ void ui_refresh(void);
  * With ui_power(): "USB" while a computer is connected, the Bluetooth logo while a device is, a bolt while
  * charging, the battery. */
 void ui_footer(int dsp_tenths);
+void ui_set_block_dsp(const uint16_t *tenths);   /* build 185: each block's share of the DSP, tenths of a %; NULL: not shown */
 struct ui_power {
     int pct;                  /* battery level 0..100, -1 not known yet */
     int mv;                   /* battery voltage */
@@ -311,8 +315,9 @@ struct ui_presets {
 };
 void ui_set_presets(const struct ui_presets *p);
 #ifdef OPENSTOMP_CUSTOM_HOME
-extern uint8_t ui_new;           /* the new UI (ui_home_custom.c) is on; else the original */
+extern uint8_t ui_new;           /* a shell (ui_shell.h: the New Interface, an installed one) is on; else the original */
 #define UI_NEW (ui_new != 0)
+#define CHAIN_NEW (UI_NEW && (ui_shell_screens >> OSS_CHAIN & 1u))   /* and it draws the chain (else as the original has it) */
 void ui_set_new(int on);
 int ui_naming(void);             /* a preset's name is being typed */
 int ui_quick_save(int held);     /* the custom UI only: ask to save over the preset in use; 0: not possible here (held: the
@@ -325,6 +330,7 @@ int ui_at_perf_home(void);
 void ui_go_home(void);
 #else
 #define UI_NEW 0
+#define CHAIN_NEW 0
 #endif
 void ui_home_button(void);       /* v56: straight to Home (Settings > Buttons > Home page) */
 int ui_settings_group(int set);  /* v56: the Settings group open (-1: the list, or not in Settings); set >= 0: open that one */

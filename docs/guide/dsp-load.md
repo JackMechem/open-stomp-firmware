@@ -6,6 +6,11 @@ The pedal's processor has a fixed amount of time to work on each slice of sound.
 much of it the current preset uses; **Settings > Info and Reset > Info** shows the load, the highest so far and the number of overloads. It turns red
 from 90 %. **Settings > DSP and Overloads > DSP Load in Top Bar** hides the figure.
 
+Each block that is on shows its own share too: on its tile in the chain (small shares rounded, **<1%** below one) and,
+with a decimal, on its page. Open Stomp Manager shows them as well. They are averages over half a second. Added up they
+come to less than the figure in the status bar, which also counts the pedal's own work. **Settings > DSP and Overloads >
+DSP on Blocks** hides them.
+
 If a preset needs more than 100 %, the sound falls behind: that is an **overload**. The pedal then mutes for about
 50 ms, catches up and fades back in. You hear a short dropout.
 

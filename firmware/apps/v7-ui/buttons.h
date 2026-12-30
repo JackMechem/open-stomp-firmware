@@ -257,7 +257,7 @@ __attribute__((noipa)) static void btn_input(uint32_t pressed, uint32_t held, ui
     }
 }
 /* USB: btn | btn learn <name>|off | btn reset (the sets themselves: settings btn_<name>) */
-static char *btn_usb(char *o, const char *a)
+UI_COLD static char *btn_usb(char *o, const char *a)
 {
     const char *r;
     if (!*a) {

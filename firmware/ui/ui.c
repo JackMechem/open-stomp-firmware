@@ -1,6 +1,8 @@
 #include "ui.h"
+#define UM_HERE
+#include "ui_math.h"
 #ifdef OPENSTOMP_CUSTOM_HOME
-#include "ui_home_custom.h"
+#include "ui_shell.h"
 #endif
 #include "lcd.h"
 
@@ -28,6 +30,12 @@ const struct ui_theme ui_themes[UI_THEMES] = {
 };
 #ifdef OPENSTOMP_CUSTOM_HOME
 static void theme_look(void);
+static uint8_t look_flags UI_OCRAM;                        /* what the colours in T are (OSS_T_*): the New Interface's, else 0 */
+static uint16_t ds_ink(uint16_t c);
+static void ds_hold_set(int pct, const char *label);
+static int ph_stops(int *st);
+#define PH_BLOCK 20                                        /* on_preset: a block on Home, PH_BLOCK + its place in the description */
+static int8_t ds_ord[OSS_MAX_BLOCKS] UI_OCRAM;             /* the blocks described */
 #endif
 static struct ui_theme T = {"Midnight", C565(12, 14, 18), C565(26, 30, 37), C565(44, 50, 62), C565(255, 176, 48),
                             C565(236, 236, 236), C565(150, 156, 168), C565(80, 85, 96), C565(20, 23, 29), {0}};
@@ -242,6 +250,7 @@ static void fmt_value(char *o, const struct ui_param *p, float v)
         break;
     }
     case UI_NUM: {                                         /* v77: 0.25, 2.50, 12.5, 440 */
+        if (p->label) { ui_label_p = p; put(o, p->label(iround(v))); break; }   /* (a shell's setting: whole, with its unit) */
         float a = v < 0 ? -v : v;
         int d = a < 9.995f ? 2 : a < 99.95f ? 1 : 0, sc = d == 2 ? 100 : d == 1 ? 10 : 1, t = iround(a * (float)sc);
         if (v < 0 && t) *o++ = '-';
@@ -335,7 +344,7 @@ static int nall(void) { int n = 0; for (int b = 0; b < NI; b++) n += in_chain(b)
 static int posof(int b)                                    /* the tile's place in the view's lane; -1: not shown (v58) */
 {
     int l = lane(b);
-    if (l < 0 || (!UI_NEW && (sv ? l == 0 : l != 0))) return -1;   /* (the new UI: the rows are in the chain view itself) */
+    if (l < 0 || (!CHAIN_NEW && (sv ? l == 0 : l != 0))) return -1;   /* (a shell: the rows are in the chain view itself) */
     return lrank(b);
 }
 static int at(int k) { return lat(0, k); }
@@ -368,7 +377,7 @@ static int flat_walk(int k, int b, int *n)
     if (n) *n = i;
     return k >= 0 ? at_k : place;
 }
-static int sv_for(int b) { return !UI_NEW && (lane(b) > 0 || (b == SP() && sv)); }   /* (build 83) Home for b: the Split view? */
+static int sv_for(int b) { return !CHAIN_NEW && (lane(b) > 0 || (b == SP() && sv)); }   /* (build 83) Home for b: the Split view? */
 static int sv_n(void) { return 2 + lcount(1) + s_add(1) + lcount(2) + s_add(2); }
 static int sv_at(int k)
 {
@@ -386,7 +395,7 @@ static int sv_at(int k)
 static int sv_pos(int b) { for (int k = 0, n = sv_n(); k < n; k++) if (sv_at(k) == b) return k; return -1; }
 static int tpos(int b)                                     /* the knob's place: (+ before), the tiles, + after */
 {
-    if (UI_NEW) return flat_walk(-1, b, 0);
+    if (CHAIN_NEW) return flat_walk(-1, b, 0);
     if (sv) return sv_pos(b);
     int a0 = has_add0();
     if (b == SEL_ADD0) return a0 ? 0 : -1;
@@ -396,7 +405,7 @@ static int tpos(int b)                                     /* the knob's place: 
 }
 static int tile_at(int k)
 {
-    if (UI_NEW) return k < 0 ? -1 : flat_walk(k, -9, 0);
+    if (CHAIN_NEW) return k < 0 ? -1 : flat_walk(k, -9, 0);
     if (sv) return sv_at(k);
     if (has_add0()) { if (k == 0) return SEL_ADD0; k--; }
     return has_add() && k == nchain() ? SEL_ADD : at(k);
@@ -404,7 +413,7 @@ static int tile_at(int k)
 static int nstops(void)
 {
     int n;
-    if (UI_NEW) { flat_walk(0, -9, &n); return n; }
+    if (CHAIN_NEW) { flat_walk(0, -9, &n); return n; }
     return sv ? sv_n() : ntiles() + has_add0();
 }
 static void fix_sel(void)                                  /* Home's selection on a tile that is there */
@@ -1333,6 +1342,21 @@ static void draw_links(void)
 #define MTW_TILE 5                /* build 92: a tile's meters, 3 px in from its right (in, out: 3 px each, 1 apart): the
                                    text gives up 5 px (its 7 px margin, then 5: 2 px from the bars) */
 static int tile_tw(int w) { return M ? w - MTW_TILE : w; }   /* the width a tile's text may use */
+/* build 185: what a block takes of the DSP (Settings > DSP and Overloads > DSP on Blocks): 1 and "12%" in o, or 0 (off, or
+ * not measured yet). one: with a decimal below 10 % */
+static const uint16_t *BDSP;
+void ui_set_block_dsp(const uint16_t *tenths) { BDSP = tenths; }
+static int block_dsp(int b, char *o, int one)
+{
+    *o = 0;
+    if (!BDSP || b < 0 || b >= NI || !in_chain(b) || !is_on(b) || placeholder(b) || !BDSP[b]) return 0;
+    uint32_t v = BDSP[b];
+    if (one && v < 100u) { o = put_u(o, v / 10u); *o++ = '.'; o = put_u(o, v % 10u); }
+    else if (v < 5u) o = put(o, "<1");
+    else o = put_u(o, (v + 5u) / 10u);
+    put(o, "%");
+    return 1;
+}
 static void tile_info(int b, char *o, int w)
 {
     if (placeholder(b)) { put(o, "-"); return; }
@@ -1461,28 +1485,38 @@ static void draw_tile(int b)
     int ix = x, iy = y, iw = w, ih = hh, r = 7;
     if (s && !mv) { rbox(x, y, w, hh, r, ACCENT, BG); ix += 2; iy += 2; iw -= 4; ih -= 4; r -= 2; out = ACCENT; }
     rbox(ix, iy, iw, ih, r, bg, out);
-    char info[36], nm[24];
+    char info[36], nm[24], dp[8];
+    const int dw = block_dsp(b, dp, 0) ? lcd_text_width(dp, F_SMALL) : 0;
+    const uint16_t dc = mv ? BG : DIM;
     if (d == 0) {                                          /* v58: many blocks: the name on the block's colour */
         if (bicon(b)) {                                    /* #79: its icon */
-            tile_icon(b, x + (w - (M ? 8 : 0) - 18) / 2, y + (hh - 18) / 2, mv ? BG : on ? TEXT : OFF, bg);
+            const int cw = w - (M ? 8 : 0), low = dw && hh >= 44, side = dw && !low, iw = copy_no(b) ? 26 : 20;   /* build 185: its DSP under it, or beside */
+            const int ax = x + (cw - 18 - (side ? dw + iw - 18 : 0)) / 2, ay = y + (hh - 18 - (low ? F_SMALL->height + 1 : 0)) / 2;
+            tile_icon(b, ax, ay, mv ? BG : on ? TEXT : OFF, bg);
+            if (dw) text(low ? x + (cw - dw) / 2 : ax + iw, low ? ay + 19 : y + (hh - F_SMALL->height) / 2 + 1, dp, mv ? BG : TEXT, bg, F_SMALL);
             if (tile_mtr(b)) tile_meters(b);
             return;
         }
         fit(nm, B[b].abbr && lcd_text_width(B[b].name, F_BODY) > tw - 12 ? B[b].abbr : B[b].name, F_BODY, tw - 12);
-        text(x + (w - (M ? 8 : 0) - lcd_text_width(nm, F_BODY)) / 2, y + (hh - F_BODY->height) / 2 + 1, nm, mv ? BG : on ? TEXT : OFF, bg, F_BODY);
+        const int cw = w - (M ? 8 : 0), ny0 = dw ? y : y + (hh - F_BODY->height) / 2 + 1;
+        text(x + (cw - lcd_text_width(nm, F_BODY)) / 2, ny0, nm, mv ? BG : on ? TEXT : OFF, bg, F_BODY);
+        if (dw) text(x + (cw - dw) / 2, y + hh - F_SMALL->height - 1, dp, mv ? BG : TEXT, bg, F_SMALL);
         if (tile_mtr(b)) tile_meters(b);
         return;
     }
     rbox_rows(ix, iy, iw, ih, r, mv ? ACCENT : on ? bcol(b) : OFF, out, iy, iy + 4);   /* the colour strip */
     tile_info(b, info, tw);
-    fit(nm, B[b].abbr && lcd_text_width(B[b].name, F_BODY) > tw - 14 ? B[b].abbr : B[b].name, F_BODY, tw - 14);
     char i2[36];
-    if (d == 2) tile_info2(b, i2, tw); else *i2 = 0;
+    if (d == 2) tile_info2(b, i2, dw ? tw - dw - 6 : tw); else *i2 = 0;
     int two = *i2 && !(tile_has_curve(b) && !mv);          /* v58: a big tile: the name and the first setting on one line
                                                               (it at the right), the second setting under them */
+    const int nw = tw - 14 - (dw && !two ? dw + 5 : 0);    /* build 185: its DSP: at the right of the name's line, or of the
+                                                              second setting's */
+    fit(nm, B[b].abbr && lcd_text_width(B[b].name, F_BODY) > nw ? B[b].abbr : B[b].name, F_BODY, nw);
     int ny = PF.tiles == 2 ? y + (hh - F_BODY->height) / 2 + 1 : two ? y + 8 : y + 7, nx;
     if (bicon(b)) nx = x + 7 + tile_icon(b, x + 7, ny + 1, mv ? BG : on ? TEXT : OFF, bg);   /* #79: its icon */
     else nx = text(x + 7, ny, nm, mv ? BG : on ? TEXT : OFF, bg, F_BODY);
+    if (dw) text_right(x + tw - (w < 64 ? 4 : 7), two ? y + 33 : ny + 3, dp, dc, bg, F_SMALL);
     if (tile_has_curve(b) && !mv) tile_curve(b, x + 7, y + 29, tw - 14, hh - 35);
     else if (two) {
         char i1[36];
@@ -1507,6 +1541,8 @@ static uint32_t tile_hash(int b)
     tile_info2(b, info, w);
     h = hs(h, info);
     if (tile_has_curve(b)) h = hu(h, curve_hash(b));
+    block_dsp(b, info, 0);
+    h = hs(h, info);
     return hu(h, (uint32_t)s | (uint32_t)(mode == MODE_MOVE) << 1);
 }
 static void draw_tiles(int all)                            /* every tile in the chain, then the Add tile */
@@ -1676,13 +1712,21 @@ UI_COLD static void draw_card(void)
     rbox(14 + o, CARD_Y + 8, 5, CARD_H - 16, 2, is_on(b) ? bcol(b) : OFF, PANEL);
     char t[36];
     card_title(b, t);
+    char dp[8];
+    const int dw = block_dsp(b, dp, 1) ? lcd_text_width("DSP ", F_SMALL) + lcd_text_width(dp, F_SMALL) : 0;   /* build 185 */
+    int dx, dy = CARD_Y + 3;
     if (t[0]) {
-        text(28 + o, CARD_Y + 3, B[b].name, DIM, PANEL, F_SMALL);
+        dx = text(28 + o, dy, B[b].name, DIM, PANEL, F_SMALL) + 12;
         text(28 + o, CARD_Y + 19, t, TEXT, PANEL, F_BODY);
     } else {
         char nm[36];
         fit(nm, B[b].name, F_TITLE, card_tw(b, 260));      /* (build 92: the meters' room) */
-        text(28 + o, CARD_Y + 7, nm, TEXT, PANEL, F_TITLE);
+        dx = text(28 + o, CARD_Y + 7, nm, TEXT, PANEL, F_TITLE) + 12;
+        dy = CARD_Y + 14;
+    }
+    if (dw && dx + dw <= (card_mtr(b) ? card_mx(b) - lcd_text_width("Out", F_SMALL) - 12 : LCD_W - 14 - 44 - 10)) {
+        dx = text(dx, dy, "DSP ", OFF, PANEL, F_SMALL);
+        text(dx, dy, dp, DIM, PANEL, F_SMALL);
     }
     if (card_mtr(b)) {                                     /* build 92 */
         int x = card_mx(b);
@@ -1701,7 +1745,9 @@ UI_COLD static uint32_t card_hash(void)
 {
     char t[36];
     card_title(page, t);
-    return hs(hu(hs(hu(H0, (uint32_t)is_on(page)), t), (uint32_t)(sel == 0 && !editing) | (uint32_t)(sel < 0) << 1), B[page].name);
+    char dp[8];
+    block_dsp(page, dp, 1);
+    return hs(hs(hu(hs(hu(H0, (uint32_t)is_on(page)), t), (uint32_t)(sel == 0 && !editing) | (uint32_t)(sel < 0) << 1), B[page].name), dp);
 }
 /* build 92 (#19): a page of rows with meters (the Mixer): row pi's meter, under its bar (-1: none) */
 static int row_mtr(int pi)
@@ -1843,53 +1889,27 @@ UI_COLD static int dl_step(int s, int turn)
     k += turn;
     return o[k < 0 ? 0 : k >= n ? n - 1 : k];
 }
-UI_COLD static float sqrt_(float x)                                /* (no libm: a guess from the bits, two Newton steps) */
-{
-    if (x <= 0) return 0;
-    union { float f; uint32_t i; } u = {x};
-    u.i = 0x1fbd1df5u + (u.i >> 1);
-    float r = u.f;
-    r = 0.5f * (r + x / r);
-    return 0.5f * (r + x / r);
-}
-UI_COLD static float atan2_(float y, float x)                      /* (about 1e-5 rad) */
-{
-    float ax = x < 0 ? -x : x, ay = y < 0 ? -y : y, mx = ax > ay ? ax : ay, mn = ax > ay ? ay : ax;
-    if (mx == 0) return 0;
-    float a = mn / mx, q = a * a, r = ((-0.0464964749f * q + 0.15931422f) * q - 0.327622764f) * q * a + a;
-    if (ay > ax) r = 1.57079637f - r;
-    if (x < 0) r = 3.14159274f - r;
-    return y < 0 ? -r : r;
-}
-UI_COLD static float sin_(float a)                                 /* (about 1e-3) */
-{
-    while (a > 3.14159274f) a -= 6.28318548f;
-    while (a < -3.14159274f) a += 6.28318548f;
-    float y = 1.27323954f * a - 0.405284735f * a * (a < 0 ? -a : a);
-    return 0.225f * (y * (y < 0 ? -y : y) - y) + y;
-}
-UI_COLD static int cov16(float c) { return c <= 0 ? 0 : c >= 1 ? 16 : (int)(c * 16.0f + 0.5f); }
 /* a dial, as the Manager's: a ring (270 degrees, open at the bottom) lit from f0 (its start, or the middle of a control
  * either side of 0: pan, a boost / cut) to f in colour arc, a face and a pointer; anti-aliased, on bg */
 UI_COLD static void dial(int cx, int cy, int R, float f, float f0, uint16_t arc, uint16_t bg)
 {
     float lo = f < f0 ? f : f0, hi = f < f0 ? f0 : f;
     float t = R >= 10 ? 3.0f : 2.0f, ri = (float)R - t, rb = ri - (R >= 10 ? 2.5f : 1.5f), hw = R >= 10 ? 0.9f : 0.6f;
-    float a = 2.35619449f + f * 4.71238898f, px = sin_(a + 1.57079637f), py = sin_(a);   /* (y down: clockwise) */
+    float a = 2.35619449f + f * 4.71238898f, px = um_sin(a + 1.57079637f), py = um_sin(a);   /* (y down: clockwise) */
     uint16_t face = mix(bg, TEXT, 2);
     for (int y = -R - 1; y <= R + 1; y++)
         for (int x = -R - 1; x <= R + 1; x++) {
-            float fx = (float)x, fy = (float)y, r = sqrt_(fx * fx + fy * fy);
+            float fx = (float)x, fy = (float)y, r = um_sqrt(fx * fx + fy * fy);
             if (r > (float)R + 0.6f) continue;
             uint16_t c = bg;
-            int k = cov16(rb + 0.5f - r);                  /* the face */
+            int k = um_cov16(rb + 0.5f - r);                  /* the face */
             if (k) c = mix(c, face, k);
             float pr = fx * px + fy * py, pp = fx * py - fy * px;   /* the pointer: along, across */
             if (pp < 0) pp = -pp;
-            if (pr > rb * 0.15f && pr < rb - 0.3f && (k = cov16(hw + 0.5f - pp))) c = mix(c, TEXT, k);
+            if (pr > rb * 0.15f && pr < rb - 0.3f && (k = um_cov16(hw + 0.5f - pp))) c = mix(c, TEXT, k);
             float d = r - ri < (float)R - r ? r - ri : (float)R - r;   /* the ring */
-            if ((k = cov16(d + 0.5f))) {
-                float u = atan2_(fy, fx) - 2.35619449f;
+            if ((k = um_cov16(d + 0.5f))) {
+                float u = um_atan2(fy, fx) - 2.35619449f;
                 if (u < 0) u += 6.28318548f;
                 u *= 0.212206591f;                         /* (/ 270 degrees) */
                 if (u <= 1.0f) c = mix(c, u >= lo && u <= hi && hi > lo ? arc : TRACK, k);
@@ -2441,7 +2461,7 @@ UI_COLD static uint16_t card_col(int g)                    /* a card's colour (t
 {
     uint16_t c = G[g].color ? G[g].color : ACCENT;
 #ifdef OPENSTOMP_CUSTOM_HOME
-    if (UI_NEW) c = ui_custom_ink(ui_custom_get_theme(ui_custom_theme_idx()), c);
+    if (UI_NEW) c = ds_ink(c);
 #endif
     return c;
 }
@@ -2562,14 +2582,40 @@ static int layout_sig(void)                                /* Home's layout (til
     if (SP() >= 0) g |= lcount(1) << 10 | lcount(2) << 13 | s_add(1) << 16 | s_add(2) << 17 | (nall() & 15) << 18;
     return g;
 }
-/* The new UI's screens (Settings > Appearance > New Interface). Settings and the lists opened there are drawn, and are,
+/* A shell's screens (Settings > Appearance > Shell). Settings and the lists opened there are drawn, and are,
  * the same in both. */
 #ifdef OPENSTOMP_CUSTOM_HOME
 static void custom_home_draw(int full);
 static uint8_t qsave_open;                                 /* a save question (below): drawn over any screen, Settings too */
-static int new_view(void)
+static uint8_t qsave_sel, qsave_drawn;
+UI_COLD static int view_kind(void)                         /* the screen now: enum oss_kind (ui_desc.inc describes it so) */
 {
-    return UI_NEW && !(!qsave_open && !ppage && (mode == MODE_SETTINGS || (mode == MODE_PICK && pick_ret == MODE_SETTINGS)));
+    if (page < 0 && (mode == 0 || mode == MODE_MOVE || (mode == MODE_SETTINGS && ppage == 2))) return ph() ? OSS_HOME : OSS_CHAIN;
+    return mode == MODE_NAME ? OSS_NAME : mode == MODE_SETTINGS ? OSS_SETTINGS : mode == MODE_PICK ? OSS_PICK :
+           mode == MODE_LOAD || mode == MODE_SAVE ? OSS_PRESETS : B[page].curve ? OSS_EQ : OSS_PAGE;
+}
+static int new_view(void)                                  /* the shell draws it: it lists it, and didn't say no when asked */
+{
+    return UI_NEW && (qsave_open || ppage || !(mode == MODE_SETTINGS || (mode == MODE_PICK && pick_ret == MODE_SETTINGS)))
+        && (ui_shell_screens >> view_kind() & 1u) && (!qsave_open || (ui_shell_screens >> OSS_ASK & 1u));
+}
+UI_COLD static void ds_ask(void);
+UI_COLD static void ask_box(void)                          /* a save question over a screen the shell doesn't draw */
+{
+    const struct oss_ask *a = &ui_desc.q.ask;
+    ui_shell_desc(OSS_NONE);
+    ds_ask();
+    const int h = 48 + 22 * a->n, y = (LCD_H - h) / 2, x = 36, w = LCD_W - 72;
+    rbox(x - 1, y - 1, w + 2, h + 2, 9, ACCENT, BG);
+    rbox(x, y, w, h, 8, PANEL, ACCENT);
+    text(x + 12, y + 5, a->title, TEXT, PANEL, F_BODY);
+    text(x + 12, y + 25, a->name, DIM, PANEL, F_SMALL);
+    for (int i = 0; i < a->n && i < 4; i++) {
+        const int s = i == a->sel, yy = y + 45 + 22 * i;
+        if (s) rbox(x + 6, yy, w - 12, 20, 5, SEL, PANEL);
+        text(x + 14, yy + 1, a->answer[i], s && a->armed ? RED : s ? TEXT : LIGHT, s ? SEL : PANEL, F_SMALL);
+    }
+    qsave_drawn = qsave_sel;
 }
 #else
 static inline void custom_home_draw(int full) { (void)full; }
@@ -2582,7 +2628,14 @@ static void draw_all(void)
 {
     page_clamp();
     if (ppage && mode != MODE_SETTINGS && !(mode == MODE_PICK && pick_ret == MODE_SETTINGS)) pp_end();
-    if (new_view()) { custom_home_draw(1); need_full = 0; return; }
+#ifdef OPENSTOMP_CUSTOM_HOME
+    if (UI_NEW) ui_shell_again();
+    if (new_view()) {
+        custom_home_draw(1);
+        need_full = 0;
+        if (new_view()) return;                            /* (else it said no, or was ended: as the original) */
+    }
+#endif
     lcd_fill(0, 0, LCD_W, LCD_H, BG);
     draw_status(); h_status = status_hash();
     if (mode == MODE_NAME) draw_name();
@@ -2610,6 +2663,9 @@ static void draw_all(void)
         page_scrollbar();
     }
     draw_toast();
+#ifdef OPENSTOMP_CUSTOM_HOME
+    if (qsave_open) ask_box();
+#endif
     need_full = 0;
 }
 
@@ -2649,6 +2705,7 @@ static struct {
     int soft, was_home, was_cur;                           /* Home: the outline showed by itself (HOME: as if it hid) */
     uint32_t home_at, hint_at, input_at;                   /* Home's last input; the line about the knob */
     int hint, ph_ask;                                      /* ph_ask: a turn's preset waits for an answer */
+    int home_to;                                           /* a block's page was opened from Home's stop: back to it */
     int q_n, q_arm, q_cur;                                 /* a save question: its answers, Discard pressed once */
     int renaming, sure;                                    /* the Name page: only the name; Overwrite answered */
 } NX UI_OCRAM;
@@ -2864,7 +2921,7 @@ static void move_flat(int turn)
 }
 static void move_turn(int turn)
 {
-    if (UI_NEW) { move_flat(turn); return; }
+    if (CHAIN_NEW) { move_flat(turn); return; }
     if (sv) {                                              /* build 83: along row A, on into row B (and back) */
         for (int d = turn < 0 ? -turn : turn; d > 0; d--) {
             int l = lane(sel), k = posof(sel), t = k + (turn > 0 ? 1 : -1), o = lat(l, t);
@@ -3160,15 +3217,12 @@ UI_COLD static void ph_input(int turn, int press, int back)
         return;
     }
     if (turn) {
-        int st[8], n = 0, k = 0;
-        if (UI_NEW) {
-            if (MICON()) st[n++] = 5;                      /* the menu, the preset, its scenes, the gear (not in the Live
-                                                              view), the chain; the knob hides by itself (home_idle) */
-            st[n++] = 1;
-            if (PF.scene) st[n++] = 2;
-            if (PG && !PF.live) st[n++] = 4;
-            st[n++] = 6;
-        } else {                                           /* (as on the screen, up from the name: the scenes, the gear,
+        int st[24], n = 0, k = 0;                          /* (OSS_MAX_STOPS) */
+#ifdef OPENSTOMP_CUSTOM_HOME
+        if (new_view()) n = ph_stops(st);                  /* its own (LAYOUT): the menu, the preset, its scenes, the gear (not
+                                                              in the Live view), the chain; the knob hides by itself (home_idle) */
+#endif
+        if (!n) {                                          /* (as on the screen, up from the name: the scenes, the gear,
                                                               Save, Settings, the menu; down: the chain) */
             if (MICON()) st[n++] = 5;
             if (HBTNS()) { st[n++] = 7; st[n++] = 8; }
@@ -3189,6 +3243,13 @@ UI_COLD static void ph_input(int turn, int press, int back)
         else if (on_preset == 8) { if (P) list_open(MODE_SAVE); }                                                 /* (SAVE) */
         else if (on_preset == 2) { on_preset = 3; scene_sel = PF.scene ? PF.scene - 1 : 0; }
         else if (on_preset == 6) { cv = 1; on_preset = 0; }   /* the chain view (the tile selected last time) */
+#ifdef OPENSTOMP_CUSTOM_HOME
+        else if (on_preset >= PH_BLOCK) {                      /* a shell's: the block's page */
+            const int b = ds_ord[(on_preset - PH_BLOCK) % OSS_MAX_BLOCKS];
+            if (placeholder(b)) not_built(B[b].name);
+            else { NX.home_to = on_preset; open_page(b); }
+        }
+#endif
         need_full = 1;
     }
 }
@@ -3198,7 +3259,8 @@ UI_COLD static void ph_input(int turn, int press, int back)
 UI_COLD static void home_idle(void)
 {
     int h = ph() && !mode, cur = P ? P->current() + 2 : 1;
-    if (h && !NX.was_home && !on_preset && ph_pend < 0 && cur == NX.was_cur) home_show(1);
+    if (h && !NX.was_home && !on_preset && ph_pend < 0 && cur == NX.was_cur) home_show(NX.home_to ? NX.home_to : 1);
+    if (h) NX.home_to = 0;
     if (!h) NX.home_at = ui_ticks;
     else if (on_preset && on_preset != 3 && ui_ticks - NX.home_at >= 100u) on_preset = 0;
     if (!h || ui_ticks - NX.hint_at >= 60u) NX.hint = 0;
@@ -3210,7 +3272,7 @@ static void chain_leave(void) { cv = 0; on_preset = 0; home_show(6); need_full =
 /* Home: the preset name, the menu, the gear, the scenes, then the chain's tiles */
 static void home_input(int turn, int press)
 {
-    int bk = UI_NEW && !at_last();                     /* (the new UI's chain view: the menu, then Back) */
+    int bk = CHAIN_NEW && !at_last();                  /* (a shell's chain view: the menu, then Back) */
     if (on_preset == CV_BACK && !bk) on_preset = 5;
     if (turn) {                                        /* the preset name, the menu (v62), its gear (v59), the scenes (if
                                                           shown), then the chain (v62c: the icon: top left) */
@@ -3218,7 +3280,7 @@ static void home_input(int turn, int press)
         int g = PG != 0, sc = PF.scene != 0;   /* (v62b: the menu icon first, left of the name; then
                                                               the gear and the scenes; the new UI: the scenes and the gear) */
         m += bk;
-        int gi = g ? 1 + m + (UI_NEW ? sc : 0) : -9, si = sc ? 1 + m + (UI_NEW ? 0 : g) : -9;
+        int gi = g ? 1 + m + (CHAIN_NEW ? sc : 0) : -9, si = sc ? 1 + m + (CHAIN_NEW ? 0 : g) : -9;
         int nh = 1 + m + g + sc;
         fix_sel();
         int k = (on_preset == 1 ? m : on_preset == 5 ? mi : on_preset == CV_BACK ? bi : on_preset == 4 ? gi : on_preset == 2 ? si : nh + tpos(sel)) + turn;
@@ -3235,14 +3297,14 @@ static void home_input(int turn, int press)
     if (press) {
         if (on_preset == 1) { if (P) list_open(MODE_LOAD); }
         else if (on_preset == 4) pp_open();            /* v59: the Preset page */
-        else if (on_preset == CV_BACK || (on_preset == 5 && !at_last() && !UI_NEW)) chain_leave();
+        else if (on_preset == CV_BACK || (on_preset == 5 && !at_last() && !CHAIN_NEW)) chain_leave();
         else if (on_preset == 5) menu_open();          /* v62: the menu */
         else if (on_preset == 2) { on_preset = 3; scene_sel = PF.scene ? PF.scene - 1 : 0; need_full = 1; }
         else if (sel == SEL_ADDA || sel == SEL_ADDB) { add_where = sel == SEL_ADDA ? 2 : 3; pick_open(CH.add, 0); }
         else if (is_add(sel)) { if (has_add()) { add_where = sel == SEL_ADD; pick_open(CH.add, 0); } }   /* v58: the
                                                           block list (v59b: added before / after the chain) */
         else if (placeholder(sel)) not_built(B[sel].name);
-        else if (sel == SP() && !UI_NEW) {                        /* build 83: the Split: its view (the rows) */
+        else if (sel == SP() && !CHAIN_NEW) {                      /* build 83: the Split: its view (the rows) */
             sv = 1; on_preset = 0;
             int b = sv_at(2);
             sel = b >= 0 ? b : SP();
@@ -3295,7 +3357,7 @@ static int page_input(int turn, int press)
 {
     if (turn) {
         dl_update();
-        if (dl_on() && !UI_NEW) sel = dl_step(sel, turn);             /* build 154: the dials, then the rows (or the rows first) */
+        if (dl_on() && !new_view()) sel = dl_step(sel, turn);         /* build 154: the dials, then the rows (or the rows first) */
         else {
             sel += turn;
             if (sel < LO()) sel = LO();
@@ -3334,7 +3396,6 @@ static int page_input(int turn, int press)
 #ifdef OPENSTOMP_CUSTOM_HOME
 /* The save questions: 1 SAVE's (Save, Save as..., (Discard changes,) Cancel), 2 the quick save's (Overwrite? Yes, No),
  * 3 the Name page's for a slot in use (the same) */
-static uint8_t qsave_sel, qsave_drawn;
 
 static void qsave_ask(int kind)
 {
@@ -3563,6 +3624,7 @@ UI_COLD const volatile float *ui_settings_row(const volatile float *to)
     return ssel >= 0 && ssel < s_rows() ? s_param(ssel)->v : 0;
 }
 #endif
+UI_COLD int ui_in_list(void) { return mode == MODE_PICK || (mode == MODE_SETTINGS && sedit); }
 void ui_set_defaults(int (*isdef)(volatile float *v, float x)) { ISDEF = isdef; }
 int ui_on_page(const struct ui_block *b)
 {
@@ -3786,7 +3848,7 @@ void ui_hold_progress(int pct, const char *label)
 {
     static uint8_t hold_box UI_OCRAM;
     if (!pct) hold_box = 0;
-    ui_custom_set_hold_overlay((uint8_t)pct, label);
+    ds_hold_set(pct, label);
     if (suspended) return;
     if (new_view()) { custom_home_draw(0); return; }
     if (!UI_NEW) return;
@@ -3881,13 +3943,28 @@ void ui_power(const struct ui_power *p)
 #ifdef OPENSTOMP_CUSTOM_HOME
 /* the colours: the theme's; while the new UI has colours of its own (Settings > Colours) those, in Settings too */
 static struct ui_theme T0 UI_OCRAM;
+/* a shell's colours, for what the pedal draws itself (Settings above all): can they be read? Else the Theme's are used there */
+static int apart(uint16_t a, uint16_t b)                   /* their contrast, x 10: 10 none .. 210 */
+{
+    const int x = ui_lum(a) + 50, y = ui_lum(b) + 50;
+    return (x > y ? x * 10 / y : y * 10 / x);
+}
+UI_COLD __attribute__((noinline)) static int look_ok(const struct oss_theme *o)
+{
+    return apart(o->text, o->bg) >= 40 && apart(o->text, o->panel) >= 35 && apart(o->text, o->sel) >= 25 &&
+           apart(o->dim, o->bg) >= 20 && apart(o->accent, o->bg) >= 18;
+}
 UI_COLD static void theme_look(void)
 {
     if (!T0.name) T0 = T;
     T = T0;
-    ui_custom_auto_theme(&T0);
-    if (UI_NEW) ui_custom_fill_theme(&T);
-    font_use(UI_NEW && ui_custom_pixel_font());            /* (Settings too) */
+    struct oss_theme o;
+    ui_shell_look(&T0, &o);                                /* (the original interface: they are ready for the other) */
+    look_flags = UI_NEW ? (uint8_t)o.flags : 0;
+    if (look_flags & OSS_T_OWN && !look_ok(&o)) look_flags &= (uint8_t)~OSS_T_OWN;
+    if (look_flags & OSS_T_OWN)
+        for (int i = 0; i < 8; i++) { (&T.bg)[i] = (&o.bg)[i]; T.block[i] = 0; }   /* (the blocks have their own) */
+    font_use(look_flags & OSS_T_PIXEL);                    /* (Settings too) */
     need_full = 1;
 }
 void ui_set_theme(const struct ui_theme *t) { T0 = *t; theme_look(); }
@@ -3943,32 +4020,7 @@ int ui_footswitch(int dir)
 }
 
 #ifdef OPENSTOMP_CUSTOM_HOME
-#include "ui_custom_snapshot.inc"
-UI_COLD static void custom_home_draw(int full)
-{
-    home_idle();
-    if (qsave_open) {
-        if (!full && qsave_drawn == qsave_sel) return;
-        qsave_drawn = qsave_sel;
-        full = 1;
-    }
-    if (!ui_custom_handles_view(page, mode, ppage)) custom_other_draw(full);
-    else {
-        if (mode != MODE_SETTINGS) {
-            ph_track();
-            if (!ph()) fix_sel();
-        }
-        ui_fw_view_t fw = {B, NB, NI, &CH, POS, P, &PF, &T, &pw, &LPU, &DRU,
-                           page, mode, sel, on_preset, cv, sv, ph_pend,
-                           dsp_pct, ppage, ssel, msg, msg_ticks, ui_ticks, (uint8_t)(PG != 0),
-                           (uint8_t)(NX.hint ? 1 + (on_preset != 0) : 0)};
-        ui_custom_adapter_render(&fw, full != 0);
-    }
-    if (qsave_open) {
-        int slot = qsave_open == 3 ? nslot : P ? P->current() : -1;
-        ui_custom_qsave_present(qsave_sel, NX.q_n, slot, slot >= 0 ? P->name(slot) : 0, NX.q_arm, ui_custom_theme_idx());
-    }
-}
+#include "ui_desc.inc"
 #endif
 
 /* Redraw whatever changed (parameters may change from footswitches, knobs, USB or presets). */
@@ -3982,9 +4034,16 @@ void ui_refresh(void)
     if (new_view()) {
         if (msg_ticks) msg_ticks--;
         custom_home_draw(need_full);
-        need_full = 0;
+        need_full = !new_view();                           /* (it said no: the original's, next) */
         return;
     }
+#ifdef OPENSTOMP_CUSTOM_HOME
+    if (qsave_open) {                                      /* (the original's screen under a question) */
+        if (msg_ticks) msg_ticks--;
+        if (need_full || qsave_drawn != qsave_sel) draw_all();
+        return;
+    }
+#endif
     if (msg_ticks && --msg_ticks == 0) {                   /* the message is over */
         if (page < 0 && (mode == 0 || mode == MODE_MOVE)) { draw_bar(); h_bar = bar_hash(); }
         else need_full = 1;
@@ -4088,6 +4147,9 @@ UI_COLD const char *ui_state(void)
     if (ph()) {                                            /* #79 */
         static const char *const pn[9] = {"perf", "perf:preset", "perf:scenes", "perf:scenes:pick", "perf:gear", "perf:menu", "perf:chain",
                                           "perf:settings", "perf:save"};
+#ifdef OPENSTOMP_CUSTOM_HOME
+        if (on_preset >= PH_BLOCK) { put_u(put(o, "perf:block:"), (uint32_t)ds_ord[(on_preset - PH_BLOCK) % OSS_MAX_BLOCKS]); return s; }
+#endif
         put(o, pn[on_preset >= 0 && on_preset < 9 ? on_preset : 0]);
         return s;
     }
