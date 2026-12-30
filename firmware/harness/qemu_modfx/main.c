@@ -86,11 +86,12 @@ __attribute__((naked)) void SysTick_Handler(void)
 /* ---- the DSP: IRQ 0, priority 0xC0. Noise through the chain (one or two modules), the output hashed ----------- */
 static struct modfx *volatile chain[2];
 static float knobs[2][8];
-static volatile uint32_t blocks, hash, rs;
+static volatile uint32_t blocks, hash, rs, heavy;               /* heavy: the DSP goes on for that many ticks */
 static volatile uint32_t hash_at, hash_then;                    /* (shells.h: the hash after that many blocks) */
 static float noise(void) { rs = rs * 1664525u + 1013904223u; return (float)((int32_t)rs >> 9) * (1.0f / 8388608.0f); }
 void dsp_irq(void)
 {
+    for (uint32_t t = ticks, h = heavy; ticks - t < h; ) { }
     float x[32];
     for (int i = 0; i < 32; i++) x[i] = noise();
     for (int k = 0; k < 2; k++) if (chain[k]) modfx_process(chain[k], x, 0, 32, 1, knobs[k], 0.0625f, 120.0f);

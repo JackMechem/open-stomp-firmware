@@ -15,6 +15,7 @@
 #define MPU_RASR   REG32(0xE000EDA0u)
 
 uint32_t modfx_limit_process = 6, modfx_limit_start = 6000;     /* 1 ms a block; 1 s to start */
+uint32_t modfx_limit_all = 9000;                                /* 1.5 s: before the hang watch's 2 s */
 static int code_region = -1;
 static uint32_t dsp_basepri;
 
@@ -36,6 +37,7 @@ struct ctx {
     volatile uint32_t ticks; /* 48 */
     uint32_t limit;          /* 52 */
     uint32_t pc, cfsr, addr; /* 56: a fault */
+    uint32_t all, limit_all; /* 68: every tick since it started, the DSP's too (ticks: only those that find it running) */
 };
 _Static_assert(__builtin_offsetof(struct ctx, why) == 44 && __builtin_offsetof(struct ctx, fpscr) == 40, "modfx: ctx");
 
@@ -153,8 +155,12 @@ void modfx_tick(uint32_t *frame, uint32_t exc_return)
 {
     struct ctx *c = modfx_cur;
     if (!c) return;
+    c->all++;
+    if ((exc_return & 0xCu) != 0xCu) return;                   /* (it must be what was running) */
+    /* build 187: only its own time counts: with the DSP at 90 % a shell's picture takes ten times as long, and it was ended
+     * for that. One tick a block at least finds it (the DSP starts after one), so one that hangs ends; at limit_all in any case. */
     c->ticks++;
-    if ((exc_return & 0xCu) != 0xCu || c->why || c->ticks <= c->limit) return;   /* (it must be what was running) */
+    if (c->why || (c->ticks <= c->limit && c->all <= c->limit_all)) return;
     c->why = c->cfsr ? MODFX_FAULT : MODFX_TIME;              /* (cfsr: modfx_fault gave up its floats) */
     c->pc = frame[6];
     send_home(frame);
@@ -226,7 +232,8 @@ int modfx_guest(uint32_t entry, void *arg, uint32_t stack_top, int region, uint3
     c.psp_top = stack_top;
     c.basepri = 0;
     c.limit = limit;
-    c.pc = c.cfsr = c.addr = 0;
+    c.limit_all = modfx_limit_all;
+    c.all = c.pc = c.cfsr = c.addr = 0;
     uint32_t pm = irq_save();
     if (ram_region >= 0) region_open(ram_region, 0);
     region_open(region, 1);
@@ -240,7 +247,7 @@ int modfx_guest(uint32_t entry, void *arg, uint32_t stack_top, int region, uint3
     if (ram_region >= 0) region_open(ram_region, 1);
     __asm volatile("dsb\n isb");
     irq_restore(pm);
-    *end = (struct modfx_end){c.pc, c.cfsr, c.addr, c.ticks};
+    *end = (struct modfx_end){c.pc, c.cfsr, c.addr, c.ticks, c.all};
     return why;
 }
 
@@ -254,7 +261,8 @@ static int call(struct modfx *m, uint32_t limit)
     c.psp_top = m->stack_top;
     c.basepri = ipsr ? dsp_basepri : 0u;                       /* (from the main loop: the DSP may interrupt it) */
     c.limit = limit;
-    c.pc = c.cfsr = c.addr = 0;
+    c.limit_all = ipsr ? ~0u : modfx_limit_all;
+    c.all = c.pc = c.cfsr = c.addr = 0;
     int g = guest_ram;
     if (__builtin_expect(g >= 0, 0)) {                         /* it interrupted a shell: neither gets at the other's memory */
         uint32_t f;

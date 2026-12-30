@@ -3773,8 +3773,14 @@ if "command" in sym and "accept_upload" in sym:
         wr(G1, 0xFFFFFFFF & ~(1 << 20) if 20 <= n_ < 40 else 0xFFFFFFFF)
     hk_ = mu.hook_add(UC_HOOK_MEM_READ, knob_read, begin=G1, end=G1 + 3)
     wr(G2, 0)                                              # (the Lite's knob pin: low, as it floats on the Tiny)
+    # build 186: what is programmed must not be read out of the flash (a constant in the resource area) while the program
+    # command waits for it: on the pedal both wait for each other, and it restarted at this screen for ever (171..185)
+    xip_ = []
+    hx_ = mu.hook_add(UC_HOOK_MEM_READ, lambda uc, acc, a, sz, v, d: xip_.append(hex(a)) if st["tx_cmd"] is not None else None,
+                      begin=0x600C0000, end=0x600FFFFF)
     call("crash_show_saved")
-    mu.hook_del(hk_)
+    mu.hook_del(hk_); mu.hook_del(hx_)
+    check("app (build 186): marking a crash record seen reads nothing from the flash during the program command", not xip_, f"{xip_}")
     gone_ = struct.unpack_from("<I", bytes(flash[0xF5A000:0xF5A004]))[0]
     seen_ = struct.unpack_from("<I", bytes(flash[0xF5A0FC:0xF5A100]))[0]
     check("app (build 93): on the Tiny Stomp a saved crash record goes away with its own knob press (GPIO1_20), not "

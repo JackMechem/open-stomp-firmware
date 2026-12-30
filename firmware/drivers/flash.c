@@ -262,9 +262,17 @@ int flash_program(uint32_t off, const void *data, uint32_t len)
         return -3;
     }
     const uint8_t *p = data;
+    uint8_t page[256];
     while (len) {
         uint32_t room = 256u - (off & 0xFFu), n = len < room ? len : room;
-        int r = issue_write(SEQ_PROGRAM, off, (uint8_t *)p, n);
+        const uint8_t *from = p;
+        if ((uint32_t)p >> 28 == 6u) {                      /* build 186: it is in the flash itself (a constant in the
+                                                              resource area): read before the command starts. During it the
+                                                              CPU's read waits for the command, which waits for the data */
+            for (uint32_t i = 0; i < n; i++) page[i] = p[i];
+            from = page;
+        }
+        int r = issue_write(SEQ_PROGRAM, off, (uint8_t *)from, n);
         if (r) return r;
         off += n; p += n; len -= n;
     }

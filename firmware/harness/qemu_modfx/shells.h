@@ -109,6 +109,28 @@ static void shells(void)
     check(least > 0, "interrupted: effect blocks in every draw, at least", least);
     check(hash_then == alone && A.state == MODFX_READY, "interrupted: chorus plays what it plays alone", blocks);
 
+    /* 2b. build 187: the DSP's time doesn't count: at ~80 % a picture takes several times as long, and isn't ended for it */
+    check(start(S_TINY, 0) == 0, "tiny: with a busy DSP", 0);
+    describe();
+    shell_draw(&sh, 1, 0);
+    uint32_t own = sh.end.ticks, keep = shell_limit_draw, keep_all = modfx_limit_all;
+    shell_limit_draw = own + 2u;
+    chain[0] = 0; heavy = 3; pace = 4;
+    bands = shell_draw(&sh, 1, 0);
+    uint32_t all = sh.end.all, lim = shell_limit_draw;
+    quiet(); heavy = 0;
+    out_s("     busy DSP: ticks alone "); out_u(own); out_s(", limit "); out_u(lim); out_s(", then all "); out_u(all); out_s("\n");
+    check(bands == OSS_ALL_BANDS && sh.state == SHELL_READY && all > lim, "busy DSP: past the limit in all, not its own: it drew", all);
+    start(S_CRIMES, 0); describe(); sh.call->set[0] = 2;
+    shell_limit_draw = ~0u; modfx_limit_all = 800;
+    heavy = 3; pace = 4;
+    shell_draw(&sh, 1, 0);
+    quiet(); heavy = 0;
+    check(sh.state == SHELL_OFF && sh.why == MODFX_TIME && sh.end.all <= 820u, "busy DSP: one that never returns ends at the other limit", sh.end.all);
+    shell_limit_draw = keep; modfx_limit_all = keep_all;
+    check(start(S_TINY, 0) == 0, "tiny: once more", 0);
+    describe();
+
     /* 3. what an effect can do to a shell it interrupted: nothing. poke writes to the shell's pixels (its knob: 0 reads) */
     for (int c = 0; c < 2; c++) {
         load(&B, S_POKE, CODE_B, RAM_B, knobs[0]); modfx_start(&B, 48000.0f);
