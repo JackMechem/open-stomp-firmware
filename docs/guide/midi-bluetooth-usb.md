@@ -123,13 +123,18 @@ that pedal only, not to the map or the fixed jobs.
 
 ## Bluetooth
 
-The pedal has Bluetooth for MIDI and for audio from a phone. It appears as **Open Stomp**.
+The pedal has Bluetooth for MIDI and for audio from a phone. It appears as **Open Stomp**. With several
+pedals, give each a name in Open Stomp Manager (**Pedal Settings > Bluetooth**), for example **Open Stomp Tiny**.
 
 **Settings > USB and Bluetooth** (the **Bluetooth** section):
 
 - **Bluetooth** (on by default): off powers the Bluetooth module down.
 - **Bluetooth Audio** (on by default): plays audio streamed to the pedal (for example from a phone) through the
   outputs, mixed with your sound.
+- **Connected Devices**: shows whether the Manager or a MIDI device is connected, and whether a device is connected for
+  audio. **Disconnect All** restarts Bluetooth, which takes a few seconds and disconnects every device, so another one
+  can connect. A device paired with the pedal may connect again by itself: disconnect it there, or turn its Bluetooth
+  off.
 
 Bluetooth MIDI works like USB MIDI, in and out. The status bar shows a Bluetooth logo while a device is connected over
 Bluetooth (a MIDI device or Open Stomp Manager). Open Stomp Manager can also edit the pedal over Bluetooth.

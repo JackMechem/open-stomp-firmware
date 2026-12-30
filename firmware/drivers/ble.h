@@ -18,6 +18,12 @@ void ble_set_power_pin(uint32_t port, uint32_t bit);   /* v61: the module's powe
 void ble_init(void);                         /* clocks, pins, LPUART5, the receive interrupt (the module stays off) */
 void ble_power(int on, uint32_t ms);         /* module on (set up again: name, ...) / off */
 int ble_state(void);
+void ble_drop(uint32_t ms);                  /* build 178: disconnect every device: the module off for 2 s, then on again */
+#define BLE_NAME_MAX 23
+void ble_set_name(const char *add, uint32_t ms);   /* build 178: "Open Stomp <add>"; every pass (a change restarts it) */
+const char *ble_name(void);
+int ble_dropping(void);                      /* 1: in those 2 s */
+int ble_audio(void);                         /* 1: a device is connected for Bluetooth audio */
 /* Every main-loop pass: runs the module's set-up, then parses what has come. 1: a MIDI message in p as a USB-MIDI
  * packet (p[1..3]: status, data; system real-time: p[1] only). SysEx: the tunnel's frames (v48), others skipped. */
 int ble_midi(uint8_t p[4], uint32_t ms);

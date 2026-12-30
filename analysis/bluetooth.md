@@ -185,6 +185,20 @@ in step. Host→pedal is unchanged (04, 7-bit packed, with 05 credits).
   skipped to the send position, losing frames it still had).
 - A connection resets `host` (a lost DISCONNECTED line left SysEx going to a new device).
 
+## Build 178: Disconnect All
+
+No disconnect command is known: stock has none, and no manual for this command set was found. So `ble_drop` (Settings >
+USB and Bluetooth > Connected Devices > Disconnect All, USB `ble drop`) turns the module's power off for 2 s and sets it
+up again. `+IND=AC` / `+IND=A2DP Play` count as audio connected and `+IND=AD` as disconnected (AD from stock's use of
+it, not yet seen on the pedal). The module gives no device names.
+
+On the Tiny Stomp (build 178): the module says `WLT3266HJ`, `SV:W2_V64.03.04` (`AT+MINFO`; Wi-Linktech, a BK3266; its
+AT command list isn't public). Off to ready again: ~4 s. A computer paired for audio connected again (`+IND=AC`) ~2 s
+after that. `AT+GETBLENAME` / `AT+GETLOCALNAME` answer `+OK=<name>`.
+
+**The name after a short power-off:** the module wasn't in AT mode yet when the first `AT+SETBLENAME` came (one `OK`
+fewer in the log, the old name kept), so build 179 sends it again at the end of the set-up.
+
 ## Not yet known or not done
 
 - (Done, see above.) The first test was that `status` shows `ble=ready` a second after start, with `ble_msgs` > 0 if the

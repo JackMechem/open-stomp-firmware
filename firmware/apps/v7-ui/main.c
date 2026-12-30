@@ -1752,6 +1752,10 @@ static volatile float s_low_bat = 2, s_bat_exact = 1;   /* s_bat_exact: build 13
 static volatile float s_tun_ref = 440;
 /* MIDI (v41): channel 0 = all (omni), else 1..16; MIDI clock sets the tempo; send the pedal's changes */
 static volatile float s_midi_ch = 0, s_midi_clock = 0, s_midi_out = 1, s_ble = 1;   /* s_ble: v47 */
+/* build 178: what the owner adds to the Bluetooth name (USB btname): 3 characters a setting (7 bits each, the first
+ * lowest; 0: the end), as settings hold numbers */
+#define BTN_N 4
+static volatile float s_btnm[BTN_N];
 static volatile float s_bt_audio = 1;                     /* v48c: Bluetooth audio to the outputs */
 static volatile float s_screen_share = 0;                 /* v64b: 'fbsum' / 'fb' answer (screen mirroring); off by default */
 
@@ -2151,7 +2155,7 @@ static const struct ui_group menu_page[] = {{"Menu", g_menu, sizeof g_menu / siz
 #include "icons.h"
 enum { GR_FS, GR_KB, GR_SOUND, GR_MIXER, GR_DSP, GR_LOOK, GR_MIDI, GR_USBBT, GR_POWER, GR_EXP, GR_INFO, GR_DEV,   /* cards */
        GR_FSL, GR_CYCLE, GR_BTN, GR_BTNP, GR_BTNO, GR_GEQ, GR_IN, GR_CCED, GR_OUT, GR_MON, GR_INFOP, GR_PINS, GR_FIND,
-       GR_CTRL, GR_AUDIO, GR_BATT, GR_CRASH, GR_ADV, GR_PEDAL, GR_PSET, GR_PCAL, GR_PFS, NGROUPS };
+       GR_CTRL, GR_AUDIO, GR_BATT, GR_CRASH, GR_ADV, GR_PEDAL, GR_PSET, GR_PCAL, GR_PFS, GR_BTDEV, NGROUPS };
 #define HEAD(t)       {t, 0, 0, 0, 0, UI_HEAD, 0, 0}
 #define GO(t, g, lab) {t, 0, g, 0, 0, UI_GO, 0, lab}
 #define ACT(t, f)     {t, 0, 0, 0, 0, UI_ACTION, 0, f}
@@ -2451,17 +2455,88 @@ static const char *const h_cced_tg[] = {
     0, "Global, or this preset only.", "Takes the mapping away.",
 };
 _Static_assert(sizeof h_cced_tg / sizeof *h_cced_tg == CCED_TG_N, "h_cced_tg");
+/* build 178: what is connected over Bluetooth, and a way to disconnect it (the module gives no names) */
+static int btn_ok(char c) { return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == ' ' || c == '-' || c == '_'; }
+__attribute__((noipa)) static void btn_apply(uint32_t ms)                         /* every pass: the settings' name to the module */
+{
+    char t[3 * BTN_N + 1];
+    int n = 0;
+    for (; n < 3 * BTN_N; n++) {
+        char c = (char)((uint32_t)s_btnm[n / 3] >> (7 * (n % 3)) & 127u);
+        if (!btn_ok(c)) break;
+        t[n] = c;
+    }
+    t[n] = 0;
+    ble_set_name(t, ms);
+}
+UI_COLD static const char *btn_set(const char *a)          /* 0, or what is wrong with it */
+{
+    static const char *const no[3] = {"jme", "soran", "stompbox"};   /* (the Manager takes these for a stock pedal) */
+    uint32_t v[BTN_N] = {0};
+    int n = 0;
+    while (*a == ' ') a++;
+    for (const char *q = a; *q; q++)
+        for (int w = 0; w < 3; w++) {
+            int k = 0;
+            while (no[w][k] && (q[k] | 32) == no[w][k]) k++;
+            if (!no[w][k]) return "SORAN's names (JME, SORAN, STOMPBOX) can't be in it";
+        }
+    while (a[n]) n++;
+    while (n && a[n - 1] == ' ') n--;
+    if (n > 3 * BTN_N) return "at most 12 characters";
+    for (int i = 0; i < n; i++) {
+        if (!btn_ok(a[i])) return "letters, digits, spaces, - and _ only";
+        v[i / 3] |= (uint32_t)a[i] << (7 * (i % 3));
+    }
+    for (int i = 0; i < BTN_N; i++) s_btnm[i] = (float)v[i];
+    return 0;
+}
+UI_COLD static const char *act_bt_name(int run) { return run ? 0 : ble_name(); }
+UI_COLD static const char *lab_btdev(int k)
+{
+    int c = ble_state() == BLE_LINKED, a = ble_audio();
+    (void)k;
+    if (ble_dropping()) return "Restarting";
+    if (ble_state() == BLE_OFF) return "Off";
+    return c && a ? "2" : c || a ? "1" : "None";
+}
+UI_COLD static const char *act_bt_ctl(int run)
+{
+    return run ? 0 : ble_host() ? "Manager" : ble_state() == BLE_LINKED ? "MIDI Device" : "Not Connected";
+}
+UI_COLD static const char *act_bt_aud(int run) { return run ? 0 : ble_audio() ? "Connected" : "Not Connected"; }
+UI_COLD static const char *act_bt_drop(int run)
+{
+    if (!run) return ble_dropping() ? "Restarting" : "";
+    if (ble_dropping()) return 0;
+    if (ble_state() == BLE_OFF) return "Bluetooth is off";
+    if (ble_state() != BLE_LINKED && !ble_audio()) return "Nothing is connected";
+    ble_drop(main_ms);
+    return "Bluetooth disconnected";
+}
+static const struct ui_param g_btdev[] = {
+    HEAD("This Pedal"), {"Name", 0, 0, 0, 0, UI_ACTION, UI_RO, act_bt_name},
+    HEAD("Connected"), {"Manager or MIDI", 0, 0, 0, 0, UI_ACTION, UI_RO, act_bt_ctl},
+    {"Audio", 0, 0, 0, 0, UI_ACTION, UI_RO, act_bt_aud}, HEAD("Disconnect"), ACT("Disconnect All", act_bt_drop),
+};
+static const char *const h_btdev[] = {
+    0, "Its name on other devices. Change it in Open Stomp Manager.",
+    0, "A device that controls or edits the pedal.", "A device that plays sound through the pedal.",
+    0, "Restarts Bluetooth. A paired device may connect again by itself.",
+};
 static const struct ui_param g_usbbt[] = {
     HEAD("USB Audio"), LST("Record", &s_rec_src, 2, lab_rec), {"Record Level", &s_rec_db, -12, 12, 1, UI_DB, 0, 0},
     {"Playback Level", &s_play, 0, 1, 0.05f, UI_PCT, 0, 0}, SW("Playback Follows Knob", &s_play_knob),
     HEAD("USB"), SW("Screen Sharing", &s_screen_share),
     HEAD("Bluetooth"), SW("Bluetooth", &s_ble), {"Bluetooth Audio", &s_bt_audio, 0, 1, 1, UI_ONOFF, UI_DEP, 0},
+    {"Connected Devices", 0, GR_BTDEV, 0, 0, UI_GO, UI_DEP, lab_btdev},
 };
 static const char *const h_usbbt[] = {
     0, "What a computer records.", "The recording's level.", "The computer's sound at the outputs.",
     "The master knob sets the playback level too.",
     0, "The Manager can show this screen.",
     0, "Off: Bluetooth MIDI, audio and Manager connection are off.", "Bluetooth audio to the outputs.",
+    "What is connected over Bluetooth, and Disconnect.",
 };
 static const struct ui_param g_power[] = {
     HEAD("Charging"), SW("Charge from Computer", &set_charge_usb), LST("Low Battery Warning", &s_low_bat, 3, lab_low_bat),
@@ -2530,6 +2605,7 @@ _Static_assert(sizeof h_look / sizeof *h_look == sizeof g_look / sizeof *g_look,
 _Static_assert(sizeof h_midi / sizeof *h_midi == sizeof g_midi / sizeof *g_midi, "h_midi");
 _Static_assert(sizeof h_out / sizeof *h_out == sizeof g_out / sizeof *g_out, "h_out");
 _Static_assert(sizeof h_cced / sizeof *h_cced == CCED_N, "h_cced");
+_Static_assert(sizeof h_btdev / sizeof *h_btdev == sizeof g_btdev / sizeof *g_btdev, "h_btdev");
 _Static_assert(sizeof h_usbbt / sizeof *h_usbbt == sizeof g_usbbt / sizeof *g_usbbt, "h_usbbt");
 _Static_assert(sizeof h_power / sizeof *h_power == sizeof g_power / sizeof *g_power, "h_power");
 _Static_assert(sizeof h_info / sizeof *h_info == sizeof g_info / sizeof *g_info, "h_info");
@@ -2570,6 +2646,7 @@ static const struct ui_group groups_def[NGROUPS] = {
     [GR_PSET] = GRH("Add a Pedal", g_pset, h_pset),
     [GR_PCAL] = GRH("Calibrate", g_pcal, h_pcal),        /* build 125 */
     [GR_PFS] = GRH("Footswitch", g_pfs, h_pfs),
+    [GR_BTDEV] = GRH("Connected Devices", g_btdev, h_btdev),   /* build 178 */
 };
 static struct ui_group groups[NGROUPS] OCRAM_BUF;                    /* (as shown: groups_init) */
 /* A new setting goes at the end: the first settings image holds the first ones (settings_save), so a firmware that
@@ -2663,6 +2740,8 @@ static const struct { const char *key; volatile float *v; float lo, hi; } skeys[
     {"scheme", &s_palette, 0, UI_CTHEME_COUNT},
     {"ui_style", &s_ui_style, 0, UI_CSTYLE_COUNT - 1}, {"new_ui", &s_new_ui, 0, 1},
 #endif
+    {"bt_nm1", &s_btnm[0], 0, 2097151}, {"bt_nm2", &s_btnm[1], 0, 2097151}, {"bt_nm3", &s_btnm[2], 0, 2097151},   /* build 178 */
+    {"bt_nm4", &s_btnm[3], 0, 2097151},
     {"nz_level", &s_nz_level, -12, 12},                    /* build 163 (#98): Normalize Level (levels.h) */
 };
 
@@ -3837,6 +3916,7 @@ static void link_poll(uint32_t ms)                          /* USB / Bluetooth: 
         uint8_t pk[4];                                     /* MIDI in (v41): what has come, 32 packets a pass at most */
         midi_src = 0;
         for (int n = 0; n < 32 && usb_midi_read(pk); n++) midi_in(pk, clock_us());
+        btn_apply(ms);                                     /* build 178: its name */
         ble_power(s_ble > 0.5f, ms);                       /* v47: Bluetooth MIDI the same way */
         bt_audio = s_bt_audio > 0.5f && ble_state() >= BLE_READY;   /* v48c: not while it starts (its power-on thump) */
         midi_src = 1;
