@@ -297,6 +297,13 @@ static void prefs(void)
     struct ui_prefs p = {(uint8_t)nsize, (uint8_t)tiles, fsbar > 0.5f, sdsp > 0.5f, (uint8_t)sbat, 30, 1, 1, 0, 0, wrap > 0.5f,
                          {(uint8_t)fsl, (uint8_t)fsr}, 120, (uint8_t)pscene, (uint8_t)pmode, 0, ptag, 0, pko, 0, {0, 0},
                          {0, 0}, {0, 0}, pperf, pnm};
+    if (getenv("UI_DIALS")) p.dials = 1;                   /* UI_DIALS=1: with dials; UI_NAMES=1: names on the tiles */
+    if (getenv("UI_NAMES")) p.names = 1;
+    if (getenv("UI_METERS")) {                             /* UI_METERS=1: with level meters */
+        static struct ui_meters mt;
+        for (int i = 0; i < UI_MTR_N; i++) { mt.lv[i] = (int16_t)(-40 - i * 37 % 300); mt.hold[i] = (int16_t)(mt.lv[i] + 40); }
+        ui_set_meters(&mt);
+    }
     ui_set_prefs(&p);
 }
 
@@ -375,7 +382,9 @@ int main(int argc, char **argv)
     ui_power(&pw); ui_footer(712);
     ui_init(blocks, NBLOCKS); ui_set_presets(&ui_p); ui_set_chain(pos); ui_set_settings(groups, 8); ui_set_info(info);
     od_type = 8; amp_model = 9;
+    if (getenv("UI_DIALS") || getenv("UI_NAMES") || getenv("UI_METERS")) prefs();
 #ifdef OPENSTOMP_CUSTOM_HOME                               /* UI_STYLE=n: all of it in the new UI, style n (else: the original UI) */
+    if (getenv("UI_FONT")) ui_custom_set_font(atoi(getenv("UI_FONT")));   /* 1 pixel, 2 smooth (else: the style's) */
     if (getenv("UI_STYLE")) { ui_custom_force_style(atoi(getenv("UI_STYLE"))); ui_set_new(1); }
 #endif
     p_load(3); drive_on = 0; ui_input(0, 0, 0);                            shot(dir, "01-home");
@@ -719,19 +728,18 @@ int main(int argc, char **argv)
         ui_set_new(1);
         for (int m = 0; m < 3; m++) {
             char nm[48];
-            ui_custom_force_theme(modes[m].idx);
+            ui_custom_force_theme(modes[m].idx); ui_set_theme(&ui_themes[0]);
             ui_custom_force_style(modes[m].style);
             pperf = 1; pscene = 2; prefs(); ui_set_chain_mode(&fixed);
             ui_init(blocks, NBLOCKS); ui_set_presets(&ui_p); ui_set_chain(pos);
             ui_set_settings(groups, 8); ui_set_info(info);
             gate_on = drive_on = amp_on = cab_on = eq_on = rev_on = 1; mod_on = 1; delay_on = 0;
             p_load(3); for (int i = 0; i < 40; i++) ui_refresh();
-            if (strcmp(ui_state(), "perf") != 0) ui_home_button();
-            if (strcmp(ui_state(), "perf") != 0) ui_home_button();
+            ui_go_home();
             ui_refresh();
             snprintf(nm, sizeof nm, "%s-01-perf", modes[m].pfx); shot(dir, nm);
 
-            ui_home_button();
+            ui_home_view_sync(1);
             snprintf(nm, sizeof nm, "%s-02-chain", modes[m].pfx); shot(dir, nm);
 
             ui_block_button(2, "Amp");
@@ -752,7 +760,7 @@ int main(int argc, char **argv)
             snprintf(nm, sizeof nm, "%s-07-tuner", modes[m].pfx); shot(dir, nm);
             ui_suspend(0);
         }
-        ui_custom_force_theme(-1);
+        ui_custom_force_theme(-1); ui_set_theme(&ui_themes[0]);
         ui_custom_force_style(UI_CSTYLE_AEON);
     }
 #endif
@@ -763,7 +771,7 @@ int main(int argc, char **argv)
         for (int k = 0; k < 6000; k++) {
             rn = rn * 1664525u + 1013904223u;
             uint32_t a = rn >> 24, v = rn >> 12 & 0xFFFu;
-            if (k % 100 == 0) { ui_custom_force_style((int)(v % 6u)); ui_set_new((int)(rn >> 9 & 3u)); ui_custom_force_theme(k % 300 ? (int)(v % UI_CTHEME_COUNT) : -1); }
+            if (k % 100 == 0) { ui_custom_force_style((int)(v % 6u)); ui_custom_set_font((int)(rn >> 11) % 3); ui_set_new((int)(rn >> 9 & 3u)); ui_custom_force_theme(k % 300 ? (int)(v % UI_CTHEME_COUNT) : -1); ui_set_theme(&ui_themes[v % UI_THEMES]); }
             if (a < 130) ui_input((int)(v % 7u) - 3, 0, 0);
             else if (a < 175) ui_input(0, 1, 0);
             else if (a < 190) ui_input(0, 0, 1);

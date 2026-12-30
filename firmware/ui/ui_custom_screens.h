@@ -31,7 +31,11 @@ typedef struct {
     char label[18];
     char value[20];
     uint8_t pct;        /* 0..100 */
+    uint8_t pct0;       /* where its bar starts: 0, or the middle of a control either side of 0 */
     bool bar;           /* a slider: its bar shows */
+    bool dial;          /* Settings > Block Controls: a dial in the bar's place */
+    bool meter;         /* the Mixer: this source's level, along the box's bottom */
+    ui_custom_meter_t mtr;
     bool selected;
     bool editing;
     bool readonly;
@@ -47,6 +51,7 @@ typedef struct {
     bool editing;
     bool current;       /* active preset / active picker choice */
     bool dimmed;
+    bool warn;          /* its value says something is not saved */
     bool head;          /* a heading */
     bool danger;        /* it deletes something: in red */
 } ui_scr_row_t;
@@ -56,20 +61,18 @@ typedef struct {
     uint8_t theme_idx;          /* enum ui_custom_theme_id */
     bool is_tiny_stomp;
     bool back_sel;
+    bool menu_btn, menu_sel;    /* the menu button, top left; the knob is on it */
     bool on_sel;                /* ON / BYP pill highlighted */
     bool sub_sel;               /* Top bar model/type selector highlighted */
     bool rm_sel;                /* Remove-from-chain highlighted (e.g. EQ) */
 
     /* Shared Top Bar & Status */
-    char top_pill[12];          /* "AMP", "CAB", "EQ", "LOOP+DRUM", "MIXER", "SETTINGS"... */
-    uint16_t top_pill_color;
-    char top_sub[28];           /* "NAM: JCM 800", "IR: 1960A 4x12", "PARAMETRIC 4-B", "SYSTEM" */
+    char top_pill[20];          /* the page's name: "Amp", "Reverb", "Presets"... */
+    char top_pages[6];          /* "1/2": which page of its controls */
+    char top_preset[8];         /* the preset's number, "*" when it is edited; "": none */
     uint8_t dsp_load;
     bool dsp_show;
-    bool bt_connected;
-    bool usb_connected;
-    int8_t battery_pct;
-    bool battery_charging;
+    ui_custom_stat_t stat;
     uint16_t bpm;
 
     /* Block status & theme colours */
@@ -79,7 +82,7 @@ typedef struct {
     bool block_active;
     uint8_t panel;              /* enum ui_scr_panel */
     bool has_model_row;         /* the type / model on a row of its own */
-    char model_lbl[12];         /* "TYPE", "MODEL", "IR" */
+    char model_lbl[12];         /* "Type", "Model", "IR" */
     char model_val[28];
 
     ui_scr_param_t params[UI_SCR_MAX_PARAMS];   /* the cards of this page of them (an EQ's: the band's) */
@@ -98,6 +101,9 @@ typedef struct {
     bool eq_in;                 /* the knob is on that band */
     int16_t eq_curve_y[UI_SCR_EQ_PTS];
     int16_t eq_x[UI_SCR_EQ_BANDS];
+    ui_custom_meter_t in, out;  /* the block's levels, under the top bar */
+    bool meters;
+
     char eq_tag[UI_SCR_EQ_BANDS][8];
     char eq_val[UI_SCR_EQ_BANDS][8];   /* graphic: its dB */
     uint8_t eq_pct[UI_SCR_EQ_BANDS];
@@ -135,7 +141,7 @@ typedef struct {
     char popup_text[48];
     uint8_t popup_level;
     uint8_t hold_pct;
-    char hold_label[20];
+    char hold_label[24];
 } ui_scr_t;
 
 typedef struct {
@@ -148,8 +154,7 @@ typedef struct {
     uint16_t a4_hz;             /* 440 */
     uint8_t string_idx;         /* 0..5 (E2..E4) */
     uint8_t theme_idx;
-    bool is_tiny_stomp;
-    int8_t battery_pct;
+    ui_custom_stat_t stat;
 } ui_custom_tuner_t;
 
 /* Pure RGB565 rendering routines (ui_custom_screens.c) */
@@ -158,12 +163,7 @@ void ui_render_tuner(uint16_t *fb, const ui_custom_tuner_t *tn, const ui_custom_
 
 void ui_custom_screen_present(const ui_scr_t *s, bool force_full);
 void ui_custom_tuner_present(const ui_custom_tuner_t *tn, bool force_full);
-void ui_custom_qsave_present(uint8_t sel, int n, int slot, const char *name, uint8_t theme_idx);
-
-/* Adapter helpers (ui_home_custom_adapter.c) */
-struct ui_theme;
-uint8_t ui_custom_theme_of(const struct ui_theme *t);
-void ui_custom_block_look(const ui_fw_view_t *fw, int b, uint16_t *color, uint16_t *bg, uint8_t *icon);
+void ui_custom_qsave_present(uint8_t sel, int n, int slot, const char *name, bool armed, uint8_t theme_idx);
 
 /* Shared primitives from ui_home_custom.c */
 #include "lcd.h"
@@ -184,7 +184,6 @@ void fb_glass_panel(uint16_t *fb, int x, int y, int w, int h, int r,
                     uint16_t tint, int alpha, bool bright_rim, bool focus_ring, uint16_t acc);
 void ui_style_backdrop(uint16_t *fb, const ui_custom_theme_t *t);
 void fb_card_box(uint16_t *fb, int x, int y, int w, int h, int r, uint16_t fill, uint16_t edge, int thick);
-void fb_draw_text_max(uint16_t *fb, int x, int y, const char *s, uint16_t c, int scale, int max_px);
 void fb_draw_text(uint16_t *fb, int x, int y, const char *s, uint16_t c, int scale);
 int fb_measure_text(const char *s, int scale);
 void fb_draw_text_centered(uint16_t *fb, int cx, int y, const char *s, uint16_t c, int scale);
@@ -193,16 +192,17 @@ void fb_draw_aa(uint16_t *fb, int x, int y, const char *s, uint16_t fg, const st
 int fb_measure_aa(const char *s, const struct lcd_font *f);
 void fb_draw_aa_centered(uint16_t *fb, int cx, int y, const char *s, uint16_t fg, const struct lcd_font *f);
 int fb_aa_vcenter_y(int by, int bh, const struct lcd_font *f);
-void fb_draw_icon8(uint16_t *fb, int x, int y, const uint8_t rows[8], uint16_t c);
-void fb_draw_battery_big(uint16_t *fb, int x, int y, int8_t pct, bool chg, const ui_custom_theme_t *t);
 void fb_scanlines(uint16_t *fb);
 void fb_dim_screen(uint16_t *fb, bool is_light);
 void draw_top_bar_frame(uint16_t *fb, const ui_custom_theme_t *t);
 void draw_bottom_hint(uint16_t *fb, const ui_custom_theme_t *t, const char *txt);
+void fb_box_text(uint16_t *fb, int x, int y, int w, int h, const char *s, uint16_t fg, const struct lcd_font *f);
+void fb_meter(uint16_t *fb, int x, int y, int len, int th, bool vert, const ui_custom_meter_t *m, const ui_custom_theme_t *t);
+void fb_dial(uint16_t *fb, int cx, int cy, int R, int pct, int p0, uint16_t arc, const ui_custom_theme_t *t);
+int draw_battery(uint16_t *fb, const ui_custom_stat_t *s, const ui_custom_theme_t *t);
+int draw_connected(uint16_t *fb, const ui_custom_stat_t *s, const ui_custom_theme_t *t, int xl, int xr);
 uint16_t ink_on(const ui_custom_theme_t *t);
-int draw_dsp_text(uint16_t *fb, int x, uint8_t load, const ui_custom_theme_t *t, bool center);
-uint16_t dsp_load_color(uint8_t load, const ui_custom_theme_t *t);
+int draw_dsp_text(uint16_t *fb, int x, int xr, uint8_t load, const ui_custom_theme_t *t);
 uint16_t *ui_custom_framebuffer(void);
 void ui_custom_flush(void);
 bool ui_custom_pass(int pass, bool force_full);
-extern const uint8_t icon8_bat[8];

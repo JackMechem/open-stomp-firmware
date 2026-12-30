@@ -1,9 +1,6 @@
 /* The custom UI's screens (ui_custom_screens.h). Integer arithmetic, no heap, no libc; in .res (UI_CUSTOM_*). */
 #include "ui_custom_screens.h"
 
-#define CAT_RED_BG UI_RGB565(0x33, 0x0D, 0x16)
-#define CAT_GRN_BG UI_RGB565(0x0B, 0x29, 0x1E)
-
 /* ---- Integer primitives ------------------------------------------------------------------------ */
 UI_CUSTOM_FN static int i_abs(int v) { return v < 0 ? -v : v; }
 
@@ -21,50 +18,43 @@ UI_CUSTOM_FN static void fb_draw_line(uint16_t *fb, int x0, int y0, int x1, int 
     }
 }
 
-UI_CUSTOM_COLD static void fb_draw_pill_hl(uint16_t *fb, int x, int y, int w, int h, const char *s,
-                                         uint16_t fill, uint16_t edge, uint16_t ink, bool hl)
+UI_CUSTOM_COLD static void fb_draw_pill(uint16_t *fb, int x, int y, int w, int h, const char *s,
+                                         uint16_t fill, uint16_t edge, uint16_t ink)
 {
     uint8_t sty = ui_custom_get_style();
-    s = ui_case(s);
     int r = (sty == UI_CSTYLE_BRUTAL) ? 0 : (sty == UI_CSTYLE_SOFT || sty == UI_CSTYLE_GLASS) ? (h / 2) : 3;
-    if (hl || edge != fill)
-        fb_card_box(fb, x, y, w, h, r, fill, edge, hl ? 2 : 1);
+    if (edge != fill)
+        fb_card_box(fb, x, y, w, h, r, fill, edge, 1);
     else if (sty == UI_CSTYLE_SOFT)
         fb_rbox_aa(fb, x, y, w, h, r, fill);
     else if (sty == UI_CSTYLE_GLASS)
         fb_glass_panel(fb, x, y, w, h, r, fill, 235, true, false, fill);
     else
         fb_fill_rrect(fb, x, y, w, h, r, fill);
-    if (h >= 15 && fb_measure_aa(s, &font_small) <= w - 4)
-        fb_draw_aa_centered(fb, x + w / 2, fb_aa_vcenter_y(y, h, &font_small), s, ink, &font_small);
-    else
-        fb_draw_text_centered(fb, x + w / 2, y + (h - 7) / 2, s, ink, 1);
-}
-
-UI_CUSTOM_COLD static void fb_draw_pill(uint16_t *fb, int x, int y, int w, int h, const char *s,
-                                      uint16_t fill, uint16_t edge, uint16_t ink)
-{
-    fb_draw_pill_hl(fb, x, y, w, h, s, fill, edge, ink, false);
+    fb_box_text(fb, x + 2, y, w - 4, h, s, ink, &font_small);
 }
 
 #define draw_card_box fb_card_box
 
-UI_CUSTOM_COLD static void draw_bar_pct(uint16_t *fb, int x, int y, int w, int h, uint8_t pct,
-                                        uint16_t fg, uint16_t bg)
+UI_CUSTOM_COLD static void draw_bar_pct(uint16_t *fb, int x, int y, int w, int h, uint8_t pct, uint8_t pct0,
+                                        uint16_t fg, uint16_t bg)                /* (lit from pct0 to pct) */
 {
     int p = pct > 100u ? 100 : (int)pct;
+    const int at = (w * p + 50) / 100, from = (w * pct0 + 50) / 100;
+    int a = at < from ? at : from, fw = at < from ? from - at : at - from;
     uint8_t sty = ui_custom_get_style();
     if (sty == UI_CSTYLE_GHIBLI && w >= 12) {
         fb_fill_rect(fb, x, y, w, h, bg);
         int seg_step = 6, seg_w = 4;
         int nseg = (w + 2) / seg_step;
         if (nseg < 1) nseg = 1;
-        int lit = (nseg * p + 50) / 100;
-        if (p > 0 && lit < 1) lit = 1;
+        int lo = (nseg * (p < pct0 ? p : pct0) + 50) / 100, hi = (nseg * (p < pct0 ? pct0 : p) + 50) / 100;
+        if (p > 0 && hi < 1) hi = 1;
+        if (pct0 && hi == lo) lo = hi - 1;                 /* (in the middle: a mark there) */
         for (int i = 0; i < nseg; i++) {
             int sx = x + i * seg_step;
             if (sx + seg_w > x + w) break;
-            if (i < lit) fb_fill_rect(fb, sx, y, seg_w, h, fg);
+            if (i >= lo && i < hi) fb_fill_rect(fb, sx, y, seg_w, h, fg);
             else fb_px(fb, sx, y, fg);
         }
         return;
@@ -72,94 +62,64 @@ UI_CUSTOM_COLD static void draw_bar_pct(uint16_t *fb, int x, int y, int w, int h
     if (sty == UI_CSTYLE_BRUTAL && w >= 12) {
         int my = y + h / 2;
         fb_fill_rect(fb, x, my, w, 2, bg);
-        int fw = (w * p + 50) / 100;
-        if (fw > 0) fb_fill_rect(fb, x, my, fw, 2, fg);
-        int hx = x + fw - 2;
+        if (fw > 0) fb_fill_rect(fb, x + a, my, fw, 2, fg);
+        int hx = x + at - 2;
         if (hx < x) hx = x;
         if (hx > x + w - 4) hx = x + w - 4;
         fb_fill_rect(fb, hx, y, 4, h, fg);
         return;
     }
     int r = (sty == UI_CSTYLE_SOFT || sty == UI_CSTYLE_GLASS) ? (h / 2) : 2;
-    int fw = (w * p + 50) / 100;
+    if (pct0 && fw < 3) { a = a > 1 ? a - 1 : 0; fw = 3; }     /* (in the middle: a mark there) */
     if (p > 0 && fw < 2) fw = 2;
     if (sty == UI_CSTYLE_SOFT || sty == UI_CSTYLE_GLASS) {
         fb_rbox_aa(fb, x, y, w, h, r, bg);
         if (fw > 0) {
-            fb_rbox_aa(fb, x, y, fw, h, r, fg);
+            fb_rbox_aa(fb, x + a, y, fw, h, r, fg);
             if (sty == UI_CSTYLE_GLASS && fw >= 6 && h >= 4)
-                fb_hline(fb, x + 2, y + 1, fw - 4, UI_RGB565(0xFF, 0xFF, 0xFF));
+                fb_hline(fb, x + a + 2, y + 1, fw - 4, UI_RGB565(0xFF, 0xFF, 0xFF));
         }
         return;
     }
     fb_fill_rrect(fb, x, y, w, h, r, bg);
-    if (fw > 0) fb_fill_rrect(fb, x, y, fw, h, r, fg);
+    if (fw > 0) fb_fill_rrect(fb, x + a, y, fw, h, r, fg);
 }
 
 /* ---- Shared Top Bar, Mini DSP, Bottom Hint Bar & Popup Toast ----------------------------------- */
-static bool str_eq_ci(const char *a, const char *b)
+/* The top bar: the page's name on its colour, which of its pages, the preset; at the right the battery, a block's switch,
+ * then what fits of the DSP load and what is connected. Returns where the room at the right ends. */
+UI_CUSTOM_FN static int draw_top_bar(uint16_t *fb, const ui_scr_t *s, const ui_custom_theme_t *t, uint16_t pill_col)
 {
-    if (!a || !b) return false;
-    while (*a && *b) {
-        char ca = *a++, cb = *b++;
-        if (ca >= 'a' && ca <= 'z') ca -= 32;
-        if (cb >= 'a' && cb <= 'z') cb -= 32;
-        if (ca != cb) return false;
-    }
-    return *a == *b;
-}
-
-/* The top bar: the page's name on its colour, a second name, the DSP load, a block's on / off */
-UI_CUSTOM_FN static void draw_top_bar(uint16_t *fb, const ui_scr_t *s, const ui_custom_theme_t *t, const char *pill_txt,
-                                      uint16_t pill_col, const char *sub_txt)
-{
-    const bool tiny = s->is_tiny_stomp, back_sel = s->back_sel;
-    pill_txt = ui_case(pill_txt);
-    uint16_t ink_on_acc = ink_on(t);
     draw_top_bar_frame(fb, t);
-
     int px = 6;
-    if (tiny) {
-        fb_card_box(fb, 4, 5, 26, 19, 3, back_sel ? t->accent : t->surface2,
-                    back_sel ? t->text : t->border, back_sel ? 2 : 1);
-        fb_draw_aa_centered(fb, 17, fb_aa_vcenter_y(5, 19, &font_small), "<<",
-                            back_sel ? ink_on_acc : t->accent, &font_small);
-        px = 34;
+    if (s->menu_btn) { ui_menu_btn(fb, px, s->menu_sel, t); px += 28; }
+    if (s->is_tiny_stomp) { ui_back_btn(fb, px - 2, s->back_sel, t); px += 28; }
+
+    int pw = fb_measure_aa(s->top_pill, &font_small) + 12;
+    fb_draw_pill(fb, px, 5, pw, 19, s->top_pill, pill_col, pill_col, ink_on(t));
+    px += pw + 6;
+    for (int i = 0; i < 2; i++) {
+        const char *x = i ? s->top_preset : s->top_pages;
+        if (!x[0]) continue;
+        fb_draw_aa(fb, px, fb_aa_vcenter_y(0, 29, &font_small), x, i ? t->text : t->muted, &font_small);
+        px += fb_measure_aa(x, &font_small) + 6;
     }
 
-    int pw = fb_measure_aa(pill_txt, &font_small) + 12;
-    if (pw < 26) pw = 26;
-    uint8_t sty = ui_custom_get_style();
-    int pr = (sty == UI_CSTYLE_BRUTAL) ? 0 : (sty == UI_CSTYLE_SOFT || sty == UI_CSTYLE_GLASS) ? 9 : 3;
-    if (sty == UI_CSTYLE_SOFT)
-        fb_rbox_aa(fb, px, 5, pw, 19, pr, pill_col);
-    else if (sty == UI_CSTYLE_GLASS)
-        fb_glass_panel(fb, px, 5, pw, 19, pr, pill_col, 240, true, false, pill_col);
-    else
-        fb_fill_rrect(fb, px, 5, pw, 19, pr, pill_col);
-    fb_draw_aa_centered(fb, px + pw / 2, fb_aa_vcenter_y(5, 19, &font_small), pill_txt,
-                        ink_on_acc, &font_small);
-
-    int sx = px + pw + 6;
-    int max_x = s->has_on ? 196 : 240;
-    if (sub_txt && sub_txt[0] && !str_eq_ci(sub_txt, pill_txt) && sx < max_x) {
-        fb_draw_aa_max(fb, sx, fb_aa_vcenter_y(0, 29, &font_small), sub_txt,
-                       t->text, &font_small, max_x - sx);
-    }
-    if (s->dsp_show) draw_dsp_text(fb, s->has_on ? 202 : 246, s->dsp_load, t, false);
+    int xr = draw_battery(fb, &s->stat, t);
     if (s->has_on) {
         bool on = s->block_active;
-        fb_draw_pill_hl(fb, 270, 5, 42, 19, on ? "ON" : s->panel ? "OFF" : "BYP",
+        fb_draw_pill(fb, xr - 32, 5, 34, 19, on ? "On" : "Off",
                         s->on_sel ? t->accent : on ? s->cat_bg : t->surface2,
-                        s->on_sel ? t->text : on ? s->cat_fg : t->dim,
-                        s->on_sel ? ink_on_acc : on ? s->cat_fg : t->muted, s->on_sel);
+                        s->on_sel ? t->accent : on ? s->cat_fg : t->dim,
+                        s->on_sel ? ink_on(t) : on ? s->cat_fg : t->muted);
+        xr -= 40;
     }
+    if (s->dsp_show) xr = draw_dsp_text(fb, px, xr, s->dsp_load, t);
+    return draw_connected(fb, &s->stat, t, px, xr);
 }
 
-/* what the knob is on: the accent (AEON, LOFI and Stock mark it in the text colour, as they did) */
-static uint16_t sel_edge(const ui_custom_theme_t *t) { return ui_custom_get_style() >= UI_CSTYLE_BRUTAL ? t->accent : t->text; }
-
 /* ---- A page's controls ------------------------------------------------------------------------- */
+/* One of a page's boxes: a name and a value; with a bar, or a dial: at its left with room beside it, else between them */
 UI_CUSTOM_COLD static void draw_param_card(uint16_t *fb, const ui_scr_param_t *p, int x, int y, int w, int h,
                                            uint16_t fg, bool active, const ui_custom_theme_t *t)
 {
@@ -167,26 +127,38 @@ UI_CUSTOM_COLD static void draw_param_card(uint16_t *fb, const ui_scr_param_t *p
     uint16_t fill = !hl ? t->surface : p->editing ? blend565(t->surface2, t->accent, 64) : t->surface2;
     uint16_t vc = p->is_remove ? t->red : p->editing ? t->text : !active ? t->muted : t->text;
     draw_card_box(fb, x, y, w, h, 5, fill,
-                  !hl ? t->border : p->is_remove ? t->red : p->editing ? t->accent : sel_edge(t), hl ? 2 : 1);
-    if (fb_measure_aa(p->label, &font_small) <= w - 14)
-        fb_draw_aa(fb, x + 8, y + 3, p->label, t->muted, &font_small);
-    else
-        fb_draw_text_max(fb, x + 8, y + 8, p->label, t->muted, 1, w - 12);
-    int by = y + h - 12, vy = y + 19, vh = (p->bar ? by : y + h - 4) - vy;
-    if (vh < 16) {                                         /* (low: the value on the label's line) */
-        int vw = fb_measure_aa(p->value, &font_small), max = w - 24 - fb_measure_aa(p->label, &font_small);
-        if (vw <= max) fb_draw_aa(fb, x + w - 8 - vw, y + 3, p->value, vc, &font_small);
-        else fb_draw_text_max(fb, x + w - 8 - (fb_measure_text(p->value, 1) < max ? fb_measure_text(p->value, 1) : max),
-                              y + 8, p->value, vc, 1, max);
-    } else {
-        const struct lcd_font *f = vh >= 26 && fb_measure_aa(p->value, &font_title) <= w - 14 ? &font_title
-                                 : fb_measure_aa(p->value, &font_body) <= w - 14 ? &font_body : &font_small;
-        if (fb_measure_aa(p->value, f) <= w - 10)
-            fb_draw_aa_centered(fb, x + w / 2, fb_aa_vcenter_y(vy, vh, f), p->value, vc, f);
-        else
-            fb_draw_text_max(fb, x + 6, vy + (vh - 7) / 2, p->value, vc, 1, w - 10);
+                  !hl ? t->border : p->is_remove ? t->red : t->accent, hl ? 2 : 1);
+    if (p->meter) { fb_meter(fb, x + 8, y + h - 5, w - 16, 2, false, &p->mtr, t); h -= 4; }
+    if (!active) fg = t->dim;
+    const struct lcd_font *f = &font_small;
+    if (p->dial && w >= 140) {
+        int R = (h - 10) / 2;
+        if (R > 22) R = 22;
+        fb_dial(fb, x + 9 + R, y + h / 2 + 1, R, p->pct, p->pct0, fg, t);
+        x += 2 * R + 11; w -= 2 * R + 11;
+    } else if (p->dial) {
+        int R = (h - 38) / 2;
+        if (R > 22) R = 22;
+        fb_dial(fb, x + w / 2, y + 21 + R, R, p->pct, p->pct0, fg, t);
+        fb_box_text(fb, x + 5, y + 3, w - 10, 17, p->label, t->muted, f);
+        fb_box_text(fb, x + 5, y + h - 19, w - 10, 17, p->value, vc, f);
+        return;
     }
-    if (p->bar) draw_bar_pct(fb, x + 8, by, w - 16, 6, p->pct, active ? fg : t->dim, hl ? t->bg : t->surface2);
+    int by = y + h - 12, vy = y + 19, vh = (p->bar && !p->dial ? by : y + h - 4) - vy;
+    if (vh < 16) {                                         /* (low: the value on the label's line) */
+        int lw = fb_measure_aa(p->label, f), vw = fb_measure_aa(p->value, f);
+        if (lw > (w - 24) * 2 / 3) lw = (w - 24) * 2 / 3;
+        if (vw > w - 24 - lw) vw = w - 24 - lw;
+        fb_draw_aa_max(fb, x + 8, y + 3, p->label, t->muted, f, lw);
+        fb_draw_aa_max(fb, x + w - 8 - vw, y + 3, p->value, vc, f, vw);
+    } else {
+        fb_draw_aa_max(fb, x + 8, y + 3, p->label, t->muted, f, w - 14);
+        if (vh >= 20 && fb_measure_aa(p->value, &font_body) <= w - 14) f = &font_body;
+        if (vh >= 26 && fb_measure_aa(p->value, &font_title) <= w - 14) f = &font_title;
+        if (p->dial) fb_draw_aa_max(fb, x + 8, fb_aa_vcenter_y(vy, vh, f), p->value, vc, f, w - 14);
+        else fb_box_text(fb, x + 6, vy, w - 12, vh, p->value, vc, f);
+    }
+    if (p->bar && !p->dial) draw_bar_pct(fb, x + 8, by, w - 16, 6, p->pct, p->pct0, fg, hl ? t->bg : t->surface2);
 }
 
 UI_CUSTOM_COLD static void draw_cab_panel(uint16_t *fb, const ui_scr_t *s, int y, int h, bool active, const ui_custom_theme_t *t)
@@ -205,11 +177,11 @@ UI_CUSTOM_COLD static void draw_cab_panel(uint16_t *fb, const ui_scr_t *s, int y
         fb_draw_line(fb, x > x0 ? x - 1 : x, py, x, cy, c);
         py = cy;
     }
-    fb_draw_aa(fb, x0, y + 3, ui_case("LOW CUT"), t->muted, &font_small);
-    fb_draw_aa(fb, x0 + fb_measure_aa("LOW CUT ", &font_small), y + 3, s->cut_txt[0], t->text, &font_small);
+    fb_draw_aa(fb, x0, y + 3, "Low Cut", t->muted, &font_small);
+    fb_draw_aa(fb, x0 + fb_measure_aa("Low Cut ", &font_small), y + 3, s->cut_txt[0], t->text, &font_small);
     int vw = fb_measure_aa(s->cut_txt[1], &font_small);
     fb_draw_aa(fb, x1 - vw, y + 3, s->cut_txt[1], t->text, &font_small);
-    fb_draw_aa(fb, x1 - vw - fb_measure_aa("HIGH CUT ", &font_small), y + 3, ui_case("HIGH CUT"), t->muted, &font_small);
+    fb_draw_aa(fb, x1 - vw - fb_measure_aa("High Cut ", &font_small), y + 3, "High Cut", t->muted, &font_small);
 }
 
 static char *put_time(char *o, uint32_t tenths, bool frac)
@@ -225,11 +197,10 @@ static char *put_time(char *o, uint32_t tenths, bool frac)
 
 UI_CUSTOM_COLD static void draw_looper_panel(uint16_t *fb, const ui_scr_t *s, int y, int h, const ui_custom_theme_t *t)
 {
-    static const char *const UI_CUSTOM_RO st_lbl[6] = {"EMPTY", "RECORDING", "PLAYING", "OVERDUB", "STOPPED", "READY"};
     char buf[24];
     int st = s->lp_state % 6;
-    uint16_t c = st == 1 || st == 5 ? t->red : st == 2 ? t->green : st == 3 ? t->amber : t->muted;
-    fb_draw_aa(fb, 16, fb_aa_vcenter_y(y + 4, 22, &font_body), ui_case(st_lbl[st]), c, &font_body);
+    uint16_t c = st == 1 || st == 5 ? t->red : st == 2 ? t->green : st == 3 ? t->warn : t->muted;
+    fb_draw_aa(fb, 16, fb_aa_vcenter_y(y + 4, 22, &font_body), ui_c_loop_st(), c, &font_body);
     put_time(c_put(put_time(buf, s->lp_tenths, true), " / "), s->lp_max * 10u, false);
     fb_draw_aa(fb, 304 - fb_measure_aa(buf, &font_small), fb_aa_vcenter_y(y + 4, 22, &font_small), buf, t->text, &font_small);
     /* the loop's waveform, where it plays */
@@ -237,7 +208,7 @@ UI_CUSTOM_COLD static void draw_looper_panel(uint16_t *fb, const ui_scr_t *s, in
     int at = x0 + w * s->lp_pos / 255;
     if (!st) {                                             /* empty: how to begin */
         fb_draw_aa_centered(fb, UI_CUSTOM_W / 2, my - font_small.height / 2,
-                            s->lp_fs[0] ? s->lp_fs : ui_case("TURN IT ON TO USE THE FOOTSWITCHES"), t->text, &font_small);
+                            s->lp_fs[0] ? s->lp_fs : "Turn it on to use the footswitches", t->text, &font_small);
         return;
     }
     fb_hline(fb, x0, my, w, t->dim);
@@ -259,7 +230,7 @@ UI_CUSTOM_COLD static void draw_drums_panel(uint16_t *fb, const ui_scr_t *s, int
     for (int i = 0; i < n; i++) {
         bool on = s->dr_run && i == s->dr_beat;
         int x = 16 + i * (w + 6);
-        draw_card_box(fb, x, y + 30, w, h - 38, 4, on ? (i ? t->accent : t->amber) : t->surface2, t->border, 1);
+        draw_card_box(fb, x, y + 30, w, h - 38, 4, on ? (i ? t->accent : t->warn) : t->surface2, t->border, 1);
         c_put_u(buf, (uint32_t)i + 1u);
         fb_draw_aa_centered(fb, x + w / 2, fb_aa_vcenter_y(y + 30, h - 38, &font_body), buf, on ? ink_on(t) : t->muted, &font_body);
     }
@@ -267,25 +238,34 @@ UI_CUSTOM_COLD static void draw_drums_panel(uint16_t *fb, const ui_scr_t *s, int
 
 UI_CUSTOM_COLD static void draw_mixer_panel(uint16_t *fb, const ui_scr_t *s, int y, int h, const ui_custom_theme_t *t)
 {
-    static const char *const UI_CUSTOM_RO lbl[2] = {"OUT", "USB"};
+    static const char *const UI_CUSTOM_RO lbl[2] = {"Out", "USB"};
     static const char *const UI_CUSTOM_RO db[5] = {"-48", "-36", "-24", "-12", "0"};
     for (int m = 0; m < 2; m++) {
         int ry = y + 8 + m * (h - 14) / 3;
         fb_draw_aa(fb, 14, fb_aa_vcenter_y(ry, 14, &font_small), lbl[m], t->muted, &font_small);
         for (int i = 0; i < 28; i++)                       /* (as the bars elsewhere: yellow from -12, red from -3) */
-            fb_fill_rect(fb, 52 + i * 9, ry, 7, 14, i >= s->mtr[m] ? t->surface2 : i >= 26 ? t->red : i >= 21 ? t->amber : t->green);
+            fb_fill_rect(fb, 52 + i * 9, ry, 7, 14, i >= s->mtr[m] ? t->surface2 : i >= 26 ? t->red : i >= 21 ? t->warn : t->green);
         if (s->mtr_pk[m]) fb_fill_rect(fb, 57 + s->mtr_pk[m] * 9, ry - 1, 2, 16, t->text);
     }
     for (int i = 0; i < 5; i++) fb_draw_text_centered(fb, 52 + i * 62, y + h - 13, db[i], t->muted, 1);
 }
 
+/* Level Meters: the block's input (left) and output, between the top bar and the page */
+UI_CUSTOM_COLD static void draw_io_meters(uint16_t *fb, const ui_scr_t *s, const ui_custom_theme_t *t)
+{
+    if (!s->meters) return;
+    fb_meter(fb, 8, 30, 149, 2, false, &s->in, t);
+    fb_meter(fb, 163, 30, 149, 2, false, &s->out, t);
+}
+
 UI_CUSTOM_COLD static void render_page(uint16_t *fb, const ui_scr_t *s, const ui_custom_theme_t *t)
 {
     bool active = !s->has_on || s->block_active || s->panel >= UI_SCR_P_LOOPER;
-    draw_top_bar(fb, s, t, s->top_pill, s->cat_fg, s->top_sub);
+    draw_top_bar(fb, s, t, s->cat_fg);
+    draw_io_meters(fb, s, t);
     int y = 33;
     if (s->has_model_row) {
-        ui_scr_param_t p = {{0}, {0}, 0, false, s->sub_sel, false, false, false, true};
+        ui_scr_param_t p = {.selected = s->sub_sel};
         draw_param_card(fb, &p, 6, y, 308, 24, s->cat_fg, active, t);
         int vx = 14 + fb_measure_aa(s->model_lbl, &font_small) + 10;
         const struct lcd_font *f = fb_measure_aa(s->model_val, &font_body) <= 294 - vx ? &font_body : &font_small;
@@ -314,12 +294,13 @@ UI_CUSTOM_COLD static void render_eq(uint16_t *fb, const ui_scr_t *s, const ui_c
 {
     bool active = !s->has_on || s->block_active;
     uint16_t c = active ? s->cat_fg : t->dim;
-    draw_top_bar(fb, s, t, s->top_pill, s->cat_fg, s->top_sub);
+    draw_top_bar(fb, s, t, s->cat_fg);
+    draw_io_meters(fb, s, t);
 
     /* its Type, Preset and Level (or: leaving the chain) */
     if (s->rm_sel) {
         draw_card_box(fb, 6, 33, 308, 22, 4, t->surface2, t->red, 2);
-        fb_draw_aa_centered(fb, UI_CUSTOM_W / 2, fb_aa_vcenter_y(33, 22, &font_small), ui_case("REMOVE FROM CHAIN"), t->red, &font_small);
+        fb_draw_aa_centered(fb, UI_CUSTOM_W / 2, fb_aa_vcenter_y(33, 22, &font_small), "Remove From Chain", t->red, &font_small);
     } else if (s->nhdr) {
         int w = (308 - (s->nhdr - 1) * 4) / s->nhdr;
         for (int i = 0; i < s->nhdr; i++) {
@@ -327,16 +308,13 @@ UI_CUSTOM_COLD static void render_eq(uint16_t *fb, const ui_scr_t *s, const ui_c
             int x = 6 + i * (w + 4);
             bool hl = p->selected;
             draw_card_box(fb, x, 33, w, 22, 4, p->editing ? blend565(t->surface2, t->accent, 64) : hl ? t->surface2 : t->surface,
-                          !hl ? t->border : p->editing ? t->accent : sel_edge(t), hl ? 2 : 1);
+                          hl ? t->accent : t->border, hl ? 2 : 1);
             const char *v = p->value;
             uint16_t vc = p->editing || active ? t->text : t->muted;
             if (p->bar) {                                  /* (Level: its name too) */
                 fb_draw_aa(fb, x + 7, fb_aa_vcenter_y(33, 22, &font_small), p->label, t->muted, &font_small);
                 fb_draw_aa(fb, x + w - 7 - fb_measure_aa(v, &font_small), fb_aa_vcenter_y(33, 22, &font_small), v, vc, &font_small);
-            } else if (fb_measure_aa(v, &font_small) <= w - 8)
-                fb_draw_aa_centered(fb, x + w / 2, fb_aa_vcenter_y(33, 22, &font_small), v, vc, &font_small);
-            else
-                fb_draw_text_max(fb, x + 5, 41, v, vc, 1, w - 8);
+            } else fb_box_text(fb, x + 5, 33, w - 10, 22, v, vc, &font_small);
         }
     }
 
@@ -349,7 +327,7 @@ UI_CUSTOM_COLD static void render_eq(uint16_t *fb, const ui_scr_t *s, const ui_c
             bool on = s->eq_in && i == s->eq_band;
             fb_fill_rect(fb, cx - 2, top, 4, bh, t->surface2);
             fb_fill_rect(fb, cx - 2, ky < mid ? ky : mid, 4, i_abs(ky - mid), c);
-            if (on) draw_card_box(fb, cx - bw / 2 + 1, y + 3, bw - 2, 12, 2, s->params[0].editing ? t->accent : t->surface2, sel_edge(t), 1);
+            if (on) draw_card_box(fb, cx - bw / 2 + 1, y + 3, bw - 2, 12, 2, s->params[0].editing ? t->accent : t->surface2, t->accent, 1);
             fb_rbox_aa(fb, cx - 8, ky - 4, 16, 8, ui_custom_get_style() == UI_CSTYLE_BRUTAL ? 0 : 3, on ? t->accent : t->text);
             fb_draw_text_centered(fb, cx, y + 6, s->eq_val[i], on && s->params[0].editing ? ink_on(t) : on ? t->text : t->muted, 1);
             fb_draw_text_centered(fb, cx, y + h - 13, s->eq_tag[i], on ? t->text : t->muted, 1);
@@ -388,12 +366,8 @@ UI_CUSTOM_COLD static void render_eq(uint16_t *fb, const ui_scr_t *s, const ui_c
     for (int i = 0; i < s->eq_n; i++) {
         bool on = i == s->eq_band;
         fb_card_box(fb, 6 + i * bw, 137, bw - 2, 18, 3, on ? (s->eq_in ? t->accent : t->surface2) : t->surface, on ? t->accent : t->border, 1);
-        const char *tag = ui_case(s->eq_tag[i]);
         uint16_t tc = on ? (s->eq_in ? ink_on(t) : t->text) : t->muted;
-        if (tag != s->eq_tag[i] && fb_measure_aa(tag, &font_small) <= bw - 3)
-            fb_draw_aa_centered(fb, 5 + i * bw + bw / 2, fb_aa_vcenter_y(137, 18, &font_small), tag, tc, &font_small);
-        else
-            fb_draw_text_centered(fb, 5 + i * bw + bw / 2, 143, s->eq_tag[i], tc, 1);
+        fb_box_text(fb, 6 + i * bw, 137, bw - 2, 18, s->eq_tag[i], tc, &font_small);
     }
     int n = s->nparams ? s->nparams : 1, w = (308 - (n - 1) * 5) / n;
     for (int i = 0; i < s->nparams; i++) draw_param_card(fb, &s->params[i], 6 + i * (w + 5), 159, w, 54, s->cat_fg, active, t);
@@ -408,20 +382,14 @@ UI_CUSTOM_COLD void ui_render_tuner(uint16_t *fb, const ui_custom_tuner_t *tn, c
     char buf[36], *o;
 
     ui_style_backdrop(fb, t);
-
-    o = c_put(buf, "A");
-    c_put_u(o, tn->a4_hz ? tn->a4_hz : 440u);
-    o = buf + c_strlen(buf);
-    c_put(o, " HZ");
     ui_scr_t *s = &scr0;
-    s->is_tiny_stomp = false;
-    draw_top_bar(fb, s, t, "TUNER", t->accent, buf);
-
-    const int mx = 230;
-    fb_draw_pill(fb, mx, 5, 50, 19, tn->mute ? "MUTE" : "THRU",
-                 tn->mute ? CAT_RED_BG : CAT_GRN_BG, tn->mute ? t->red : t->green,
-                 tn->mute ? t->red : t->green);
-    fb_draw_battery_big(fb, 294, 8, tn->battery_pct, false, t);
+    c_put(s->top_pill, "Tuner");
+    s->stat = tn->stat;
+    int xr = draw_top_bar(fb, s, t, t->accent);
+    c_put(c_put_u(c_put(buf, "A "), tn->a4_hz ? tn->a4_hz : 440u), " Hz");
+    fb_draw_aa(fb, 64, fb_aa_vcenter_y(0, 29, &font_small), buf, t->text, &font_small);
+    const uint16_t mc = tn->mute ? t->red : t->green;      /* what comes out meanwhile */
+    fb_draw_pill(fb, xr - 58, 5, 60, 19, tn->mute ? "Muted" : "Dry (DI)", blend565(t->surface, mc, 40), mc, mc);
 
     int cents = tn->cents;
     if (cents < -50) cents = -50;
@@ -429,7 +397,7 @@ UI_CUSTOM_COLD void ui_render_tuner(uint16_t *fb, const ui_custom_tuner_t *tn, c
     bool in_tune = tn->valid && i_abs(cents) <= 2;
     bool close_tune = tn->valid && i_abs(cents) <= 12;
     uint16_t note_col = !tn->valid ? t->muted
-                      : (in_tune ? t->green : (close_tune ? t->amber : t->red));
+                      : (in_tune ? t->green : (close_tune ? t->warn : t->red));
 
     /* Giant 6x centered note letter */
     fb_draw_text_centered(fb, UI_CUSTOM_W / 2, 38, tn->valid && tn->note[0] ? tn->note : "--", note_col, 6);
@@ -447,21 +415,21 @@ UI_CUSTOM_COLD void ui_render_tuner(uint16_t *fb, const ui_custom_tuner_t *tn, c
 
     /* Numeric cents + Hz readout */
     if (!tn->valid) {
-        fb_draw_aa_centered(fb, UI_CUSTOM_W / 2, 98, ui_case("PLAY A NOTE"), t->muted, &font_small);
+        fb_draw_aa_centered(fb, UI_CUSTOM_W / 2, 98, "Play a Note", t->muted, &font_small);
     } else {
         o = buf;
         if (in_tune) {
-            o = c_put(o, ui_case("IN TUNE  |  "));
+            o = c_put(o, "In Tune  |  ");
         } else {
             if (cents > 0) *o++ = '+';
             else { *o++ = '-'; }
             o = c_put_u(o, (uint32_t)i_abs(cents));
-            o = c_put(o, ui_case(" CENTS  |  "));
+            o = c_put(o, " cents  |  ");
         }
         o = c_put_u(o, tn->hz_x10 / 10u);
         *o++ = '.';
         o = c_put_u(o, tn->hz_x10 % 10u);
-        c_put(o, " HZ");
+        c_put(o, " Hz");
         fb_draw_aa_centered(fb, UI_CUSTOM_W / 2, 98, buf, in_tune ? t->green : t->text, &font_small);
     }
 
@@ -489,7 +457,7 @@ UI_CUSTOM_COLD void ui_render_tuner(uint16_t *fb, const ui_custom_tuner_t *tn, c
         uint16_t col = t->surface2;
         if (lit) {
             if (is_center) col = in_tune ? t->green : t->text;
-            else if (i_abs(i - center_idx) <= 3) col = t->amber;
+            else if (i_abs(i - center_idx) <= 3) col = t->warn;
             else col = t->red;
         }
         fb_fill_rrect(fb, bx, by, bw, bh, 2, col);
@@ -506,14 +474,14 @@ UI_CUSTOM_COLD void ui_render_tuner(uint16_t *fb, const ui_custom_tuner_t *tn, c
                             str_lbl[i], sel ? t->text : t->muted, &font_small);
     }
 
-    draw_bottom_hint(fb, t, "TURN: A4    PRESS: MUTE    FOOTSWITCH: EXIT");
+    draw_bottom_hint(fb, t, "Turn: A4    Press: Mute    Footswitch: Exit");
     if (ui_custom_get_style() == UI_CSTYLE_GHIBLI && !t->is_light) fb_scanlines(fb);
 }
 
 /* ---- Rows: Settings, lists, pickers ---------------- */
 UI_CUSTOM_FN static void render_rows_screen(uint16_t *fb, const ui_scr_t *s, const ui_custom_theme_t *t)
 {
-    draw_top_bar(fb, s, t, s->top_pill, t->accent, s->top_sub);
+    draw_top_bar(fb, s, t, t->accent);
     const bool gh = ui_custom_get_style() == UI_CSTYLE_GHIBLI;
     const int y0 = 34, rh = gh ? 26 : 28, pitch = 30;
     int tot = (int)s->total_rows;
@@ -529,12 +497,12 @@ UI_CUSTOM_FN static void render_rows_screen(uint16_t *fb, const ui_scr_t *s, con
             fb_hline(fb, hx, ry + rh / 2 + 3, rx + rw - hx, t->border);
             continue;
         }
-        bool is_open = str_eq_ci(r->value, "OPEN") || str_eq_ci(r->value, ">");
-        bool is_on   = str_eq_ci(r->value, "ON");
-        bool is_off  = str_eq_ci(r->value, "OFF");
+        bool is_open = r->value[0] == '>';
+        bool is_on   = r->value[0] == 'O' && r->value[1] == 'n' && !r->value[2];
+        bool is_off  = r->value[0] == 'O' && r->value[1] == 'f' && !r->value[3];
 
         draw_card_box(fb, rx, ry, rw, rh, 4, sel ? t->surface2 : t->surface,
-                      r->editing ? t->text : (sel ? r->danger ? t->red : t->accent : (r->current ? t->green : t->border)),
+                      r->editing ? t->accent : (sel ? r->danger ? t->red : t->accent : (r->current ? t->green : t->border)),
                       (sel || r->editing) ? 2 : 1);
         if (sel) fb_fill_rect(fb, rx + 1, ry + 3, 3, rh - 6, r->danger ? t->red : t->accent);
         else if (r->current) fb_fill_rect(fb, rx + 1, ry + 3, 3, rh - 6, t->green);
@@ -545,7 +513,7 @@ UI_CUSTOM_FN static void render_rows_screen(uint16_t *fb, const ui_scr_t *s, con
             fb_draw_aa(fb, lx, ty, r->num, sel ? t->accent : (r->current ? t->green : t->muted), &font_small);
             lx += 26;
         }
-        uint16_t kc = r->dimmed ? t->dim : r->danger ? t->red : ui_custom_get_style() >= UI_CSTYLE_BRUTAL || sel ? t->text : t->muted;
+        uint16_t kc = r->dimmed ? t->dim : r->danger ? t->red : t->text;
         int avail_row = rw - (lx - rx) - 10;
         int pw = 0;
         if (r->value[0] && !is_open) {
@@ -560,23 +528,16 @@ UI_CUSTOM_FN static void render_rows_screen(uint16_t *fb, const ui_scr_t *s, con
         }
         int vw = r->value[0] ? (pw + 8) : 0;
         int kmax = avail_row - vw;
-        if (fb_measure_aa(r->key, &font_small) <= kmax)
-            fb_draw_aa(fb, lx, ty, r->key, kc, &font_small);
-        else
-            fb_draw_text_max(fb, lx, ry + (rh - 7) / 2, r->key, kc, 1, kmax);
+        fb_draw_aa_max(fb, lx, ty, r->key, kc, &font_small, kmax);
 
         if (is_open) {
             fb_draw_text(fb, rx + rw - 14, ry + (rh - 7) / 2, ">", sel ? t->accent : t->muted, 1);
         } else if (r->value[0]) {
             int vx = rx + rw - pw - 6;
-            uint16_t vc = r->editing ? ink_on(t) : is_on ? t->green : (is_off ? t->muted : (r->current ? t->green : (sel ? t->accent : t->text)));
-            uint16_t ve = r->editing ? t->accent : (is_on ? t->green : (sel ? t->accent : t->border));
+            uint16_t vc = r->editing ? ink_on(t) : r->warn ? t->warn : is_on ? t->green : (is_off ? t->muted : (r->current ? t->green : (sel ? t->accent : t->text)));
+            uint16_t ve = r->editing ? t->accent : r->warn ? t->warn : (is_on ? t->green : (sel ? t->accent : t->border));
             draw_card_box(fb, vx, ry + 3, pw, rh - 6, 3, r->editing ? t->accent : sel ? t->bg : t->surface2, ve, 1);
-            if (fb_measure_aa(r->value, &font_small) <= pw - 6)
-                fb_draw_aa_centered(fb, vx + pw / 2, fb_aa_vcenter_y(ry + 3, rh - 6, &font_small),
-                                    r->value, vc, &font_small);
-            else
-                fb_draw_text_max(fb, vx + 4, ry + (rh - 7) / 2, r->value, vc, 1, pw - 8);
+            fb_box_text(fb, vx + 4, ry + 3, pw - 8, rh - 6, r->value, vc, &font_small);
         } else if (r->current) {
             fb_fill_rrect(fb, rx + rw - 14, ry + (rh - 6) / 2, 6, 6, 2, t->green);
         }
@@ -603,16 +564,16 @@ UI_CUSTOM_FN static void render_rows_screen(uint16_t *fb, const ui_scr_t *s, con
 /* ---- PRESET NAME PAGE -------------------------------------------------------------------------- */
 UI_CUSTOM_FN static void render_name_screen(uint16_t *fb, const ui_scr_t *s, const ui_custom_theme_t *t)
 {
-    draw_top_bar(fb, s, t, "NAME", t->accent, s->top_sub);
+    draw_top_bar(fb, s, t, t->accent);
     draw_card_box(fb, 6, 34, 308, 42, 5, t->surface, t->border, 1);
-    fb_draw_aa(fb, 14, 36, ui_case("PRESET NAME"), t->muted, &font_small);
+    fb_draw_aa(fb, 14, 36, "Preset Name", t->muted, &font_small);
     if (s->nm_len > 0) {
         char buf[UI_SCR_NAME_LEN + 1];
         for (int i = 0; i < (int)s->nm_len && i < UI_SCR_NAME_LEN; i++) buf[i] = s->nm[i];
         buf[s->nm_len] = '\0';
-        fb_draw_text_max(fb, 14, 53, buf, t->text, 2, 292);
+        fb_draw_aa_max(fb, 14, 52, buf, t->text, &font_body, 292);
     } else {
-        fb_draw_text(fb, 14, 53, "(NO NAME)", t->dim, 2);
+        fb_draw_aa(fb, 14, 52, "(No Name)", t->dim, &font_body);
     }
 
     const int step = 13, x0 = (UI_CUSTOM_W - UI_SCR_NAME_LEN * step) / 2 + 1, y = 100;
@@ -623,7 +584,7 @@ UI_CUSTOM_FN static void render_name_screen(uint16_t *fb, const ui_scr_t *s, con
                       cur ? t->accent : t->border, 1);
         if (s->nm[i] != ' ' && s->nm[i] != '\0') {
             char ch[2] = {s->nm[i], '\0'};
-            fb_draw_text_centered(fb, cx + (step - 1) / 2, y + 8, ch, cur ? t->bg : t->text, 1);
+            fb_box_text(fb, cx - 2, y, step + 3, 24, ch, cur ? ink_on(t) : t->text, &font_small);
         }
     }
     /* Crisp up/down indicator triangles around active character */
@@ -636,12 +597,12 @@ UI_CUSTOM_FN static void render_name_screen(uint16_t *fb, const ui_scr_t *s, con
     fb_fill_rect(fb, acx,     y + 29, 1, 1, t->accent);
 
     fb_draw_aa_centered(fb, UI_CUSTOM_W / 2, 152,
-                        s->is_tiny_stomp ? "FS1 / FS2: MOVE    HOLD: STORE, DELETE"
-                                         : "FS1 / FS2: MOVE   SYS: DELETE   SAVE: STORE",
+                        s->is_tiny_stomp ? "Footswitches: Move    Hold: Store, Delete"
+                                         : "Footswitches: Move   SYS: Delete   SAVE: Store",
                         t->muted, &font_small);
 
-    draw_bottom_hint(fb, t, s->is_tiny_stomp ? "TURN: LETTER    PRESS: NEXT    HOLD: OPTIONS"
-                                              : "TURN: LETTER    PRESS: NEXT    HOME: BACK");
+    draw_bottom_hint(fb, t, s->is_tiny_stomp ? "Turn: Letter    Press: Next    Hold: Options"
+                                              : "Turn: Letter    Press: Next    Home: Back");
 }
 
 /* ---- Dispatch ---------------------------------------------------------------------------------- */

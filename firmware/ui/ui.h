@@ -132,6 +132,7 @@ int ui_selected(volatile float **v, char *label);
 int ui_param_text(volatile float *v, char *name, char *value);
 /* v55: a Settings group's rows changed (count, names): redraw, the selection kept in range */
 void ui_settings_changed(void);
+const volatile float *ui_settings_row(const volatile float *to);   /* (the both-UI build) the control the knob is on in Settings; to: go there */
 /* The start-up screen: the Open Stomp logo, "Open Stomp", and a line under it (e.g. the build). Drawn at once. */
 void ui_splash(const char *line);
 /* Redraw whatever changed (parameters may change from footswitches, knobs or USB). */
@@ -242,6 +243,7 @@ struct ui_prefs {
     uint8_t compare;          /* the preset as saved is playing; the edited sound waits (Compare with saved) */
     const char *(*scene_name)(int c);   /* scene c's (0..3) name; NULL: it has none */
     uint8_t dbl_def;          /* build 156: two quick presses on a dial or slider set it to its default; 0: no (as before) */
+    uint8_t ask_edits;        /* the new UI: another preset over unsaved edits: asked first */
 };
 #define UI_KO_ON    1         /* holding the knob is Back (Name page: Store / Delete letter / Back); hints say so */
 #define UI_KO_ICON  2         /* Home: the menu icon (left of the gear) */
@@ -305,6 +307,7 @@ struct ui_presets {
                                                the fixed chain), every value at its default; 0 = ok. NULL: none */
     volatile float *vol;                    /* build 92: the preset's volume (dB): Home shows it by the name when it
                                                isn't 0 dB. NULL: never */
+    int (*rename)(int i, const char *name); /* only its name: what is saved in it stays; 0 = ok. NULL: none */
 };
 void ui_set_presets(const struct ui_presets *p);
 #ifdef OPENSTOMP_CUSTOM_HOME
@@ -312,7 +315,10 @@ extern uint8_t ui_new;           /* the new UI (ui_home_custom.c) is on; else th
 #define UI_NEW (ui_new != 0)
 void ui_set_new(int on);
 int ui_naming(void);             /* a preset's name is being typed */
-int ui_quick_save(void);         /* the custom UI only: ask to save over the preset in use; 0: not possible here */
+int ui_quick_save(int held);     /* the custom UI only: ask to save over the preset in use; 0: not possible here (held: the
+                                    knob's hold has acted: undone first) */
+int ui_edits_ask(int dir);       /* a footswitch's previous / next preset would drop unsaved edits: asked; 1: not now */
+void ui_rename(void);            /* the Name page for the preset in use: just its name */
 int ui_hold_is_back(void);       /* a hold of the knob here is one step back (held on: Home) */
 void ui_hold_progress(int pct, const char *label);   /* 0..100 % of a hold's wait, on a strip at the bottom; 0: none */
 int ui_at_perf_home(void);
@@ -329,6 +335,9 @@ void ui_home_view_sync(int chain);
 /* Footswitch (dir -1 left, +1 right): 1 if the UI used it (Name page cursor), else 0. */
 int ui_footswitch(int dir);
 /* A short message in the hint line (a then b), e.g. the preset a footswitch just loaded. */
+void ui_preset_changing(void);   /* a preset is about to be loaded: a move and a save question end */
+int ui_menu_leave(void);         /* the new UI's menu closes for its row; ui_menu_ret(row) after opening what it opens */
+void ui_menu_ret(int row);
 void ui_message(const char *a, const char *b);
 void ui_note(const char *a, const char *b, int scene);   /* as ui_message, but not over Home (it shows the preset / scene) */
 /* "home:<sel>|preset", "<block>:<row>[:edit]" (also a Settings page such as "Global EQ:<row>"), "presets:<row>", "save:<row>", "name:<cursor>", "move:<position>",

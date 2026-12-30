@@ -490,14 +490,7 @@ UI_COLD static void command(const char *c)
             if (preset_cur == i) preset_cur = -1;
         } else {                                           /* rename: rewrite with the same values */
             if (!*nm) { o = put(o, "err preset_name N name"); goto done; }
-            e = preset_read(i, &pbuf);
-            if (!e) {
-                int k = 0;
-                for (; k < PRESET_NAME - 1 && nm[k]; k++) pbuf.name[k] = nm[k] >= 32 && nm[k] < 127 ? nm[k] : '?';
-                pbuf.name[k] = 0;
-                e = preset_write(i, &pbuf);
-            }
-            presets_scan();
+            e = p_rename(i, nm);
         }
         if (e == SCENE_FULL) { o = put(o, "err preset: the scenes change too many values"); goto done; }
         if (e) { o = put(o, "err preset "); o = put(o, e < 0 ? "-" : ""); o = fmt_u(o, (uint32_t)(e < 0 ? -e : e)); goto done; }

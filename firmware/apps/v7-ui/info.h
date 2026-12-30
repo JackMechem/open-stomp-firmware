@@ -147,13 +147,7 @@ static void loop_hold(int a)                               /* a looper footswitc
 static void fs_do(int a, int side)
 {
 #ifdef OPENSTOMP_CUSTOM_HOME
-    if (UI_NEW && a < 2 && side >= 0 && !ui_at_home() && p_edited()) {   /* editing, not saved: a second press within 2.5 s goes */
-        static uint32_t asked;
-        uint32_t was = asked;
-        asked = main_ms | 1u;
-        if (!was || main_ms - was > 2500u) { ui_message("Unsaved edits: ", "press again to leave"); return; }
-        asked = 0;
-    }
+    if (UI_NEW && a < 2 && side >= 0 && ui_edits_ask(a ? 1 : -1)) return;   /* (unsaved edits: a second press goes) */
 #endif
     if (a < 2) { ctl_preset_step(a ? 1 : -1, SRC_PEDAL); return; }
     if (a == 2 + (int)NBLOCKS) { ctl_tap(fs_at ? fs_at : main_ms, SRC_PEDAL); return; }

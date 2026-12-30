@@ -223,8 +223,8 @@ UI_COLD static void draw_new(const struct ui_tuner *t)     /* the new UI's */
     tn.cents = (int16_t)ui_iround(t->cents);
     tn.hz_x10 = (uint16_t)ui_iround(t->hz * 10.0f);
     tn.a4_hz = (uint16_t)ui_iround(t->a4);
-    tn.theme_idx = ui_custom_theme_of(ui_theme_now());
-    ui_custom_get_chrome(&tn.is_tiny_stomp, &tn.battery_pct);
+    tn.theme_idx = ui_custom_theme_idx();
+    ui_c_stat(&tn.stat);
     if (t->valid) {
         int m = ((int)t->note % 12 + 12) % 12;
         ui_put(tn.note, note_nm[m]);

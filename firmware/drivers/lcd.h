@@ -23,7 +23,23 @@ void lcd_text(int x, int y, const char *s, uint16_t fg, uint16_t bg, int scale);
  * fg and bg. y is the top of the line; the line is font->height pixels tall and fully painted. */
 struct lcd_glyph { uint16_t off; uint8_t w, h; int8_t x0, y0; uint8_t adv; };
 struct lcd_font { const struct lcd_glyph *g; const uint8_t *px; uint8_t height, base, rle; };   /* rle: tools/mkfont.py */
+#ifdef OPENSTOMP_CUSTOM_HOME
+/* The fonts in use: the smooth ones, or the same sizes in pixel letters (font_use; the New Interface's Font). */
+enum font_id { FONT_NOTE, FONT_HUGE, FONT_BIG, FONT_TITLE, FONT_BODY, FONT_SMALL, FONT_TINY, FONTS };
+extern struct lcd_font lcd_fonts[FONTS];
+#define font_note  (lcd_fonts[FONT_NOTE])
+#define font_huge  (lcd_fonts[FONT_HUGE])
+#define font_big   (lcd_fonts[FONT_BIG])
+#define font_title (lcd_fonts[FONT_TITLE])
+#define font_body  (lcd_fonts[FONT_BODY])
+#define font_small (lcd_fonts[FONT_SMALL])
+#define font_tiny  (lcd_fonts[FONT_TINY])                  /* the New Interface's scales and marks */
+extern const uint8_t font5x7[95][5];                       /* the pixel letters: columns, bit 0 the top, bit 7 below the line */
+extern uint8_t font_pixel;                                 /* the pixel letters are in use */
+void font_use(int pixel);                                  /* -1: at the start (the smooth ones, nothing unpacked) */
+#else
 extern const struct lcd_font font_note, font_huge, font_big, font_title, font_body, font_small;   /* font_note: A-G and "-" only (the tuner) */
+#endif
 int lcd_text_width(const char *s, const struct lcd_font *f);
 int res_ok(void);              /* v48: the fonts' flash area is the one this app was built with (lcd_text.c) */
 /* Returns the x after the text. */

@@ -14,7 +14,8 @@ through presets with the footswitches in Presets mode, and with MIDI.
 
 ![The Presets list](images/presets.png)
 
-Unsaved changes are lost when you load another preset. The **\*** after the name warns you.
+Unsaved changes are lost when you load another preset. The **\*** after the name warns you. The
+[New Interface](new-interface.md#unsaved-edits) asks first.
 
 Loading a preset goes silent for a moment while it loads, then the new sound fades in. Delay repeats and reverb
 tails from the last preset ring on after the gap when the new preset's chain has that Delay or Reverb, on or off
@@ -23,7 +24,7 @@ and [Reverb](blocks.md#reverb) (under **More about**). Scenes switch without any
 
 **Saving and renaming.**
 
-1. Press SAVE (or **Save / rename** on the Preset page; on the Tiny Stomp, the floppy disk on the Performance Home). The **Save to** list opens on the current slot.
+1. Press SAVE (or **Save / rename** on the Preset page, **Save** or **Rename** in the [New Interface](new-interface.md); on the Tiny Stomp, the floppy disk on the Performance Home). The **Save to** list opens on the current slot.
 2. Turn to a slot and press SAVE again (or press the knob). The Name page opens with the current name.
 3. Edit the name (below), then press SAVE to store it. HOME goes back to the list.
 

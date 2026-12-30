@@ -22,8 +22,47 @@ UI_COLD __attribute__((noipa)) static void groups_order(void)
         groups[GR_KB].p = g_kb_tiny; groups[GR_KB].n = sizeof g_kb_tiny / sizeof g_kb_tiny[0]; groups[GR_KB].help = h_kb_tiny;
     }
     groups_was = o;
+#ifdef OPENSTOMP_CUSTOM_HOME
+    rows_new_ui();
+#endif
     ui_set_settings(groups, NGROUPS);
 }
+
+#ifdef OPENSTOMP_CUSTOM_HOME
+/* The rows that differ while the New Interface is on: a copy of a group's without `drop` (a bit each), the rest of groups[]
+ * as it is. Home Screen: Live too; the Tiny Stomp: without the menu settings that only the original has. */
+#define NR_MAX 24
+static struct { struct ui_param p[NR_MAX]; const char *h[NR_MAX]; } nr_look SDRAM_CC, nr_kb SDRAM_CC;
+#define NR_COPY(to, g, drop) rows_copy((to)->p, (to)->h, g, drop)
+UI_COLD static void rows_copy(struct ui_param *p, const char **h, struct ui_group *g, uint32_t drop)
+{
+    int n = 0;
+    for (int i = 0; i < g->n && n < NR_MAX; i++) {
+        if (drop >> i & 1u) continue;
+        p[n] = g->p[i]; h[n++] = g->help[i];
+    }
+    g->p = p; g->help = h; g->n = (uint8_t)n;
+}
+UI_COLD static void rows_new_ui(void)
+{
+    struct ui_group *l = &groups[GR_LOOK], *k = &groups[GR_KB];
+    const volatile float *at = ui_settings_row(0);          /* (the knob stays on its row) */
+    l->p = g_look; l->help = h_look; l->n = sizeof g_look / sizeof g_look[0];
+    if (tiny) { k->p = g_kb_tiny; k->help = h_kb_tiny; k->n = sizeof g_kb_tiny / sizeof g_kb_tiny[0]; }
+    if (s_new_ui > 0.5f) {
+        uint32_t drop = 0;
+        for (int i = 0; i < l->n; i++) if (l->p[i].v == &s_dial_pos) drop = 1u << i;   /* (its dials are in the boxes) */
+        NR_COPY(&nr_look, l, drop);
+        for (int i = 0; i < l->n; i++) if (nr_look.p[i].v == &s_home) nr_look.p[i].max = HOME_VIEWS - 1;
+        drop = 0;
+        for (int i = 0; tiny && i < k->n; i++)
+            if (k->p[i].v == &s_ko_menu || k->p[i].v == &s_ko_dbl || k->p[i].v == &s_ko_btns) drop |= 1u << i;
+        if (tiny) NR_COPY(&nr_kb, k, drop);
+    }
+    ui_settings_changed();
+    if (at) ui_settings_row(at);
+}
+#endif
 
 /* ---- MIDI's switches <-> their stored masks (every pass): a load, USB or a reset sets the masks, the pedal the
  * switches. "midi_out" (before build 104: Send the pedal's changes) still works: off clears every message but the

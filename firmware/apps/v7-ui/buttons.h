@@ -96,7 +96,11 @@ static void bind_fire(int a)
     case BA_DRUMS: chord_fire(0); break;
     case BA_TUNER: tuner_set(1); break;
     case BA_TAP: ctl_tap(main_ms, SRC_PEDAL); break;
-    case BA_PPREV: case BA_PNEXT: ctl_preset_step(a == BA_PNEXT ? 1 : -1, SRC_PEDAL); break;
+    case BA_PPREV: case BA_PNEXT:
+#ifdef OPENSTOMP_CUSTOM_HOME
+        if (UI_NEW && ui_edits_ask(a == BA_PNEXT ? 1 : -1)) break;
+#endif
+        ctl_preset_step(a == BA_PNEXT ? 1 : -1, SRC_PEDAL); break;
     case BA_SPREV: case BA_SNEXT: ctl_scene_go(0, a == BA_SNEXT ? 1 : -1, SRC_PEDAL); break;
     case BA_FSMODE: fs_mode_next(); break;
     case BA_MIXER: ui_page_button(&mixer_page); break;     /* build 92 (#19) */
@@ -189,28 +193,31 @@ static void bind_fix(void)
     }
 }
 #ifdef OPENSTOMP_CUSTOM_HOME
-/* Back held goes on to Home; Save held asks to save over the preset in use, so its tap acts on release. A strip
+/* Back held goes on to Home; Save held asks to save over the preset in use, so its tap acts on release (Back's too on
+ * Home, where it would open the chain first). A strip
  * shows how long is left; let go early: only the tap. Buttons set to other actions keep them (this follows the action). */
-static struct { int act; uint32_t bit, t0; } bhold;       /* (act: 1 + the action; 0: none) */
+static struct { int8_t act, wait; uint16_t bit; uint32_t t0; } bhold;   /* (act: 1 + the action; 0: none; wait: it acts on
+                                                              release) */
 static void bind_press(int a, uint32_t bit, uint32_t held, uint32_t ms)
 {
     int save = a == BA_SAVE, hold = !tun_on && (held & bit) && !ui_naming();
     if (a == BA_BACK || save) bhold.act = 0;
     if (!UI_NEW || !hold || (a != BA_BACK && !save)) { bind_fire(a); return; }
-    bhold.act = a + 1; bhold.bit = bit; bhold.t0 = ms;
-    if (!save) bind_fire(a);
+    bhold.act = (int8_t)(a + 1); bhold.bit = (uint16_t)bit; bhold.t0 = ms;
+    bhold.wait = save || ui_at_perf_home();
+    if (!bhold.wait) bind_fire(a);
 }
 static void bhold_poll(uint32_t held, uint32_t ms)
 {
     if (!bhold.act) return;
     int save = bhold.act - 1 == BA_SAVE;
     uint32_t t = ms - bhold.t0, full = save ? HOLD_SAVE_MS : HOLD_BACK_MS;
-    if (held & bhold.bit && t < full) { hold_show(t, 0, full, save ? "HOLD: SAVE" : "HOLD: HOME"); return; }
+    if (held & bhold.bit && t < full) { hold_show(t, 0, full, save ? "Hold: Save" : "Hold: Home"); return; }
     bhold.act = 0;
     hold_hide();
-    if (t < full) { if (save) bind_fire(BA_SAVE); }
+    if (t < full) { if (bhold.wait) bind_fire(save ? BA_SAVE : BA_BACK); }
     else if (!save) ui_go_home();
-    else if (!ui_quick_save()) bind_fire(BA_SAVE);
+    else if (!ui_quick_save(0)) bind_fire(BA_SAVE);
 }
 #else
 #define bind_press(a, bit, held, ms) bind_fire(a)

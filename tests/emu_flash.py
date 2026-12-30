@@ -4385,12 +4385,234 @@ if "command" in sym and "accept_upload" in sym:
         wf(sym["s_new_ui"], 0.0); wf(sym["s_home"], 0.0); call("ui_footer", 500); both_bg(110); v0 = both_views()
         both_look(19); call("ui_input", 0, 1, 0); both_bg(); on_ = (fl(sym["s_new_ui"]), mu.mem_read(sym["ui_new"], 1)[0], ustr())
         v1 = both_views(); call("settings_save"); wf(sym["s_home"], 2.0); both_bg()
-        both_look(19); call("ui_input", 0, 1, 0); both_bg(); v2 = both_views(); hv_ = fl(sym["s_home"])
+        both_look(18); call("ui_input", 0, 1, 0); both_bg(); v2 = both_views(); hv_ = fl(sym["s_home"])
         call("settings_load"); both_bg(); again = mu.mem_read(sym["ui_new"], 1)[0]
         wf(sym["s_new_ui"], 0.0); both_bg()
-        check("app (new interface): the switch turns it on and off from its row, the page stays; Settings is drawn the same in both; "
-              "Home and the Preset page change, and come back as they were (from the Live view too); it is saved",
-              on_ == (1.0, 1, "settings:5.19") and v0[0] == v1[0] == v2[0] and v0[1] != v1[1] and v0[1] == v2[1]
-              and (v0[2], v1[2], v2[2]) == ("Volume", "Save / rename", "Volume") and hv_ == 0.0 and again == 1,
+        check("app (new interface): the switch turns it on and off from its row, the knob stays on it (Dial Position "
+              "goes); Settings takes the new look's colours; Home and the Preset page change, and come back as they were (from the Live view too); it is saved",
+              on_ == (1.0, 1, "settings:5.18") and v0[0] != v1[0] and v0[0] == v2[0] and v0[1] != v1[1] and v0[1] == v2[1]
+              and (v0[2], v1[2], v2[2]) == ("Volume", "Save", "Volume") and hv_ == 0.0 and again == 1,
               f"{on_} {v0[0] == v1[0]} {v0[0] == v2[0]} {v0[1] != v1[1]} {v0[1] == v2[1]} {v0[2]} {v1[2]} {v2[2]} {hv_} {again}")
+        # The New Interface: nothing loads over unsaved edits, or saves, without being asked for. nu_: Lite, Home = Performance
+        def nu_(t_=0, p_=0, b_=0): call("ui_input", t_, p_, b_); return ustr()
+        rb8 = lambda n_: mu.mem_read(sym[n_], 1)[0]
+        def ticks(n_):
+            for _ in range(n_): call("ui_refresh")
+        def nu_loop():                                     # what the main loop does with a menu row
+            a_ = rd(sym["menu_go"]); wr(sym["menu_go"], 0)
+            if a_ and "menu_run" in sym: call("menu_run", a_ - 1)
+            elif a_: call("ui_home_button"); call("menu_do", a_ - 1)
+            if rd(sym["menu_cmp"]): wr(sym["menu_cmp"], 0); call("cmp_swap", 1 - rd(sym["cmp_on"]))
+        def cmp_run(ms_=300):                              # ... while comparing
+            for _ in range(3):
+                wr(sym["main_ms"], rd(sym["main_ms"]) + ms_)
+                if "cmp_poll" in sym: call("cmp_poll")
+        cur_ = lambda: rd(sym["preset_cur"]) + 1
+        def edited_(home_=0.0, n_=20):                     # preset n_ in use with an edit, at Home (its outline hidden)
+            wf(sym["s_new_ui"], 1.0); wf(sym["s_home"], home_); both_bg()
+            cmd(f"preset {n_}"); call("preset_settled"); setf("drive", 0.77); call("ui_go_home"); ticks(110)
+            return ustr()
+        was_lh, was_ll = fl(sym["s_list_hold"]), fl(sym["s_list_load"])
+        wf(sym["s_list_hold"], 0.0); wf(sym["s_list_load"], 0.0)
+        for n_, ch_ in (20, "drive,eq,mod"), (21, "mod,drive,eq"), (22, "drive,eq"):
+            hc_ = stub("usb_write", grab_write); cmd("chain free"); cmd("chain " + ch_); mu.hook_del(hc_); call("chain_poll")
+            setf("drive", n_ / 100.0); cmd(f"preset_save {n_} N{n_}")
+        def drv(n_): cmd(f"preset {n_}"); call("preset_settled"); return round(getf("drive"), 2)
+        # 7: SAVE twice saves, whatever the knob is on; 8: Discard only with a second press
+        edited_(); call("ui_save_button"); nu_(2); call("ui_save_button"); s7 = (cur_(), call("p_edited"))
+        cmd("preset 21"); call("preset_settled"); s7 += (drv(20),)
+        setf("drive", 0.2); cmd("preset_save 20 N20")
+        edited_(); call("ui_save_button"); nu_(2); nu_(0, 1); s8 = [call("p_edited"), rb8("qsave_open")]
+        nu_(1); nu_(-1); nu_(0, 1); s8 += [call("p_edited")]; nu_(0, 1); s8 += [call("p_edited"), rb8("qsave_open")]
+        check("app (new interface): SAVE twice saves, whatever the knob is on; Discard Changes takes a second press, a turn between "
+              "starts it over", s7 == (20, 0, 0.77) and s8 == [1, 1, 1, 0, 0], f"{s7} {s8}")
+        # 9: another preset loaded under the question closes it
+        edited_(); call("ui_quick_save", 0); q0 = rb8("qsave_open"); cmd("preset 21"); q1 = rb8("qsave_open"); nu_(0, 1); call("preset_settled")
+        s9 = (q0, q1, cur_(), drv(21))
+        check("app (new interface): a preset loaded (MIDI, USB) while a save question is open closes it: the answer can't save over "
+              "the other one", s9 == (2, 0, 21, 0.21), f"{s9}")
+        # 10: unsaved edits: asked for the knob (Home, Live), the footswitch (Home, chain view, a bound button), the preset list
+        s10 = []
+        for h_ in (0.0, 2.0):
+            edited_(h_); nu_(1); ticks(12); s10.append(cur_()); nu_(0, 1); s10.append(cur_())                # (rests: asked; pressed: loads)
+            edited_(h_); nu_(1); ticks(70); s10.append(cur_()); s10.append(ustr())                          # (no press: back to this one)
+        for h_ in (0.0, 1.0):
+            edited_(h_); call("fs_do", 1, 1); s10.append(cur_()); call("fs_do", 1, 1); s10.append(cur_())
+            edited_(h_); call("fs_do", 1, 1); ticks(60); call("fs_do", 1, 1); s10.append(cur_())
+        edited_(); call("bind_fire", 10); s10.append(cur_()); call("bind_fire", 10); s10.append(cur_())
+        edited_(1.0); nu_(-30); nu_(1); l_ = nu_(0, 1); nu_(1); nu_(0, 1); s10 += [l_, cur_()]; nu_(0, 1); s10.append(cur_())
+        check("app (new interface): unsaved edits: the knob's next preset waits for a press, the footswitch, a button and the preset "
+              "list ask for a second one",
+              s10 == [20, 21, 20, "perf", 20, 21, 20, "perf", 20, 21, 20, 20, 21, 20, 20, 21, "presets:19", 20, 21], f"{s10}")
+        # ... off (Ask Before Losing Edits), or the original interface: at once
+        s10 = []
+        if "s_ask_edits" in sym:
+            wf(sym["s_ask_edits"], 0.0); edited_(); nu_(1); ticks(12); s10.append(cur_()); edited_(); call("fs_do", 1, 1); s10.append(cur_())
+            wf(sym["s_ask_edits"], 1.0)
+        wf(sym["s_new_ui"], 0.0); both_bg(); cmd("preset 20"); call("preset_settled"); setf("drive", 0.77); call("fs_do", 1, 1); s10.append(cur_())
+        check("app (new interface): with Ask Before Losing Edits off, and in the original interface, a preset loads at once",
+              s10 == [21, 21, 21], f"{s10}")
+        # 11: a change while the saved version plays: back to the edits, with it; an edit that moves blocks: only back
+        edited_(); setf("tone", 0.11); call("cmp_swap", 1); cmp_run(); d_ = round(getf("drive"), 2); setf("mix", 0.33); cmp_run()
+        s11 = [d_, rd(sym["cmp_on"]), round(getf("drive"), 2), round(getf("tone"), 2), round(getf("mix"), 2)]
+        call("cmp_swap", 1); setf("mix", 0.4); cmp_run(0); call("cmp_swap", 0); cmd("preset_save 22 N22"); cmd("preset 21"); s11.append(drv(22))
+        setf("drive", 0.22); cmd("preset_save 22 N22")
+        check("app (new interface): a change made while comparing ends the comparison: the unsaved edits and that change are both there",
+              s11 == [0.2, 0, 0.77, 0.11, 0.33, 0.77], f"{s11}")
+        # 12 (both interfaces): a preset loaded while a block is moved: Back doesn't put the old chain into it
+        s12 = []
+        for ui_ in (0.0, 1.0):
+            wf(sym["s_new_ui"], ui_); wf(sym["s_home"], 1.0); both_bg()
+            cmd("preset 21"); call("preset_settled"); call("ui_go_home"); call("ui_select", 1); call("ui_hold"); m_ = ustr()
+            nu_(1); cmd("preset 20"); call("preset_settled"); pos_ = bytes(mu.mem_read(sym["chain_pos"], 32)); e_ = call("p_edited")
+            nu_(0, 0, 1); s12 += [m_.startswith("move"), e_, pos_ == bytes(mu.mem_read(sym["chain_pos"], 32)), call("p_edited"), cur_()]
+        check("app: a preset loaded (MIDI, USB) while a block is being moved ends the move: Back changes nothing in it (both interfaces)",
+              s12 == [True, 0, True, 0, 20] * 2, f"{s12}")
+        # 13: Save As on a used slot asks, No goes back to the name; on an empty one it doesn't. 6: SAVE in Settings: asked on screen
+        edited_(); call("menu_do", 1); nu_(1); nu_(0, 1); nu_(1); a_ = nu_(0, 1); call("ui_save_button"); q_ = rb8("qsave_open"); u_ = drv_ = cur_()
+        s13 = [a_, q_, u_]
+        if q_ == 3:
+            call("ui_sys_button"); call("ui_footswitch", 1); nu_(9); nu_(0, 1); s13 += [rb8("qsave_open"), ustr(), cur_()]
+            call("ui_save_button"); call("ui_save_button"); s13 += [rb8("qsave_open"), cur_()]
+        cmd("preset 22"); s13.append(drv(21)); setf("drive", 0.21); cmd("preset_save 21 N21")
+        check("app (new interface): Save As on a used slot: asked first (No: back to the name, as it was); Yes writes it",
+              s13[:3] == ["name:0", 3, 20] and s13[3:5] == [0, s13[0]] and s13[5:] == [20, 0, 21, 0.77], f"{s13}")
+        edited_(1.0); call("ui_block_button", 4, 0); nu_(1); u_ = ustr(); call("ui_quick_save", 0); s41 = [call("ui_wants_hold")]
+        call("ui_hold"); s41 += [ustr() == u_, rb8("qsave_open")]; nu_(0, 0, 1)
+        check("app (new interface): the knob held under the save question does nothing to the page behind it", s41 == [0, True, 2], f"{s41}")
+        edited_(); call("ui_sys_button"); both_bg(); a_ = both_scr(); call("ui_save_button"); call("ui_refresh"); b_ = both_scr()
+        s6 = [a_ != b_, rb8("qsave_open")]; nu_(0, 0, 1); call("ui_refresh"); s6 += [rb8("qsave_open"), ustr()[:8]]
+        check("app (new interface): SAVE in Settings: the question is on the screen, Cancel goes back to Settings", s6 == [True, 1, 0, "settings"], f"{s6}")
+        call("ui_go_home")
+        # ... getting around: the Lite (0) and the Tiny Stomp (1)
+        def model_(t_):
+            wr(sym["tiny"], t_); wr(sym["hw_model"], 3 if t_ else 1); call("groups_order"); call("prefs_apply")
+            call("ui_set_menu", sym["menu_page_new"]); call("ui_set_preset_page", sym["preset_page"], 5)
+        def fresh_(home_=0.0):
+            wf(sym["s_new_ui"], 1.0); wf(sym["s_home"], home_); both_bg(); cmd("preset 20"); call("preset_settled"); call("ui_go_home"); ticks(110)
+        def menu_row(k_):                                  # the menu (the knob held on Home), its row k_, pressed
+            call("ui_go_home"); call("ui_hold"); nu_(-30); nu_(k_); nu_(0, 1); nu_loop(); return ustr()
+        for t_ in (0, 1):
+            fresh_(); model_(t_); who_ = "the Tiny Stomp" if t_ else "the Lite"
+            back_ = lambda: call("ui_hold") if t_ else call("ui_input", 0, 0, 1)
+            # 1: the menu button is the first stop everywhere (its press: the menu; Back from there: this screen again)
+            m1 = []
+            def first_(name_):
+                nu_(-40); a_ = ustr(); b_ = nu_(0, 1); back_(); m1.append((name_, a_.split(":")[-1], b_.split(":")[0], ustr() == a_))
+            nu_(0, 1); first_("home"); call("ui_go_home"); ticks(3); call("ui_home_view_sync", 1); first_("chain")
+            call("ui_block_button", 4, 0); first_("block"); call("chord_fire", 1); first_("looper"); call("chord_fire", 0); first_("drums")
+            menu_row(9); first_("mixer"); menu_row(6); first_("preset page")
+            fresh_(2.0); nu_(0, 1); first_("live"); nu_(-40); nu_(1); nu_(0, 1); first_("list")
+            check(f"app (new interface): {who_}: the menu button is the knob's first stop on every screen, and Back from the menu "
+                  "returns there", all(x_[1:] == ("menu", "menu", True) for x_ in m1), f"{m1}")
+            # 2: turning left past the first stop stays there; the outline hides after 5 s, then a turn changes the preset
+            m2 = []
+            for h_ in (0.0, 2.0):
+                fresh_(h_); nu_(0, 1); nu_(-9); m2 += [nu_(-1), cur_()]; ticks(90); m2.append(ustr()); ticks(20); m2.append(ustr())
+                call("ui_home_view_sync", 1); call("ui_home_button"); nu_(1); ticks(12); m2.append(cur_())   # (from the chain view: no preset)
+            check(f"app (new interface): {who_}: turned left too far, the knob stays on the first item and the preset too; the "
+                  "outline hides by itself", m2 == ["perf:menu", 20, "perf:menu", "perf", 20] * 2, f"{m2}")
+            # 3: Live -> the chain, from the screen and from the menu, and back
+            fresh_(2.0); nu_(0, 1); m3 = [nu_(30), nu_(0, 1).split(":")[0]]; back_(); m3 += [ustr(), menu_row(8).split(":")[0]]
+            back_(); m3.append(ustr())
+            check(f"app (new interface): {who_}: the chain opens from the Live view and from the menu; Back: the Live view",
+                  m3 == ["perf:chain", "home", "perf:chain", "home", "perf:chain"], f"{m3}")
+            # 5: Home View: a list; every page the menu opened goes back to its row; a held Home: Home
+            fresh_(); m5 = [menu_row(7)]; nu_(9); nu_(0, 1); m5 += [ustr(), fl(sym["s_home"])]; both_bg(1)
+            for k_ in (0, 2, 3, 6, 9, 10): menu_row(k_); back_(); m5.append(ustr())
+            m5.append(menu_row(4)); m5 += [rd(sym["cmp_on"])]; menu_row(4)
+            menu_row(9); call("ui_go_home"); m5.append(ustr())
+            check(f"app (new interface): {who_}: the menu's Home View opens a list, the menu comes back on the same row after "
+                  "it and after every page; a held Home goes Home",
+                  m5 == ["pick:0", "menu:7", 2.0] + [f"menu:{k_}" for k_ in (0, 2, 3, 6, 9, 10)] + ["menu:4", 1, "perf:preset"], f"{m5}")
+            # 34, 36, 42
+            fresh_(1.0); call("ui_block_button", 5, 0); call("ui_go_home"); m6 = [ustr()]; call("ui_sys_button"); wf(sym["s_home"], 0.0)
+            call("prefs_apply"); back_(); m6.append(ustr()); menu_row(6); call("ui_sys_button"); m6.append(ustr()); call("ui_go_home")
+            check(f"app (new interface): {who_}: a held Home keeps the block it came from; another Home Screen in Settings shows at "
+                  "once; Settings opens from the Preset page", m6 == ["home:5", "perf:preset", "settings:0"], f"{m6}")
+        # 45, 52: Home Screen offers Live, and the Tiny Stomp's three settings that only the original menu has are gone, while it is on
+        def rows_(t_, new_):
+            wf(sym["s_new_ui"], new_); both_bg(); model_(t_); o_ = {}
+            for g_ in range(NGR):
+                nm_ = gname_(g_)
+                if nm_ in ("Appearance", "Knob and Buttons"):
+                    p_ = gfield(g_, 4); n_ = mu.mem_read(sym["groups"] + GSZ * g_ + 8, 1)[0]
+                    o_[nm_] = {bytes(mu.mem_read(rd(p_ + PSZ * i_), 28)).split(b"\0")[0].decode(): fl(p_ + PSZ * i_ + 12) for i_ in range(n_)}
+            return o_
+        PSZ = 28; m9 = []
+        gone_ = {"Open the Menu", "Double Press Opens It", "Settings + Save Icons"}
+        for t_ in (0, 1):
+            o_, n_ = rows_(t_, 0.0), rows_(t_, 1.0)
+            m9.append([o_["Appearance"].get("Home Screen"), n_["Appearance"].get("Home Screen"), set(o_["Appearance"]) ^ set(n_["Appearance"]),
+                       sorted(gone_ & set(o_.get("Knob and Buttons", {}))), set(o_.get("Knob and Buttons", {})) ^ set(n_.get("Knob and Buttons", {}))])
+        check("app (new interface): Settings: Home Screen has Live too; the Tiny Stomp's settings for the original menu only show "
+              "with that one", m9 == [[1.0, 2.0, {"Dial Position"}, [], set()], [1.0, 2.0, {"Dial Position"}, sorted(gone_), gone_]], f"{m9}")
+        # 4, 46, 47: Block Controls, Chain Tiles Show, Tile Labels and Level Meters change the new screens too (the EQ page: no dials)
+        def shot_(page_, **set_):
+            was_ = {k_: fl(sym[k_]) for k_ in set_}
+            for k_, v_ in set_.items(): wf(sym[k_], v_)
+            call("meters_poll", rd(sym["main_ms"])); fresh_(1.0)
+            if page_ >= 0: call("ui_block_button", page_, 0)
+            both_bg(); a_ = both_scr()
+            for k_, v_ in was_.items(): wf(sym[k_], v_)
+            return a_
+        model_(0); d_ = {k_: fl(sym[k_]) for k_ in ("s_dials", "s_tiles", "s_tile_names", "s_meters")}; m4 = []
+        for k_ in d_: wf(sym[k_], 0.0)
+        for p_, set_ in ((1, {"s_dials": 1.0}), (4, {"s_dials": 1.0}), (-1, {"s_tiles": 1.0}), (-1, {"s_tiles": 2.0}), (-1, {"s_tile_names": 1.0}),
+                         (-1, {"s_meters": 1.0}), (1, {"s_meters": 1.0})):
+            m4.append(shot_(p_) != shot_(p_, **set_))
+        for k_, v_ in d_.items(): wf(sym[k_], v_)
+        call("meters_poll", rd(sym["main_ms"]))
+        check("app (new interface): dials in a block's boxes (not the EQ's), Chain Tiles Show, Tile Labels and Level Meters are drawn",
+              m4 == [True, False, True, True, True, True, True], f"{m4}")
+        # Font: Auto is the style's own; it is on the settings link and saved; the original interface keeps the smooth letters
+        m5_ = []; sty_ = fl(sym["s_style_row"]); px_ = lambda: rb8("font_pixel"); hc_ = stub("usb_write", grab_write)
+        for r_ in range(5):
+            wf(sym["s_style_row"], float(r_)); fresh_(); m5_.append(px_())
+        cmd("ui_font 1"); both_bg(); m5_.append(px_()); a_ = both_scr(); cmd("ui_font 2"); both_bg(); m5_ += [px_(), a_ != both_scr()]
+        cmd("ui_font 1"); both_bg(); m5_.append(a_ == both_scr()); call("settings_save"); wf(sym["s_font"], 0.0); both_bg(); call("settings_load"); both_bg()
+        m5_ += [fl(sym["s_font"]), px_()]; wf(sym["s_new_ui"], 0.0); both_bg(); m5_.append(px_()); cmd("ui_font 3"); m5_.append(fl(sym["s_font"]))
+        mu.hook_del(hc_); wf(sym["s_font"], 0.0); wf(sym["s_style_row"], sty_); call("settings_save"); fresh_()
+        check("app (new interface): Font: Auto is pixel letters in Aeon and Lofi, smooth in the others; Pixel and Smooth work in any "
+              "style, over USB and saved; the original interface stays smooth",
+              m5_ == [1, 1, 0, 0, 0, 1, 0, True, True, 1.0, 1, 0, 2.0], f"{m5_}")
+        # 20: Compare says when there is nothing to compare; 30: the messages about something that failed are the red ones
+        cs_ = lambda p_: bytes(mu.mem_read(p_, 32)).split(b"\0")[0].decode()
+        fresh_(); m20 = [cs_(call("act_pp_cmp", 0, 0))]; setf("drive", 0.77); m20.append(cs_(call("act_pp_cmp", 0, 0)))
+        for t_ in ("Could not save", "Not saved", "Overload: Delay is off", "Saved to 1: Clean", "Bluetooth connected"):
+            mu.mem_write(BUF2 + 200, t_.encode() + b"\0"); m20.append(call("ui_c_level", BUF2 + 200) & 255)
+        check("app (new interface): Compare: No Changes / Edited; errors are the red messages",
+              m20[:2] == ["No Changes", "Edited"] and m20[2] == m20[3] == m20[4] != m20[5] == m20[6], f"{m20}")
+        fresh_()
+        # 37: BACK on Home: the chain when it is let go; held: Home stays. 39: the Tiny Stomp's knob: a step back, Home 0.7 s after it
+        fresh_(); model_(0); bb_ = lambda p_, h_, ms_: (wr(sym["main_ms"], ms_), call("btn_input", p_, h_, ms_))
+        t0_ = rd(sym["main_ms"]) + 5000
+        bb_(1, 1, t0_); m7 = [ustr()]; bb_(0, 0, t0_ + 100); m7.append(ustr().split(":")[0]); call("ui_go_home"); ticks(110)
+        bb_(1, 1, t0_ + 1000)
+        for k_ in range(9): bb_(0, 1, t0_ + 1000 + 100 * k_); m7.append(ustr().split(":")[0])
+        bb_(0, 0, t0_ + 2000); m7.append(ustr().split(":")[0])
+        check("app (new interface): BACK on Home shows the chain when it is let go; held, Home stays on the screen",
+              m7 == ["perf", "home"] + ["perf"] * 10, f"{m7}")
+        hd_ = fl(sym["s_hold"])
+        # the Tiny Stomp: the knob held on a block page two steps from Home: back at 0.5 s, Home 0.7 s after that; FS2 before: the
+        # question over the page as it was
+        t0_ = rd(sym["main_ms"]) + 5000; m8 = []
+        def knob_(ms_, down_, press_=0):
+            wr(sym["main_ms"], ms_); wr(sym["bt_down"], 4 if down_ else 0)
+            if press_: mu.mem_write(sym["bt_presses"] + 2, bytes([(mu.mem_read(sym["bt_presses"] + 2, 1)[0] + 1) % 256]))
+            if press_: wr(sym["bt_press_cyc"] + 8, rd(0xE0001004))
+            call("knob_input", ms_); return ustr()
+        for hold_ in (1.0, 4.0):                           # (Hold: its shortest and its longest)
+            wf(sym["s_hold"], hold_); model_(1); fresh_(); call("ui_home_view_sync", 1); call("ui_block_button", 4, 0); nu_(9)
+            u0_ = ustr(); knob_(t0_, 1, 1); seq_ = [knob_(t0_ + k_ * 50, 1) for k_ in range(1, 45)]
+            b_ = next((k_ for k_, x_ in enumerate(seq_) if x_ != u0_), -1); h_ = next((k_ for k_, x_ in enumerate(seq_) if x_.startswith("perf")), -1)
+            m8 += [seq_[b_].split(":")[0], (h_ - b_) * 50]; knob_(t0_ + 4000, 0); t0_ += 6000
+        wf(sym["s_hold"], 1.0); model_(1); fresh_(); call("ui_block_button", 4, 0); nu_(9); u0_ = ustr(); knob_(t0_, 1, 1)
+        for k_ in range(1, 14): knob_(t0_ + k_ * 50, 1)
+        m8.append(ustr() != u0_); call("ui_quick_save", 1); m8.append(rb8("qsave_open")); call("ui_hold"); m8.append(ustr() == u0_)
+        knob_(t0_ + 5000, 0); wf(sym["s_hold"], hd_)
+        check("app (new interface): the Tiny Stomp's held knob: a step back, Home 0.7 s after it whatever Hold is; the save question "
+              "from there: over the page it was held on", m8 == ["home", 700, "home", 700, True, 2, True], f"{m8}")
+        model_(0); fresh_()
+        wf(sym["s_list_hold"], was_lh); wf(sym["s_list_load"], was_ll); wf(sym["s_new_ui"], 0.0); wf(sym["s_home"], 0.0); both_bg()
     sys.exit(0 if ok else 1)

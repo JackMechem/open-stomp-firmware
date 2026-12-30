@@ -8,26 +8,107 @@ UI_COLD static void cs_zero(void *p, unsigned n)
     while (n--) *b++ = 0;
 }
 
-UI_COLD static void cs_copy_up(char *dst, int cap, const char *src)
+UI_COLD static void cs_copy(char *dst, int cap, const char *src)
 {
     int i = 0;
-    if (src && cap > 0) {
-        bool upper = ui_custom_get_style() < UI_CSTYLE_BRUTAL;   /* (AEON, LOFI) */
-        for (; src[i] && i < cap - 1; i++) {
-            char c = src[i];
-            bool ratio = c == 'x' && i && src[i - 1] >= '0' && src[i - 1] <= '9' && src[i + 1] >= '0' && src[i + 1] <= '9';   /* 4x12 */
-            if (upper && c >= 'a' && c <= 'z' && !ratio) c = (char)(c - ('a' - 'A'));
-            dst[i] = c;
+    for (; src && src[i] && i < cap - 1; i++) dst[i] = src[i];
+    dst[i] = '\0';
+}
+
+UI_COLD static int cs_same(const char *a, const char *b)
+{
+    while (*a && *a == *b) { a++; b++; }
+    return *a == *b;
+}
+
+/* ---- what ui.c works out for both interfaces (ui_home_custom.h) ---- */
+UI_COLD uint16_t ui_c_color(int b) { return bcol(b); }
+UI_COLD void ui_c_tile(int b, char *o, int w) { tile_info(b, o, w); }
+UI_COLD int ui_c_copy(int b) { return copy_no(b); }
+UI_COLD const char *ui_c_loop(int right) { return loop_label(right); }
+UI_COLD const char *ui_c_loop_st(void) { return loop_st[LPU.state % 6]; }
+UI_COLD int ui_c_step(int dir) { return step_preset(dir); }
+UI_COLD void ui_c_vol(char *o) { pvol_label(o); }
+UI_COLD bool ui_c_meter(int m, ui_custom_meter_t *o)
+{
+    if (!M) return false;
+    o->lit = (uint8_t)mtr_px(M->lv[m], UI_CMTR);
+    o->peak = (uint8_t)mtr_px(M->hold[m], UI_CMTR);
+    return true;
+}
+UI_COLD void ui_c_stat(ui_custom_stat_t *o)
+{
+    static const char *const UI_CUSTOM_RO en[8] = {0, "Vol", "Wah", "Exp", "Exp 1", "Exp 2", "Exp 3", "Exp 4"};
+    o->pct = (int8_t)pw.pct;
+    o->bat_mode = PF.battery;
+    o->charging = pw.charging != 0;
+    o->bt = pw.bt != 0;
+    o->usb = pw.host != 0;
+    o->exp = en[pw.exp & 7];
+}
+/* a message that something went wrong, or is about to: red */
+UI_COLD uint8_t ui_c_level(const char *t)
+{
+    static const char *const UI_CUSTOM_RO bad[] = {"ould not ", "ouldn't ", "Not saved", "verload", "attery low", "near its limit", "not available", "no output"};
+    for (; *t; t++)
+        for (unsigned i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+            int k = 0;
+            while (bad[i][k] && bad[i][k] == t[k]) k++;
+            if (!bad[i][k]) return UI_CTOAST_RED;
         }
+    return UI_CTOAST_ACCENT;
+}
+/* "None" as an Amp's model or a Cab's IR */
+UI_COLD static int cs_none(int b, const char *v)
+{
+    int k = kindof(b);
+    return (k == 2 || k == 3) && cs_same(v, "None");
+}
+UI_COLD int ui_c_model(int b, char *o)                     /* (o: 36) */
+{
+    *o = 0;
+    if (!NP(b)) return 0;
+    const struct ui_param *p = PRM(b);
+    if (p->fmt != UI_LIST) return 0;
+    fmt_value(o, p, *p->v);
+    if (cs_none(b, o)) { put(o, kindof(b) == 2 ? "No Model" : "No IR"); return 1; }
+    if (NP(b) > 1 && p[1].fmt == UI_LIST && cs_same(p[1].name, "Variant")) {
+        char v[36];
+        int n = 0;
+        fmt_value(v, &p[1], *p[1].v);
+        while (o[n]) n++;
+        if (n < 34) { o[n++] = ' '; cs_copy(o + n, 36 - n, v); }
     }
-    if (cap > 0) dst[i] = '\0';
+    return 0;
+}
+/* a dial's pixels (as dial() works them out), 2 R + 3 a line: the angle, 0..250 of the ring's 270 degrees (255: the
+ * gap); how much of the pixel is the face (low half, 0..15) and the ring (high half) */
+UI_COLD void ui_c_dial_tab(int R, uint8_t *ang, uint8_t *cov)
+{
+    float th = R >= 10 ? 3.0f : 2.0f, ri = (float)R - th, rb = ri - (R >= 10 ? 2.5f : 1.5f);
+    for (int y = -R - 1; y <= R + 1; y++)
+        for (int x = -R - 1; x <= R + 1; x++) {
+            float fx = (float)x, fy = (float)y, r = sqrt_(fx * fx + fy * fy), d = r - ri < (float)R - r ? r - ri : (float)R - r;
+            int f = cov16(rb + 0.5f - r), g = cov16(d + 0.5f);
+            float u = atan2_(fy, fx) - 2.35619449f;
+            if (u < 0) u += 6.28318548f;
+            u *= 53.0516477f;                              /* (250 / 270 degrees) */
+            *ang++ = u > 250.5f ? 255 : (uint8_t)iround(u);
+            *cov++ = (uint8_t)((f > 15 ? 15 : f) | (g > 15 ? 15 : g) << 4);
+        }
+}
+UI_COLD void ui_c_dial_dir(int pct, int *x, int *y)        /* where it points at pct, 256 long */
+{
+    float a = 2.35619449f + (float)pct * 0.0471238898f;
+    *x = iround(sin_(a + 1.57079637f) * 256.0f);
+    *y = iround(sin_(a) * 256.0f);
 }
 
 UI_COLD static void cs_fmt_param_val(char *dst, int cap, const struct ui_param *p, float v)
 {
     char tmp[36];
     fmt_value(tmp, p, v);
-    cs_copy_up(dst, cap, tmp);
+    cs_copy(dst, cap, tmp);
 }
 
 UI_COLD static uint8_t cs_pct(const struct ui_param *p, float v)
@@ -41,29 +122,25 @@ UI_COLD static uint8_t cs_pct(const struct ui_param *p, float v)
 
 UI_COLD static void cs_fill_chrome(ui_scr_t *s)
 {
-    s->theme_idx = ui_custom_theme_of(&T);
+    s->theme_idx = ui_custom_theme_idx();
     s->is_tiny_stomp = KO(UI_KO_ON) != 0;
     s->back_sel = back_on() != 0;
+    s->menu_btn = mbtn() != 0;
+    s->menu_sel = menu_on() != 0;
     s->dsp_load = (dsp_pct >= 0 && dsp_pct <= 100) ? (uint8_t)dsp_pct : 0u;
     s->dsp_show = PF.show_dsp != 0 && dsp_pct >= 0;
-    s->bt_connected = pw.bt != 0;
-    s->usb_connected = pw.host != 0;
-    s->battery_pct = (int8_t)pw.pct;
-    s->battery_charging = pw.charging != 0;
+    ui_c_stat(&s->stat);
+    int cur = P ? P->current() : -1;
+    if (cur >= 0) { two(s->top_preset, cur + 1); if (P->edited()) put(s->top_preset + (cur > 98 ? 3 : 2), "*"); }
     s->bpm = PF.bpm ? PF.bpm : (DRU.bpm ? DRU.bpm : 120u);
     if (msg_ticks && msg[0]) {
-        cs_copy_up(s->popup_text, (int)sizeof(s->popup_text), msg);
-        s->popup_level = UI_CTOAST_ACCENT;
+        cs_copy(s->popup_text, (int)sizeof(s->popup_text), msg);
+        s->popup_level = ui_c_level(msg);
     }
     s->hold_pct = ui_custom_hold_pct();
-    cs_copy_up(s->hold_label, (int)sizeof(s->hold_label), ui_custom_hold_label());
+    cs_copy(s->hold_label, (int)sizeof(s->hold_label), ui_custom_hold_label());
 }
 
-UI_COLD static int cs_same(const char *a, const char *b)
-{
-    while (*a && *a == *b) { a++; b++; }
-    return *a == *b;
-}
 /* a row's own help instead of the knob's hint */
 UI_COLD static void cs_help(ui_scr_t *s, const char *h)
 {
@@ -76,20 +153,20 @@ UI_COLD static void cs_help(ui_scr_t *s, const char *h)
 UI_COLD static void cs_hint(ui_scr_t *s, const char *press, bool edit)
 {
     char *o = s->hint;
-    if (edit) { put(o, "TURN: CHANGE    PRESS: DONE"); return; }
-    o = put(put(put(o, "TURN: SELECT   PRESS: "), press), "   ");
-    put(o, KO(UI_KO_ON) ? "HOLD: BACK" : "HOME: BACK");
+    if (edit) { put(o, "Turn: Change    Press: Done"); return; }
+    o = put(put(put(o, "Turn: Select   Press: "), press), "   ");
+    put(o, KO(UI_KO_ON) ? "Hold: Back" : "Home: Back");
 }
-/* what pressing an action does, from its name: "Save / rename": SAVE */
+/* what pressing an action does, from its name: "Clear the chain": Clear */
 UI_COLD static const char *cs_act(const char *nm)
 {
-    static const char *const UI_CUSTOM_RO v[10] = {"SAVE", "COMPARE", "DISCARD", "CLEAR", "DELETE", "RESET", "ADD", "REMOVE", "CANCEL", "START"};
-    for (int i = 0; i < 10; i++) {
+    static const char *const UI_CUSTOM_RO v[11] = {"Save", "Rename", "Compare", "Discard", "Clear", "Delete", "Reset", "Add", "Remove", "Cancel", "Start"};
+    for (int i = 0; i < 11; i++) {
         int k = 0;
-        while (v[i][k] && (nm[k] & 0xDF) == v[i][k]) k++;
+        while (v[i][k] && nm[k] == v[i][k]) k++;
         if (!v[i][k] && (!nm[k] || nm[k] == ' ')) return v[i];
     }
-    return cs_same(nm, "Chain type") ? "SWITCH" : "OK";
+    return cs_same(nm, "Chain Type") ? "Switch" : "OK";
 }
 /* a button on a page (Learn Normalize) has a value: it is what the button is doing now, and a press stops it */
 UI_COLD static const char *cs_run(const struct ui_param *p)
@@ -99,27 +176,28 @@ UI_COLD static const char *cs_run(const struct ui_param *p)
 }
 UI_COLD static const char *cs_verb(const struct ui_param *p)
 {
-    return p->readonly & UI_RO ? "-" : p->fmt == UI_ONOFF ? "SWITCH" : p->fmt == UI_ACTION ? (!p->v ? cs_act(p->name) : cs_run(p) ? "STOP" : "START")
-         : p->fmt == UI_GO || (p->fmt == UI_LIST && !PF.list_hold && !LONG_LIST(p)) ? "OPEN" : "EDIT";
+    return p->readonly & UI_RO ? "-" : p->fmt == UI_ONOFF ? "Switch" : p->fmt == UI_ACTION ? (!p->v ? cs_act(p->name) : cs_run(p) ? "Stop" : "Start")
+         : p->fmt == UI_GO || (p->fmt == UI_LIST && !PF.list_hold && !LONG_LIST(p)) ? "Open" : "Edit";
 }
 
 UI_COLD static void cs_card(ui_scr_param_t *d, const struct ui_param *p, bool selected)
 {
-    cs_copy_up(d->label, (int)sizeof(d->label), p->name);
+    cs_copy(d->label, (int)sizeof(d->label), p->name);
     d->selected = selected;
     d->valid = true;
     if (p->fmt == UI_ACTION) {                             /* (no value or range of its own) */
         const char *l = cs_run(p);
         while (l && *l && !(*l >= '0' && *l <= '9')) l++;   /* "Learning 45 %": 45 % and its bar */
-        cs_copy_up(d->value, (int)sizeof(d->value), l ? l : "Start");
+        cs_copy(d->value, (int)sizeof(d->value), l ? l : "Start");
         d->bar = l != 0;
         for (; l && *l >= '0' && *l <= '9'; l++) d->pct = (uint8_t)(d->pct * 10 + (*l - '0'));
-        for (int i = 0; d->label[i]; i++) if (d->label[i] == ' ') d->label[i] = 0;   /* "Learn", beside Normalize: it fits */
         return;
     }
     cs_fmt_param_val(d->value, (int)sizeof(d->value), p, *p->v);
     d->pct = cs_pct(p, *p->v);
     d->bar = is_dialf(p->fmt) || LONG_LIST(p);
+    d->dial = PF.dials && is_dialf(p->fmt);
+    if (p->min < 0 && p->max > 0 && d->bar && !is_log(p->fmt)) d->pct0 = cs_pct(p, 0);   /* (either side of 0) */
     d->editing = selected && editing;
     d->readonly = (p->readonly & UI_RO) != 0;
 }
@@ -150,7 +228,7 @@ UI_COLD static void cs_fill_eq(ui_scr_t *s, int b, const struct ui_param *prm, i
     s->eq_n = (uint8_t)n;
     if (last >= n) last = 0;
     s->eq_band = last;
-    static const char *const UI_CUSTOM_RO tag[7] = {"LO CUT", "BASS", "LO MID", "MID", "HI MID", "TREBLE", "HI CUT"};
+    static const char *const UI_CUSTOM_RO tag[7] = {"Lo Cut", "Bass", "Lo Mid", "Mid", "Hi Mid", "Treble", "Hi Cut"};
     for (int i = 0; i < n; i++) {
         c->band(i, &hz, &p0, &p1);
         if (i == last) { f0 = p0; f1 = p1; }
@@ -168,48 +246,36 @@ UI_COLD static void cs_fill_eq(ui_scr_t *s, int b, const struct ui_param *prm, i
     for (int i = f0; n && i <= f1 && s->nparams < 3; i++) {
         ui_scr_param_t *d = &s->params[s->nparams++];
         cs_card(d, &prm[i], sp == i);
-        put(d->label, ui_case(prm[i].fmt == UI_DB ? "GAIN" : prm[i].fmt == UI_Q ? "WIDTH (Q)" : "FREQUENCY"));
+        put(d->label, prm[i].fmt == UI_DB ? "Gain" : prm[i].fmt == UI_Q ? "Width (Q)" : "Frequency");
+        d->dial = false;                                   /* (an EQ page keeps its layout) */
     }
     for (int i = 0; i < np && s->nhdr < 3; i++)            /* what is in no band */
         if (i < first || i >= end) cs_card(&s->hdr[s->nhdr++], &prm[i], sp == i);
 }
 
-/* "None" as an Amp's model or a Cab's IR: said in full (0: something is loaded, or another block) */
-UI_COLD static const char *cs_none(int b, const char *v)
-{
-    int k = B[b].kind ? B[b].kind - 1 : b;
-    if ((k != 2 && k != 3) || (v[0] & 0xDF) != 'N' || (v[1] & 0xDF) != 'O' || (v[2] & 0xDF) != 'N' || (v[3] & 0xDF) != 'E' || v[4]) return 0;
-    return k == 2 ? "No model loaded" : "No IR loaded";
-}
-
 UI_COLD static void cs_fill_block(ui_scr_t *s)
 {
     int b = page;
-    ui_fw_view_t fw = {B, NB, NI, &CH, POS, P, &PF, &T, &pw, &LPU, &DRU,
-                       page, mode, sel, on_preset, cv, sv, ph_pend,
-                       dsp_pct, ppage, ssel, msg, msg_ticks, ui_ticks, (uint8_t)(PG != 0)};
-    uint8_t icon = 0;
-    ui_custom_block_look(&fw, b, &s->cat_fg, &s->cat_bg, &icon);
+    s->cat_fg = ui_custom_block_color(ui_custom_get_theme(s->theme_idx), b, &s->cat_bg);
+    if (b < NI && in_chain(b)) { s->meters = ui_c_meter(UI_MTR_B(b), &s->in); ui_c_meter(UI_MTR_B(b) + 1, &s->out); }
     s->has_on = has_on(b) != 0;
     s->block_active = is_on(b) != 0;
     s->kind = UI_SCR_BLOCK;
-    cs_copy_up(s->top_pill, (int)sizeof(s->top_pill), B[b].abbr && B[b].abbr[0] ? B[b].abbr : B[b].name);
-    cs_copy_up(s->top_sub, (int)sizeof(s->top_sub), B[b].name);
+    cs_copy(s->top_pill, (int)sizeof(s->top_pill), B[b].name);
 
     int np = NP(b), sp = row_param(b, sel);
     const struct ui_param *prm = PRM(b);
-    s->on_sel = s->has_on && sp < 0 && !s->back_sel;
+    s->on_sel = s->has_on && sel == 0;
     s->rm_sel = has_rm(b) && sp == np;
-    const char *verb = s->back_sel ? "BACK" : s->on_sel ? "SWITCH" : s->rm_sel ? "REMOVE" : sp >= 0 && sp < np ? cs_verb(&prm[sp]) : "EDIT";
+    const char *verb = s->menu_sel ? "Menu" : s->back_sel ? "Back" : s->on_sel ? "Switch" : s->rm_sel ? "Remove" : sp >= 0 && sp < np ? cs_verb(&prm[sp]) : "Edit";
     if (has_curve(b)) {
         cs_fill_eq(s, b, prm, np, sp);
         cs_hint(s, verb, editing != 0);
         return;
     }
 
-    if (b == XP && !s->has_on) { s->cat_fg = ui_custom_get_theme(s->theme_idx)->accent; s->cat_bg = ui_custom_get_theme(s->theme_idx)->surface2; }
     int start = 0;
-    const char *none = 0;                                  /* an Amp or a Cab with nothing loaded */
+    bool none = false;                                     /* an Amp or a Cab with nothing loaded */
     if (B[b].panel == UI_PANEL_LOOPER) {
         s->panel = UI_SCR_P_LOOPER;
         s->lp_state = LPU.state;
@@ -235,14 +301,14 @@ UI_COLD static void cs_fill_block(ui_scr_t *s)
     } else {
         if (np > 0 && prm[0].fmt == UI_LIST) {             /* the type / model: a row of its own */
             s->has_model_row = true;
-            cs_copy_up(s->model_lbl, (int)sizeof(s->model_lbl), prm[0].name);
+            cs_copy(s->model_lbl, (int)sizeof(s->model_lbl), prm[0].name);
             cs_fmt_param_val(s->model_val, (int)sizeof(s->model_val), &prm[0], *prm[0].v);
-            none = cs_none(b, s->model_val);
-            if (none) cs_copy_up(s->model_val, (int)sizeof(s->model_val), none);
+            none = cs_none(b, s->model_val) != 0;
+            if (none) put(s->model_val, kindof(b) == 2 ? "No Model Loaded" : "No IR Loaded");
             s->sub_sel = sp == 0;
             start = 1;
         }
-        if (icon == UI_CICON_CAB) {
+        if (kindof(b) == 3) {
             for (int i = start; i < np; i++) {
                 int k = prm[i].fmt == UI_LCUT ? 0 : prm[i].fmt == UI_HCUT ? 1 : -1;
                 if (k < 0) continue;
@@ -262,38 +328,34 @@ UI_COLD static void cs_fill_block(ui_scr_t *s)
     int pg = rel > 0 ? rel / per : 0, pages = (nc + rm + per - 1) / per;
     for (int i = pg * per; i < (pg + 1) * per && i < nc + rm; i++) {
         ui_scr_param_t *d = &s->params[s->nparams++];
-        if (i < nc) { cs_card(d, &prm[start + i], rel == i && sp >= start); continue; }
-        cs_copy_up(d->label, (int)sizeof(d->label), "Chain");
-        cs_copy_up(d->value, (int)sizeof(d->value), "Remove");
+        if (i < nc) {
+            cs_card(d, &prm[start + i], rel == i && sp >= start);
+            if (!s->wide && cs_same(d->label, "Learn Normalize")) put(d->label, "Learn Level");   /* (it fits) */
+            int m = row_mtr(start + i);
+            d->meter = m >= 0 && ui_c_meter(m, &d->mtr);
+            if (s->panel == UI_SCR_P_MIXER) d->dial = false;   /* (as the original: a meter under each) */
+            continue;
+        }
+        cs_copy(d->label, (int)sizeof(d->label), "Chain");
+        cs_copy(d->value, (int)sizeof(d->value), "Remove");
         d->selected = s->rm_sel;
         d->is_remove = d->valid = true;
     }
-    if (pages > 1 && cs_same(s->top_sub, s->top_pill)) s->top_sub[0] = 0;   /* (LOOPER 1/3) */
-    if (pages > 1) {                                       /* which of them, after the name */
-        char *o = s->top_sub;
-        int k = 0;
-        while (o[k]) k++;
-        if (k > (int)sizeof(s->top_sub) - 8) k = (int)sizeof(s->top_sub) - 8;
-        o += k;
-        if (k) *o++ = ' ';
-        o = put_u(o, (uint32_t)pg + 1u);
-        *o++ = '/';
-        put_u(o, (uint32_t)pages);
-    }
-    if (s->on_sel && s->panel >= UI_SCR_P_LOOPER) verb = s->panel == UI_SCR_P_LOOPER ? (s->block_active ? "TURN OFF" : "TURN ON")
-                                                             : s->block_active ? "STOP" : "START";
+    if (pages > 1) put_u(put(put_u(s->top_pages, (uint32_t)pg + 1u), "/"), (uint32_t)pages);   /* which of them */
+    if (s->on_sel && s->panel >= UI_SCR_P_LOOPER) verb = s->panel == UI_SCR_P_LOOPER ? (s->block_active ? "Turn Off" : "Turn On")
+                                                             : s->block_active ? "Stop" : "Start";
     if (s->panel == UI_SCR_P_LOOPER && s->block_active) {  /* (Looper mode: the footswitches are its) */
         char l[48];
-        put(put(put(put(l, "FS1: "), loop_label(0)), "    FS2: "), loop_label(1));
-        cs_copy_up(s->lp_fs, (int)sizeof(s->lp_fs), l);
+        put(put(put(put(l, "Left: "), loop_label(0)), "    Right: "), loop_label(1));
+        cs_copy(s->lp_fs, (int)sizeof(s->lp_fs), l);
         if (LPU.state && !editing) { cs_help(s, s->lp_fs); return; }
     }
-    if (none && !editing && sp <= 0) {
+    if (none && !editing && sp <= 0 && sel >= 0) {
         cs_help(s, s->nparams > 2 || s->panel ? "Press: choose one. Add more over USB."   /* (two lines would cover the cards) */
                 : "Press: choose one. Add more from a computer with Open Stomp Manager (USB).");
         return;
     }
-    if (sp >= 0 && sp < np && !s->back_sel && !editing) {
+    if (sp >= 0 && sp < np && sel >= 0 && !editing) {
         if (prm[sp].readonly & UI_MODEL) { cs_help(s, "Saved to the model, for all presets."); return; }
         if (prm[sp].fmt == UI_ACTION) { cs_help(s, cs_run(&prm[sp]) ? "Keep playing. Press to stop." : "Press, then play for 8 seconds."); return; }
     }
@@ -303,11 +365,9 @@ UI_COLD static void cs_fill_block(ui_scr_t *s)
 UI_COLD static void cs_fill_settings(ui_scr_t *s)
 {
     s->kind = UI_SCR_SETTINGS;
-    cs_copy_up(s->top_pill, (int)sizeof(s->top_pill), ui_case(ppage ? "PRESET" : "SETTINGS"));
-    cs_copy_up(s->top_sub, (int)sizeof(s->top_sub), sgrp < 0 ? "" : G[sgrp].name);
-
-    int use_cards = (sgrp < 0 && ncards() > 0);
-    int total = (sgrp < 0) ? (use_cards ? ncards() : NG) : s_rows();
+    cs_copy(s->top_pill, (int)sizeof(s->top_pill), sgrp > 0 ? G[sgrp].name : ppage ? "Preset" : "Settings");
+    /* (Settings is ui.c's; its first page is here only behind the save question) */
+    int cards = sgrp < 0 && ncards() > 0, total = sgrp >= 0 ? s_rows() : cards ? ncards() : NG;
     s->total_rows = (uint16_t)total;
     s->sel_row = (uint16_t)(ssel >= 0 ? ssel : 0);
 
@@ -329,48 +389,40 @@ UI_COLD static void cs_fill_settings(ui_scr_t *s)
         dst->selected = (ssel == r);
         dst->editing = (ssel == r && sedit != 0);
         if (sgrp < 0) {
-            int g = use_cards ? card_g(r) : r;
-            cs_copy_up(dst->key, (int)sizeof(dst->key), g >= 0 ? G[g].name : "");
-            if (g >= 0 && G[g].page && G[g].page->on)
-                cs_copy_up(dst->value, (int)sizeof(dst->value), *G[g].page->on > 0.5f ? "On" : "Off");
-            else
-                cs_copy_up(dst->value, (int)sizeof(dst->value), "Open");
+            cs_copy(dst->key, (int)sizeof(dst->key), G[cards ? card_g(r) : r].name);
+            put(dst->value, ">");
         } else if (is_info()) {
             char l[48], v[48];
             if (s_line() && s_line()(r, l, v) != UI_INFO_END) {
-                cs_copy_up(dst->key, (int)sizeof(dst->key), l);
-                cs_copy_up(dst->value, (int)sizeof(dst->value), v);
+                cs_copy(dst->key, (int)sizeof(dst->key), l);
+                cs_copy(dst->value, (int)sizeof(dst->value), v);
             }
         } else if (s_head(r)) {
-            cs_copy_up(dst->key, (int)sizeof(dst->key), s_param(r)->name);
+            cs_copy(dst->key, (int)sizeof(dst->key), s_param(r)->name);
             dst->head = true;
         } else {
             const struct ui_param *p = s_param(r);
-            cs_copy_up(dst->key, (int)sizeof(dst->key), p->name);
+            cs_copy(dst->key, (int)sizeof(dst->key), p->name);
             dst->dimmed = s_dim(r) != 0;
             if (p->fmt == UI_ACTION || p->fmt == UI_GO) {
                 const char *l = rlab(p, 0);
                 dst->danger = (p->readonly & UI_DANGER) != 0;
-                cs_copy_up(dst->value, (int)sizeof(dst->value), l ? l : "");
+                cs_copy(dst->value, (int)sizeof(dst->value), l && l[0] ? l : p->fmt == UI_GO ? ">" : "");
             } else {
                 cs_fmt_param_val(dst->value, (int)sizeof(dst->value), p, *p->v);
             }
         }
     }
-    const char *h = sgrp >= 0 && G[sgrp].help && !sedit && !s->back_sel ? G[sgrp].help[is_info() ? 0 : ssel] : 0;
-    if (sgrp < 0 && use_cards && ssel >= 0 && !s->back_sel) h = G[card_g(ssel)].desc;   /* (what is in it) */
+    const char *h = sgrp >= 0 && G[sgrp].help && !sedit && (is_info() || ssel >= 0) ? G[sgrp].help[is_info() ? 0 : ssel] : 0;
     if (h) cs_help(s, h);
-    else cs_hint(s, s->back_sel ? "BACK" : sgrp < 0 ? "OPEN" : is_info() ? "BACK" : cs_verb(s_param(ssel)), sedit != 0);
+    else cs_hint(s, s->menu_sel ? "Menu" : s->back_sel || is_info() ? "Back" : sgrp < 0 ? "Open" : cs_verb(s_param(ssel)), sedit != 0);
 }
 
 UI_COLD static void cs_fill_list_or_pick(ui_scr_t *s)
 {
     bool is_pick = (mode == MODE_PICK);
     s->kind = is_pick ? UI_SCR_PICK : UI_SCR_LIST;
-    cs_copy_up(s->top_pill, (int)sizeof(s->top_pill),
-               ui_case(is_pick ? "SELECT" : mode == MODE_LOAD ? "PRESETS" : "SAVE TO"));
-    cs_copy_up(s->top_sub, (int)sizeof(s->top_sub),
-               is_pick ? pick_p()->name : ui_case(mode == MODE_SAVE ? "CHOOSE SLOT" : "LOAD PRESET"));
+    cs_copy(s->top_pill, (int)sizeof(s->top_pill), is_pick ? pick_p()->name : mode == MODE_LOAD ? "Presets" : "Save To");
 
     int n = is_pick ? pick_n() : (P ? P->count : 0);
     s->total_rows = (uint16_t)n;
@@ -392,19 +444,19 @@ UI_COLD static void cs_fill_list_or_pick(ui_scr_t *s)
             const char *l = p->label ? p->label(idx + iround(p->min)) : "?";
             char clean[32];
             lab_cut(clean, l);
-            cs_copy_up(dst->key, (int)sizeof(dst->key), pick_empty(idx) ? ui_case("EMPTY") : clean);
+            cs_copy(dst->key, (int)sizeof(dst->key), pick_empty(idx) ? "Empty" : clean);
             dst->current = (iround(*p->v - p->min) == idx);
-            if (dst->current) cs_copy_up(dst->value, (int)sizeof(dst->value), ui_case("ACTIVE"));
+            if (dst->current) cs_copy(dst->value, (int)sizeof(dst->value), "Active");
         } else {
             const char *nm = P ? P->name(idx) : 0;
-            cs_copy_up(dst->key, (int)sizeof(dst->key), nm ? nm : ui_case("EMPTY"));
+            cs_copy(dst->key, (int)sizeof(dst->key), nm ? nm : "Empty");
             dst->dimmed = (nm == 0);
             dst->current = (P && P->current() == idx);
-            if (dst->current)
-                cs_copy_up(dst->value, (int)sizeof(dst->value), (P->edited && P->edited()) ? ui_case("EDITED") : ui_case("LOADED"));
+            dst->warn = dst->current && P->edited && P->edited();
+            if (dst->current) put(dst->value, dst->warn ? "Edited" : "Loaded");
         }
     }
-    cs_hint(s, s->back_sel ? "BACK" : is_pick ? "CHOOSE" : mode == MODE_LOAD ? "LOAD" : "SAVE", false);
+    cs_hint(s, s->menu_sel ? "Menu" : s->back_sel ? "Back" : is_pick ? "Choose" : mode == MODE_SAVE ? "Name" : P->name(lsel) ? "Load" : "New", false);
     if (is_pick && lsel >= 0) {
         ui_label_p = pick_p();
         const char *l = ui_label_p->label ? lab_help(ui_label_p->label(lsel + iround(ui_label_p->min))) : 0;
@@ -417,9 +469,8 @@ UI_COLD static void cs_fill_list_or_pick(ui_scr_t *s)
 UI_COLD static void cs_fill_name(ui_scr_t *s)
 {
     s->kind = UI_SCR_NAME_PAGE;
-    char slot[6] = "P";
-    two(slot + 1, nslot + 1);
-    cs_copy_up(s->top_sub, (int)sizeof(s->top_sub), slot);
+    put(s->top_pill, "Name");
+    two(s->top_preset, nslot + 1);
     int len = name_len();
     s->nm_len = (uint8_t)len;
     s->nm_cur = (uint8_t)ncur;
