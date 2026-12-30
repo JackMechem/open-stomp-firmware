@@ -20,11 +20,13 @@ How to add a visual style (a skin) to the `CUSTOM_HOME=1` build without breaking
 - **Top bar**: 30 px (`y = 0..29`). Content starts at `y = 33`, or 34 if the style draws a shadow under the bar.
 - **Bottom line**: `y = 217..239`. It says what the knob does now (`cs_hint` in `ui_custom_snapshot.inc`), or a Settings row's help. Never an action the firmware doesn't do.
 - **Home**: AEON and LOFI have their own. BRUTAL, SOFT, GLASS and later styles share `render_polished_perf_home`; each only changes the boxes and the blocks. `render_live_view` is common to all.
-- **Preset Name Size, Edited Mark, Footswitch Bar and DSP Load** work in every style.
+- **Preset Name Size, Edited Mark, Footswitch Bar, DSP Load, Battery, Chain Tiles Show, Tile Labels, Level Meters and Block Controls** work in every style.
 - **Messages and holds**: a strip at the bottom (`ui_draw_strip`). `fb_dim_screen` only behind a dialog or the menu.
-- **Selection**: `sel_edge(t)`; while editing, the background is filled.
-- **Text**: write literals in capitals and pass them through `ui_case()`: BRUTAL, SOFT and GLASS show them in sentence case. Use the anti-aliased fonts and respect `t->is_light` and `t->is_mono` (`ink_on`).
-- **Colour themes**: `custom_themes`, saved by index in `scheme`, so new ones go last. Contrast on `bg`, `surface` and `surface2`: `text` 7:1; `muted`, `accent`, `amber`, `green` and `red` 4.5:1. `dim` (off): 3:1 on `bg` and `surface`. The blocks' colours (`block_cats`, `block_cats_light`): 4.5:1.
+- **Selection**: a frame in `t->accent`, in every style; while editing, the background is filled. `t->warn` is only for warnings and what waits.
+- **Settings** is drawn by `ui.c` in the palette's colours (`ui_custom_fill_theme`).
+- **Text**: plain labels in Title Case, never all capitals; units as they are written (dB, Hz). Nothing converts the case at run time. Text in a box: `fb_box_text` (cut with "..."). Respect `t->is_light` and `t->is_mono` (`ink_on`).
+- **Font**: one per screen. Draw with `font_small`, `font_body` and the others (`lcd.h`) through `fb_draw_aa` and `fb_box_text`: they are the smooth letters or the pixel ones, after Settings > Font (`font_use`; Auto: `ui_custom_pixel_font`, by style). Measure with `fb_measure_aa`; the two differ in width, not in line height. Never draw letters any other way: `fb_draw_text` (large signs, small scales) follows the setting too. Only the % in the battery icon is always pixel digits. All pixel sizes come from one table (`font5x7`, `px_size` in `lcd_text.c`).
+- **Colour themes**: `custom_themes`, saved by index in `scheme`, so new ones go last. Contrast on `bg`, `surface` and `surface2`: `text` 7:1; `muted`, `accent`, `warn`, `green` and `red` 4.5:1. `dim` (off): 3:1 on `bg` and `surface`. The blocks' colours are the original's; `ui_custom_ink` darkens them on light themes.
 
 ## 4. What to edit
 
@@ -34,7 +36,7 @@ How to add a visual style (a skin) to the `CUSTOM_HOME=1` build without breaking
    - `fb_fill_rrect`, `fb_draw_rrect`: corner radius.
    - `fb_card_box`: border and shadow.
    - `draw_top_bar_frame`: the top bar's edge.
-   - `ui_render_performance_home`, `draw_perf_split_strip`, `draw_block_tile`, `draw_inspector_block`: blocks on and off.
+   - `ui_render_performance_home`, `draw_perf_split_strip`, `draw_tile`, `draw_inspector_block`: blocks on and off.
    - `fb_scanlines`: only for dark, retro styles.
 4. `ui_custom_screens.c`, only if needed: `draw_bar_pct` (bars), `render_rows_screen` (row height), `ui_render_screen` and `ui_render_tuner` (whole-screen effects).
 
@@ -42,8 +44,8 @@ How to add a visual style (a skin) to the `CUSTOM_HOME=1` build without breaking
 
 | Id | Name | Look |
 |---|---|---|
-| 0 | AEON | 1 px borders, small radius, bitmap preset name, smooth bars |
-| 1 | LOFI | 8-bit: solid shadow, solid blocks, dithered when off, segmented bars, scanlines in dark themes |
+| 0 | AEON | 1 px borders, small radius, pixel letters, smooth bars |
+| 1 | LOFI | 8-bit: pixel letters, solid shadow, solid blocks, dithered when off, segmented bars, scanlines in dark themes |
 | 2 | Not used | It was a copy of the original UI, which the pedal now has itself |
 | 3 | BRUTAL | Grid, square corners, strong borders |
 | 4 | SOFT | Rounded cards, soft accents |

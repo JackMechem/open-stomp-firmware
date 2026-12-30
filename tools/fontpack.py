@@ -62,11 +62,13 @@ def main():
              f"static const uint8_t font_z[{len(z)}] FONT_PX = {{", *rows(z), "};",
              '__attribute__((section(".sdram"), aligned(8))) static uint8_t font_ram[FONT_RAM];', "#else",
              "#define FONT_PX", "static const uint8_t font_ram[FONT_RAM] = {", *rows(data), "};", "#endif"]
+    table = ["/* (the order: lcd.h, enum font_id) */", "static const struct lcd_font font_smooth[] = {"]
     for name, base, offs, glyphs, metrics in fonts:
         lines += [f"static const struct lcd_glyph {name}_g[95] FONT_PX = {{"]
         lines += [f"    {{{off}, {', '.join(map(str, g[1:]))}}}," for off, g in zip(offs, glyphs)]
-        lines += ["};", f"const struct lcd_font {name} = {{{name}_g, font_ram + {base}, {metrics}, 1}};"]
-    Path(sys.argv[2]).write_text("\n".join(lines) + "\n")
+        lines += ["};"]
+        table += [f"    {{{name}_g, font_ram + {base}, {metrics}, 1}},"]
+    Path(sys.argv[2]).write_text("\n".join(lines + table + ["};"]) + "\n")
 
 
 if __name__ == "__main__":

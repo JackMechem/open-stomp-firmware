@@ -17,24 +17,32 @@ Not a stable release yet: these changes are in 1.2.2-beta.4 (build 177). The ear
 
 - **New Interface** (Settings > Appearance > Use New Interface, off at first), by
   [psicojimi](https://github.com/psicojimi): other screens for Home, the blocks and the lists. Off is the usual
-  interface, unchanged. Settings is the same in both. ([#101](https://github.com/JackMechem/open-stomp-firmware/issues/101))
+  interface, unchanged. See [The New Interface](new-interface.md). ([#101](https://github.com/JackMechem/open-stomp-firmware/issues/101))
   With it on:
-  - **Five styles** (Settings > Appearance > Style): AEON, LOFI, BRUTAL, SOFT and GLASS.
-  - **20 colour themes** (Settings > Appearance > Colours), 10 dark and 10 light, with checked contrast.
-  - **New pages** for the chain, the blocks, the EQ, the cab, the looper, the drums, the mixer and the tuner. A line at the
-    bottom says what the knob does. An Amp with no model or a Cab with no IR says so, and Home shows when the drums or a
-    loop play.
+  - **Five styles** (Settings > Appearance > Style): Aeon, Lofi, Brutal, Soft and Glass.
+  - **20 colour themes** (Settings > Appearance > Colours), 10 dark and 10 light, with checked contrast. Settings takes
+    them too.
+  - **Font** (Settings > Appearance > Font, build 181): pixel or smooth letters everywhere, in any style. **Auto** is the
+    style's own: Aeon and Lofi use the pixel letters for all of their text now, where they mixed the two, and Brutal, Soft
+    and Glass the smooth ones.
+  - **New pages** for the chain, the blocks, the EQ, the cab, the looper, the drums, the mixer and the tuner, with dials
+    or sliders in boxes (Block Controls). A line at the bottom says what the knob does. An Amp with no model or a Cab with
+    no IR says so, and Home shows when the drums or a loop play.
+  - **A quick menu** with Settings, the tuner, the looper and the drums first. Its button is at the top left of every
+    screen, and a page opened from it goes back to it.
+  - **Live view** (Home Screen: Live): the preset's name, the scene and the footswitches, large. It opens the chain too.
   - **Hold gestures**: HOME held half a second goes Home from any screen (a tap: one step back). SAVE held asks to save
-    over the preset in use; a tap opens Save, Save as..., Cancel. On the Tiny Stomp the knob held goes back, held on goes
-    Home, and with the knob held the right footswitch asks to save. The knob held on Home opens the menu. A strip shows
-    how long is left.
-  - **Unsaved edits**: a preset footswitch pressed away from Home asks for a second press. **Compare with saved** plays the
-    saved preset and goes back to your changes; **Discard changes** drops them.
+    over the preset in use; a tap opens Save, Save As..., Discard Changes, Cancel. On the Tiny Stomp the knob held goes
+    back, held on goes Home, and with the knob held the right footswitch asks to save. The knob held on Home opens the
+    menu. A strip shows how long is left.
+  - **Unsaved edits**: another preset loads over them only when asked for twice, from the knob, a footswitch, a button or
+    the list (**Ask Before Losing Edits** [On]). **Compare With Saved** plays the saved preset and goes back to your
+    changes; a control changed meanwhile goes back too, with the change. **Discard Changes** drops them.
+  - **The outline on Home** hides by itself after 5 seconds, and turning left stops at the first button instead of
+    changing the preset.
   - **Volume**: turning the volume knob shows its level.
-  - **Live view** (Home View): the preset's name, the scene and the footswitches, large.
   - **Scene names**: a name from a list for each scene, kept in the preset.
   - **Split**: the knob goes through both rows from the chain itself, with a "+" at the end of each.
-  - **A quick menu** with Settings, the tuner, the looper and the drums first.
 - **Two Native Amps at once**, by [sung-woo-lee](https://github.com/sung-woo-lee): two NAM models (A2-Lite, as Open
   Stomp Manager converts them) now fit on the processor together, at about 82 %. One Amp takes about 42 %; it was
   47-49 %. They sound the same as before. ([#112](https://github.com/JackMechem/open-stomp-firmware/pull/112))

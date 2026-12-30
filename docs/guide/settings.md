@@ -258,9 +258,15 @@ What the pedal does when a preset needs more of the processor than there is. All
 **New Interface**
 
 - **Use New Interface** [Off]: other screens for Home, the blocks and the lists. Off is the usual interface, the one this
-  guide shows. Settings is the same in both.
-- **Style** [AEON]: how the new screens are drawn: AEON, LOFI, BRUTAL, SOFT or GLASS.
+  guide shows. See [The New Interface](new-interface.md). While it is on, **Dial Position** is hidden, and on the Tiny
+  Stomp also **Open the Menu**, **Double Press Opens It** and **Settings + Save Icons**.
+- **Style** [Aeon]: how the new screens are drawn: Aeon, Lofi, Brutal, Soft or Glass.
 - **Colours** [Tokyo Neon]: the new screens' colours: 10 dark and 10 light themes. Auto takes them from **Theme** above.
+  Settings takes these colours too.
+- **Font** [Auto]: the new screens' letters: Pixel or Smooth. Auto is the style's own: Pixel in Aeon and Lofi, Smooth in
+  the others.
+- **Ask Before Losing Edits** [On]: with the New Interface, another preset loads over unsaved edits only when asked for
+  twice. Off: at once. Presets chosen over MIDI or USB always load at once.
 
 ## MIDI
 
