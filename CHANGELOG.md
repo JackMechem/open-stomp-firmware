@@ -10,7 +10,7 @@ New features come out first in betas: pre-releases like `1.1.0-beta.1`, for tryi
 
 ## [1.2.2] - in beta
 
-Not a stable release yet: these changes are in 1.2.2-beta.5 (build 185). The earlier betas have some of them: see
+Not a stable release yet: these changes are in 1.2.2-beta.6 (build 187). The earlier betas have some of them: see
 **Betas** below.
 
 ### Added
@@ -111,6 +111,8 @@ Not a stable release yet: these changes are in 1.2.2-beta.5 (build 185). The ear
 
 ### Betas
 
+- **1.2.2-beta.6** (build 187): a pedal that crashed no longer gets stuck on the crash screen, a shell no longer stops by
+  itself with a heavy preset, and the Glass style draws faster. Use it with Open Stomp Manager 0.13.2-beta.4.
 - **1.2.2-beta.5** (build 185): shells, with an SDK to write your own (a draft); the second interface is now the shell
   **Experimental**, much of it reworked; each block's share of the DSP; a list of Bluetooth connections with Disconnect
   All, and a Bluetooth name of your own. Use it with Open Stomp Manager 0.13.2-beta.4.
