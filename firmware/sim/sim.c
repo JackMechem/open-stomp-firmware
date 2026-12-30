@@ -252,6 +252,11 @@ int ble_state(void) { return BLE_OFF; }
 int ble_midi(uint8_t p[4], uint32_t ms) { (void)p; (void)ms; return 0; }
 void ble_send(const uint8_t *p, int n) { (void)p; (void)n; }
 int ble_host(void) { return 0; }
+void ble_drop(uint32_t ms) { (void)ms; }
+int ble_dropping(void) { return 0; }
+int ble_audio(void) { return 0; }
+void ble_set_name(const char *add, uint32_t ms) { (void)add; (void)ms; }
+const char *ble_name(void) { return "Open Stomp"; }
 int ble_read_line(char *buf, int cap) { (void)buf; (void)cap; return 0; }
 int ble_read_raw(uint8_t *buf, int cap) { (void)buf; (void)cap; return 0; }
 int ble_text(const char *s) { (void)s; return 0; }

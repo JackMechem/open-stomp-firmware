@@ -349,6 +349,8 @@ More in [USB audio interface](midi-bluetooth-usb.md#usb-audio-interface) and
 
 - **Bluetooth** [On]: off powers the Bluetooth module down.
 - **Bluetooth Audio** [On]: audio streamed to the pedal plays through the outputs.
+- **Connected Devices**: what is connected over Bluetooth, for control (the Manager or MIDI) and for audio.
+  **Disconnect All** disconnects them ([Bluetooth](midi-bluetooth-usb.md#bluetooth)).
 
 ## Power
 

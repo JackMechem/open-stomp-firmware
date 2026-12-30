@@ -41,6 +41,10 @@ Not a stable release yet: these changes are in 1.2.2-beta.4 (build 177). The ear
 - **Effect SDK: `os::PolyShift`**, a pitch shifter for whole chords, up to two octaves either way, for drop tuning,
   octaves and whammy effects. It takes about 2.5 % of the processor. Effects built with it run on the firmware you
   have. ([#13](https://github.com/JackMechem/open-stomp-firmware/issues/13))
+- **Connected Devices** (Settings > USB and Bluetooth, build 178): shows what is connected over Bluetooth, for control
+  (the Manager or MIDI) and for audio. **Disconnect All** disconnects it from the pedal, so another device can connect.
+- **A Bluetooth name of your own** (build 178), set in Open Stomp Manager: up to 12 characters after "Open Stomp", to tell
+  several pedals apart.
 - **Screen Brightness** (Settings > Appearance): 10 to 100 %, for dark stages. It darkens the picture; the light behind
   the screen can't be changed. ([#104](https://github.com/JackMechem/open-stomp-firmware/issues/104))
 - **A log of crashes and hangs**: the pedal keeps the last ones (up to 16) instead of only one that was erased once

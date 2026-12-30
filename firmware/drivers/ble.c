@@ -31,7 +31,7 @@ void ble_set_power_pin(uint32_t port, uint32_t bit) { pwr_port = port; pwr_bit =
 #define NVIC_ISER0   REG32(0xE000E100u)
 #define NVIC_IPR(n)  (*(volatile uint8_t *)(0xE000E400u + (n)))
 #define BAUD_RATE    115200u
-#define BLE_NAME     "Open Stomp"            /* v48 (v47: stock's "Soran Dual Stomp"): tells the Manager this is the custom
+#define BLE_NAME     "Open Stomp"            /* (build 178: and what the owner adds, ble_set_name) v48 (v47: stock's "Soran Dual Stomp"): tells the Manager this is the custom
                                                 firmware (its stock-pedal code takes SORAN / JME / STOMPBOX names) */
 #define OCRAM        __attribute__((section(".ocram")))   /* (DTCM is full: the stack margin) */
 #define SDRAM_IO     __attribute__((section(".tuner.io")))   /* v48: OCRAM is full too: the tuner's cached 1 MB of
@@ -47,6 +47,10 @@ static int ble_s = BLE_OFF, ble_step, host;      /* ble_s: off / setting up / re
                                                     set-up command next sent; host: the tunnel is in use */
 static int linked;                               /* a device connected: apart from the set-up (v48b: a device that
                                                     connects during it, e.g. one paired, must not cut it short) */
+static int audio;                                /* build 178: a device connected for Bluetooth audio (its lines AC / AD) */
+static char ble_nm[BLE_NAME_MAX + 1] = BLE_NAME; /* build 178: the name it goes by */
+static uint32_t name_ms; static int renaming;    /* 1: restart it at name_ms (sends the name); 2: again, once set up */
+static uint32_t drop_ms; static int dropping;    /* build 178: ble_drop: off until then */
 static uint32_t ble_step_at;                     /* ms: when it is due */
 /* v49b: what the module can pass on. It takes 11.5 KB/s from the UART but delivered only ~1.8 KB/s over BLE to a
  * Linux host, and dropped the rest (replies cut into each other, whole status lines lost). So the interrupt sends
@@ -165,14 +169,55 @@ void ble_init(void)
 
 void ble_power(int on, uint32_t ms)
 {
-    if (on && ble_s == BLE_OFF) {
+    if (dropping && (int32_t)(ms - drop_ms) >= 0) dropping = 0;
+    if (on && ble_s == BLE_OFF && !dropping) {
         GPIO_DR_SET(pwr_port) = 1u << pwr_bit;
         ble_s = BLE_START; ble_step = 0; ble_step_at = ms + 400u;   /* stock: 400 ms, then the commands */
     } else if (!on && (ble_s != BLE_OFF || (GPIO_DR(pwr_port) & (1u << pwr_bit)))) {
         GPIO_DR_CLEAR(pwr_port) = 1u << pwr_bit;     /* (also at start, if it was left on) */
-        ble_s = BLE_OFF; host = linked = 0;
+        ble_s = BLE_OFF; host = linked = audio = 0;
     }
 }
+/* build 178: disconnects every device. The module has no command for it that we know of (nor has stock), so its power goes
+ * off for DROP_MS; ble_power, called every pass, then sets it up again. What was queued for the device is dropped. */
+#define DROP_MS 2000u
+void ble_drop(uint32_t ms)
+{
+    if (ble_s == BLE_OFF) return;
+    ble_power(0, ms);
+    uint32_t pm = irq_save();
+    tx_tail = tx_head;
+    irq_restore(pm);
+    dropping = 1; drop_ms = ms + DROP_MS;
+}
+int ble_dropping(void) { return dropping; }
+/* build 178: "Open Stomp" and more (add: up to 12 characters; ""): the start stays, the Manager finds the pedal by it.
+ * The module takes a name at its next power-on, so a new one restarts it twice: once to be told, once to go by it. 1.5 s
+ * later (a command's reply goes out first, over the connection this ends). Called every main-loop pass. */
+void ble_set_name(const char *add, uint32_t ms)
+{
+    char n[BLE_NAME_MAX + 1];
+    int k = 0, diff = 0;
+    for (const char *t = BLE_NAME; *t; t++) n[k++] = *t;
+    if (*add) n[k++] = ' ';
+    while (*add && k < BLE_NAME_MAX) n[k++] = *add++;
+    n[k] = 0;
+    for (int i = 0; i <= k; i++) diff |= n[i] != ble_nm[i];
+    if (diff) {
+        for (int i = 0; i <= k; i++) ble_nm[i] = n[i];
+        renaming = ble_s != BLE_OFF || dropping;           /* (off: the name goes with the next set-up) */
+        name_ms = ms + 1500u;
+    }
+    if (renaming == 1 && (int32_t)(ms - name_ms) >= 0 && ble_s != BLE_START && !dropping) {
+        renaming = ble_s == BLE_READY ? 2 : 0;
+        ble_drop(ms);
+    } else if (renaming == 2 && ble_s == BLE_READY) {
+        renaming = 0;
+        ble_drop(ms);
+    }
+}
+const char *ble_name(void) { return ble_nm; }
+int ble_audio(void) { return audio; }
 int ble_state(void) { return ble_s == BLE_READY && linked ? BLE_LINKED : ble_s; }
 volatile uint32_t ble_syncs;
 int ble_host(void) { return host && ble_state() == BLE_LINKED; }
@@ -180,13 +225,15 @@ int ble_host(void) { return host && ble_state() == BLE_LINKED; }
 static void setup(uint32_t ms)               /* stock FUN_0000b894: 0xFF, the names, the DAC on, 0xFE */
 {
     if ((int32_t)(ms - ble_step_at) < 0) return;
-    static const uint16_t wait[6] = {100, 400, 100, 100, 100, 100};
+    static const uint16_t wait[6] = {100, 400, 100, 100, 400, 100};
     switch (ble_step) {
     case 0: put((const uint8_t *)"\xFF", 1); break;
-    case 1: put_s("AT+SETBLENAME=", BLE_NAME); break;
-    case 2: put_s("AT+SETLOCALNAME=", BLE_NAME); break;
+    case 1: put_s("AT+SETBLENAME=", ble_nm); break;
+    case 2: put_s("AT+SETLOCALNAME=", ble_nm); break;
     case 3: put_s("AT+SETDACENABLE=1", 0); break;
-    case 4: put((const uint8_t *)"\xFE", 1); break;
+    case 4: put_s("AT+SETBLENAME=", ble_nm); break;        /* build 178: again: started soon after it was off, the module
+                                                              isn't in AT mode yet for the first (no OK came: measured) */
+    case 5: put((const uint8_t *)"\xFE", 1); break;
     default: ble_s = BLE_READY; return;
     }
     ble_step_at = ms + wait[ble_step++];
@@ -513,6 +560,8 @@ static void line(void)
         sin_tail = sin_head;
         in_seq = 0;
     }
+    if (has("IND=AC") || has("IND=A2DP Play")) audio = ble_s != BLE_OFF;
+    else if (has("IND=AD")) audio = 0;
     ble_st.msgs++;
 }
 
@@ -523,6 +572,7 @@ int ble_midi(uint8_t p[4], uint32_t ms)
     pump();
     hist_feed();
     if (ble_s == BLE_START) setup(ms);
+    if (ble_s == BLE_OFF) in_txt = in_sx = m_st = 0;       /* (build 178: cut off part-way: not joined to what comes next) */
     uint32_t t;
     while ((t = ble_tail) != ble_head) {
         uint8_t b = ble_ring[t];

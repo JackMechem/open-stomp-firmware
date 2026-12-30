@@ -2392,9 +2392,9 @@ if "command" in sym and "accept_upload" in sym:
     call("ble_power", 0, 0); pin_off = pin[-1:] == [0]
     call("ble_power", 1, 1000); pin_on = pin[-1:] == [1]; s0 = call("ble_state")
     ble_all(1399); early = list(tx)
-    for t_ in (1400, 1500, 1900, 2000, 2100, 2200): ble_all(t_)
+    for t_ in (1400, 1500, 1900, 2000, 2100, 2500, 2600): ble_all(t_)
     want = (b"\xff" + b"AT+SETBLENAME=Open Stomp\r\n" + b"AT+SETLOCALNAME=Open Stomp\r\n" +
-            b"AT+SETDACENABLE=1\r\n" + b"\xfe")
+            b"AT+SETDACENABLE=1\r\n" + b"AT+SETBLENAME=Open Stomp\r\n" + b"\xfe")   # (build 178: the name again)
     s1 = call("ble_state")
     check("app: Bluetooth (v47): off drives GPIO2_10 low, on high; set-up as stock: nothing for 400 ms, then 0xFF, "
           "the names, the DAC, 0xFE; then ready", pin_off and pin_on and s0 == 1 and early == [] and
@@ -2706,11 +2706,59 @@ if "command" in sym and "accept_upload" in sym:
           f"{s4} {got_off} {pin}")
     tx.clear(); call("ble_power", 1, 5000)                  # v48b: a device (one paired) connects during the set-up
     ble_feed(b"\xf5\xf4+IND=BLECONNECTED\r\n"); ble_all(5050); s5 = call("ble_state")
-    for t_ in (5400, 5500, 5900, 6000, 6100, 6200): ble_all(t_)
+    for t_ in (5400, 5500, 5900, 6000, 6100, 6500, 6600): ble_all(t_)
     s6 = call("ble_state")
     check("app: Bluetooth (v48b): a device connecting during the set-up doesn't cut it short (all of it sent, then "
           "linked)", s5 == 1 and bytes(tx) == want and s6 == 3, f"{s5} {bytes(tx)} {s6}")
-    call("ble_power", 0, 6300)
+    # build 178: Settings > USB and Bluetooth > Connected Devices: what is connected, and Disconnect All (the module's
+    # power off for 2 s, then the set-up again; the main loop's ble_power(1) every pass doesn't cut the 2 s short)
+    bt_cs = lambda a_: bytes(mu.mem_read(a_, 48)).split(b"\0")[0].decode() if a_ else ""
+    bt_rows = lambda: (bt_cs(call("act_bt_ctl", 0)), bt_cs(call("act_bt_aud", 0)), bt_cs(call("lab_btdev", 0)))
+    bt_d0 = bt_rows()
+    ble_feed(b"\xf5\xf4+IND=AC\r\n"); ble_all(6250); bt_d1 = bt_rows()
+    ble_feed(b"\xf5\xf4+IND=AD\r\n"); ble_all(6260); bt_d2 = bt_rows()
+    ble_feed(b"\xf5\xf4+IND=A2DP Play\r\n"); ble_all(6270); bt_d3 = bt_rows()
+    check("app (build 178): Connected Devices: a MIDI device, then audio too, audio gone, audio playing",
+          bt_d0 == ("MIDI Device", "Not Connected", "1") and bt_d1 == ("MIDI Device", "Connected", "2") and bt_d2 == bt_d0
+          and bt_d3 == bt_d1, f"{bt_d0} {bt_d1} {bt_d2} {bt_d3}")
+    ble_feed(b"\xf5\xf4+IND=BL"); ble_all(6280)            # (a line cut off by the power going)
+    wr(sym["main_ms"], 6300); pin.clear(); tx.clear()
+    bt_said = bt_cs(call("act_bt_drop", 1)); bt_d4 = bt_rows()
+    call("ble_power", 1, 6300); ble_all(6300); call("ble_power", 1, 8299); ble_all(8299); bt_p_off = list(pin); bt_s7 = call("ble_state")
+    call("ble_power", 1, 8300); ble_all(8300); bt_p_on = list(pin); bt_s8 = call("ble_state")
+    for t_ in (8700, 8800, 9200, 9300, 9400, 9800, 9900): call("ble_power", 1, t_); ble_all(t_)
+    bt_s9, bt_d5 = call("ble_state"), bt_rows()
+    bt_said2 = bt_cs(call("act_bt_drop", 1)); bt_s10 = call("ble_state")
+    ble_feed(b"\xf5\xf4+IND=BLECONNECTED\r\n"); ble_all(9600); bt_s11 = call("ble_state")
+    check("app (build 178): Disconnect All: the module off for 2 s, then set up again, nothing connected; with nothing "
+          "connected it says so and leaves the module on; a device can connect again",
+          bt_said == "Bluetooth disconnected" and bt_d4 == ("Not Connected", "Not Connected", "Restarting") and bt_p_off == [0]
+          and bt_s7 == 0 and bt_p_on == [0, 1] and bt_s8 == 1 and bytes(tx) == want and bt_s9 == 2
+          and bt_d5 == ("Not Connected", "Not Connected", "None") and bt_said2 == "Nothing is connected" and bt_s10 == 2
+          and bt_s11 == 3, f"{bt_said} {bt_d4} {bt_p_off} {bt_s7} {bt_p_on} {bt_s8} {bytes(tx)} {bt_s9} {bt_d5} {bt_said2} {bt_s10} {bt_s11}")
+    # build 178: the Bluetooth name (btname): "Open Stomp <text>", kept in four settings; the module restarts twice
+    hk.append(stub("usb_write", grab_write))
+    def bt_said_of(c_):
+        out.clear(); cmd(c_); return "".join(out).strip()
+    bt_nm = lambda: bt_cs(call("ble_name"))
+    call("btn_apply", 9700); bt_n0 = bt_nm()
+    bt_bad = [bt_said_of("btname " + t_) for t_ in ("Thirteen char", "a=b", "My Soran", "Stompbox")]
+    call("btn_apply", 9700); bt_n1 = bt_nm(); bt_good = bt_said_of("btname Tiny Red-2 ")
+    bt_vals = [fl(sym["s_btnm"] + 4 * i_) for i_ in range(4)]
+    tx.clear(); pin.clear(); bt_st = []
+    for t_ in range(10000, 20000, 50):
+        call("btn_apply", t_); call("ble_power", 1, t_); ble_all(t_); bt_st.append(call("ble_state"))
+    bt_n2 = bt_nm(); bt_want2 = want.replace(b"Open Stomp", b"Open Stomp Tiny Red-2")
+    check("app (build 178): btname: refuses too long, other characters and SORAN's names; sets the name, restarts the "
+          "module twice with it, then it stays up", bt_n0 == bt_n1 == "Open Stomp" and all(b_.startswith("err btname: ") for b_ in bt_bad)
+          and bt_good == "ok btname" and bt_n2 == "Open Stomp Tiny Red-2" and pin == [0, 1, 0, 1] and bytes(tx) == bt_want2 * 2
+          and bt_st[0] == 3 and bt_st[28] == 3 and bt_st[-1] == 2, f"{bt_n0} {bt_n1} {bt_bad} {bt_good} {bt_vals} {bt_n2} {pin} {bytes(tx)} {bt_st[0]} {bt_st[28]} {bt_st[-1]}")
+    call("ble_power", 0, 20000); tx.clear(); pin.clear(); bt_said_of("btname"); call("btn_apply", 20000)
+    for t_ in range(20050, 25000, 50):
+        call("btn_apply", t_); call("ble_power", 1, t_); ble_all(t_)
+    check("app (build 178): btname alone: Open Stomp again; changed while off: one start with it, no restart",
+          bt_nm() == "Open Stomp" and pin == [1] and bytes(tx) == want, f"{bt_nm()} {pin} {bytes(tx)}")
+    call("ble_power", 0, 25000)
     for h in hk + [htx, hpin]:
         mu.hook_del(h)
 

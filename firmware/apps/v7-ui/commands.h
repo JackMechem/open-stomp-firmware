@@ -147,9 +147,15 @@ UI_COLD static void command(const char *c)
         goto done;
     }
     if (word(c, "tap")) { ctl_tap(main_ms, SRC_USB); o = put(o, "ok tap"); goto done; }   /* (v40) */
+    if ((r = word(c, "btname"))) {                       /* build 178: btname [text]: the Bluetooth name, "Open Stomp <text>" */
+        const char *e = btn_set(r);
+        o = put(o, e ? "err btname: " : "ok btname"); o = put(o, e ? e : "");
+        goto done;
+    }
     if ((r = word(c, "ble"))) {                          /* ble at <AT command> | ble log (v47: bring-up) */
         const char *a = *r ? r + 1 : r, *t;
         if ((t = word(a, "at")) && *t) { ble_at(t + 1); o = put(o, ble_state() ? "ok ble at (then: ble log)" : "err ble: off"); }
+        else if (word(a, "drop")) { ble_drop(main_ms); o = put(o, "ok ble drop"); }   /* build 178: disconnect */
         else if (word(a, "log")) { o = put(o, "ble log: "); o += ble_log(o, 400); }
         else if (word(a, "raw")) { o = put(o, "ble raw: "); o += ble_raw(o); }
         else if ((t = word(a, "rate"))) {                  /* v49c: the module's pace (until power-off) */
