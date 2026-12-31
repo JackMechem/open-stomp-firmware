@@ -8,12 +8,12 @@
  * What older firmware stored is an item where it is: its effects and shells have the same record; its NAM and IR slots have none, but
  * a slot's place says its number (seq 0), and a fitted filter is in the last sector of a NAM slot's place.
  *
- * Boxes: an item never crosses the edge of an old place (16 KB where NAM slots were, 128 KB for shells, else 32 KB). Older firmware
- * writes from the start of a place, so it spoils the record of every item it writes over: none is ever left with a part of another
- * in it. (One exception: a fitted filter that older firmware writes into the last sector of a place. The CRC finds that.)
+ * An item can start at any sector and end at any other (build 196; 195, never released, kept to older firmware's places). Each goes into the
+ * smallest gap that holds it. When none does but there is room, what is in the way moves (each is copied, then dropped).
  *
- * Each kind goes to its own part first (the smallest gap that holds it), then to the others', last to the shells' part from its end down.
- * When no gap is large enough but there is room, items move out of one box (each is copied, then dropped). */
+ * Older firmware, put back on the pedal, doesn't see most of this and writes from the start of its places. Back here, an item it wrote
+ * into is found out (`spoilt`: by the CRC of all of it) and isn't there any more: never half of one with a part of another in it.
+ */
 #pragma once
 #include <stdint.h>
 

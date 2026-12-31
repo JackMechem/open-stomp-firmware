@@ -36,7 +36,7 @@ limiter (linked) run on both sides.
 ## Installing (flash store)
 
 - `0x00700000..0x00900000` (2 MB, in the stock app's old resources, unused by this firmware and the boot program):
-  64 places of 32 KB, one module each (largest factory module: 9.4 KB). Build 194: a pool instead (`analysis/storage-pool.md`).
+  64 places of 32 KB, one module each (largest factory module: 9.4 KB). Build 196: a pool instead (`analysis/storage-pool.md`).
 - A place: `struct fxstore_rec` (magic, state, size, crc, number, id) in its first 64 bytes, then the file.
 - Factory modules stay in the firmware (the resource-area pack). Deleting one hides it (a list of ids in place 0);
   `fxrestore` shows them again. An installed module with a factory module's id is used instead of it.
@@ -47,11 +47,11 @@ limiter (linked) run on both sides.
 |---|---|
 | `fxlist` | `fxlist n=<count> store=<used>/<places> max=<largest file> format=<n> abi=<n>` |
 | `fxinfo <i>` (0..n-1) | `fxinfo i= num= val= kind= flags= ver= where=factory\|installed\|hidden size= cost= id= name= author= knobs=<n> k0=<name>,<lo>,<hi>,<def>,<unit>,<taper>,<labels joined by ;> k1=...` |
-| `pool` (build 195) | `pool base=2097152 step=4096 map=<3416 characters>`: every 4 KB from 0x200000: `.` free, `e` effect, `s` shell, `n` NAM, `i` IR, `l` fitted filter, `r` kept for lists, `x` not of the pool. (Build 194: from 0x700000, effects and shells only.) `fxlist` ends in `free= big=`, `shlist` in `big=`: bytes free, the largest file that fits now |
-| `room` (build 195) | `room free= fx= shell= nam= ir=`: bytes free, and the largest effect, shell, NAM and IR slot image that fits now |
-| `slotat nam\|ir` (build 195) | `slotat nam 1=<offset>,<bytes>,<filter's offset>,<bytes> ...`: where the used slots' images are in the flash (`flashread`) |
-| `lightput <slot> <len> <crc32>` (build 195) | `ready`, then a fitted filter's bytes, then `ok lightput` or `err lightput <why>` |
-| `poolraw on`, `pooldrop slots` (build 195) | for a restore: `datawrite` may write into the pool (until a restart); every slot that isn't at older firmware's place goes |
+| `pool` (build 196) | `pool base=2097152 step=4096 map=<3416 characters>`: every 4 KB from 0x200000: `.` free, `e` effect, `s` shell, `n` NAM, `i` IR, `l` fitted filter, `r` kept for lists, `x` not of the pool. (Build 194: from 0x700000, effects and shells only.) `fxlist` ends in `free= big=`, `shlist` in `big=`: bytes free, the largest file that fits now |
+| `room` (build 196) | `room free= fx= shell= nam= ir=`: bytes free, and the largest effect, shell, NAM and IR slot image that fits now |
+| `slotat nam\|ir` (build 196) | `slotat nam 1=<offset>,<bytes>,<filter's offset>,<bytes> ...`: where the used slots' images are in the flash (`flashread`) |
+| `lightput <slot> <len> <crc32>` (build 196) | `ready`, then a fitted filter's bytes, then `ok lightput` or `err lightput <why>` |
+| `poolraw on`, `pooldrop slots` (build 196) | for a restore: `datawrite` may write into the pool (until a restart); every slot that isn't at older firmware's place goes |
 | `fxsums` (build 191) | `fxsums <n> <n> ...`: a checksum for each module, in `fxinfo`'s order, that changes when its `fxinfo` does (`i=` aside) |
 | `fxput <len> <crc32>` | `ready`, then the file's bytes (as `upload`; build 191: over Bluetooth too), then `ok fxput num= id=` or `err fxput <why>` |
 | `fxdel <num>` | `ok fxdel` (installed: erased; factory: hidden) |

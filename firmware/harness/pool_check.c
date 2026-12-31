@@ -221,7 +221,8 @@ static int run(const struct op *o)                         /* 0 done, 1 full, el
     fxreg_build(); shellstore_build(2);                    /* (nothing they hold depends on where things are; the check asks them) */
     return !e ? 0 : e == SLOT_FULL ? 1 : 2;
 }
-static int off_room, moves;
+static int off_room, moves, fulls;
+static uint64_t full_free;
 static int doit(const struct op *o)
 {
     if (!o->n && !W[o->k][o->i].n) return 0;
@@ -236,7 +237,7 @@ static int doit(const struct op *o)
     const int e = run(o);
     CHECK(e < 2, "%s %d: an error", KN[o->k], o->i);
     CHECK(!lim || e == 1, "%s: more than the limit", KN[o->k]);
-    if (e) { CHECK(o->n, "a delete found it full"); off_room += !lim && o->n <= room; return 1; }
+    if (e) { CHECK(o->n, "a delete found it full"); off_room += !lim && o->n <= room; if (!lim && pool_free() >= o->n + 64) { fulls++; full_free += pool_free(); } return 1; }
     off_room += o->n > room;
     int went = 0;                                          /* another item is somewhere else now */
     for (int i = 0; i < nw; i++) if (!was[i].stale && !(was[i].kind == pool_kind[o->k] && was[i].num == num_of(o->k, o->i))) { p = pool_get(was[i].kind, was[i].num); went |= p && p->s != was[i].s; }
@@ -344,7 +345,7 @@ int main(int ac, char **av)
             if (k % 40 == 0) { boot(); all_there(k % 400 ? "*use" : "**use", -1); }
         }
     }
-    printf("ok    %d installs, saves and deletes; %d times it was full; %d times things were moved to make room; %d times pool_room said otherwise\n", done, full, moves, off_room);
+    printf("ok    %d installs, saves and deletes; %d times it was full; %d times things were moved to make room; %d times pool_room said otherwise;\n      %d times it was full although as much was free, %u KB on average\n", done, full, moves, off_room, fulls, fulls ? (uint32_t)(full_free / (uint32_t)fulls / 1024) : 0u);
     CHECK(full > 50 && moves > 20 && off_room * 50 < done, "full %d, moved %d, pool_room wrong %d", full, moves, off_room);
 
     /* 4. power lost in the middle: in every operation of the short ones, a sample of the long ones', three ways each */
@@ -358,16 +359,16 @@ int main(int ac, char **av)
         struct op o;
         if (t == 40) {                                     /* full of small ones, then every fourth of them gone: room, but in crumbs */
             clear(0);
-            for (int i = 0; i < 9; i++) { o = (struct op){SH, i, make(SH, i, 130000)}; doit(&o); }
+            for (int i = 0; i < 9; i++) { o = (struct op){SH, i, make(SH, i, 70000)}; doit(&o); }
             for (int i = 0; i < 440; i++) { o = (struct op){FX, i, make(FX, i, 9000 + rnd(3000))}; if (doit(&o)) break; }
-            for (int k = NAM; k <= IR; k++) for (int i = 0; i < 100; i++) { o = (struct op){k, i, make(k, i, 7888)}; doit(&o); }
+            for (int k = NAM; k <= IR; k++) for (int i = 0; i < 100; i++) { o = (struct op){k, i, make(k, i, k == IR ? 16000 : 7888)}; doit(&o); }
             for (int i = 0; i < 440; i += 4) { o = (struct op){FX, i, 0}; doit(&o); }
             memset(dirty, 1, sizeof dirty);
             snapshot();
         }
         for (int q = 0; q < 300; q++) {                    /* (a third of them updates) */
             o = any(100);
-            if (t >= 40) { o = (struct op){t & 1 ? IR : FX, t & 1 ? t : 440 + t % 40, 0}; o.n = make(o.k, o.i, t & 1 ? 16472 : 20000 + rnd(12000)); }   /* (no gap is that large) */
+            if (t >= 40) { o = (struct op){t & 1 ? SH : FX, t & 1 ? t % 9 : 440 + t % 40, 0}; o.n = make(o.k, o.i, t & 1 ? 60000 + rnd(70000) : 26000 + rnd(6000)); }   /* (no gap is that large) */
             if (t % 3 || t >= 40 || (o.n && W[o.k][o.i].n)) break;
         }
         if (!o.n && !W[o.k][o.i].n) continue;
@@ -409,7 +410,7 @@ int main(int ac, char **av)
 
     /* 5. back to older firmware and forth: what it wrote over is gone, never half there */
     filling = 0;
-    int lost = 0, items = 0, back = 0, torn = 0, lights = 0;
+    int lost = 0, items = 0, back = 0, cross = 0, lights = 0;
     for (int t = 0; t < 30; t++) {
         clear(t & 1);
         for (int k = 0; k < 900; k++) { struct op o = any(t % 2 ? 100 : 30); doit(&o); }
@@ -425,14 +426,12 @@ int main(int ac, char **av)
         boot();
         const struct pool_item *p;
         for (int j = 0; (p = pool_at(j)) != 0; j++) {
+            cross += !p->bare && p->s < 0x900 && (p->s >> 3) != ((uint32_t)p->s + p->n - 1) >> 3;
             memcpy(file, fl + pool_file(p), p->size);
             const int ok = p->kind == POOL_FX || p->kind == POOL_SHELL ? crc_of(file, p->size) == rd32le(file + 12)
                          : p->kind == POOL_LIGHT ? crc32_image(file + 16, rd32le(file + 8) - 16, CRC_NO_SKIP) == rd32le(file + 12)
                          : crc32_image(file + 72, p->size - 72, CRC_NO_SKIP) == rd32le(file + 16);
-            const int by_filter = p->s < 0xF08 && (p->s < 0x2A0 || (p->s >= 0x430 && p->s < 0x4F8) || p->s >= 0xEE0) && (p->s & 3) + p->n == 4;
-            torn += !ok;
-            CHECK(ok || by_filter, "after older firmware: a %d at %x isn't whole", p->kind, p->s);
-            if (!ok && !p->stale && (p->kind == POOL_NAM || p->kind == POOL_IR)) CHECK(slot_load(p->kind == POOL_NAM ? 1 : 2, (int)p->num, tmp, sizeof tmp) < 0, "a spoilt model loads");
+            CHECK(ok, "after older firmware: a %d at %x isn't whole", p->kind, p->s);
             back++;
         }
         for (int k = 0; k < KINDS; k++)
@@ -443,12 +442,12 @@ int main(int ac, char **av)
             for (int i = 0; i < IDS[k]; i++) {
                 p = item(k, i);
                 set(k, i, p ? fl + pool_file(p) : 0, p ? p->size : 0);
-                if (p && (k == NAM || k == IR) && slot_load(k == NAM ? 1 : 2, i, tmp, sizeof tmp) < 0) { struct op d = {k, i, 0}; set(k, i, file, 1000); doit(&d); }
             }
         for (int k = 0; k < 30; k++) { struct op o = any(100); doit(&o); if (k % 10 == 9) { boot(); all_there("after older firmware", -1); } }
     }
-    printf("ok    older firmware used 30 times in between: of %d items %d were spoilt by the %d filters it wrote, and don't load; the rest is whole (%d of %d it couldn't see were written over)\n",
-           back, torn, lights, lost, items);
+    printf("ok    older firmware used 30 times in between (%d filters written): all %d items there after it are whole, %d of them across its places' edges (%d of %d it couldn't see were written over)\n",
+           lights, back, cross, lost, items);
+    CHECK(cross > 300, "few items across the edges");
     printf("%s  pool_check: %d checks, %d failed\n", fails ? "FAIL" : "ok  ", checks, fails);
     return fails != 0;
 }

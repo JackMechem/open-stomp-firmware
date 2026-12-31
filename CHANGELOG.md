@@ -87,12 +87,12 @@ come in the next beta. The earlier betas have some of them: see
 
 ### Changed
 
-- **One storage for everything you add** (build 195): NAM models, IRs, fitted filters, effects and shells share about 8 MB, and each takes only
+- **One storage for everything you add** (build 196): NAM models, IRs, fitted filters, effects and shells share about 8 MB, and each takes only
   the space it needs. With 20 models and 20 IRs there is room for more than 400 effects; before, 63 fit, and the slots you didn't use stayed
   empty. What you have stays where it is, and nothing has to be moved. When there is room but no gap is large enough, the pedal moves
-  things itself. Still 100 slots of each kind. **Make a backup before you go back to an older version**: it doesn't find what was saved since,
-  and can write over it. Presets and settings are not affected.
-- Power lost while an effect is deleted can no longer leave a damaged one behind, and a renamed model is stored whole before the old one goes. (build 195)
+  things itself. Still 100 slots of each kind. **Before you go back to an older version**, let Open Stomp Manager make a
+  backup: the older version doesn't find what was saved since and can write over it, and the Manager puts the backup back the older way. Presets and settings are not affected.
+- Power lost while an effect is deleted can no longer leave a damaged one behind, and a renamed model is stored whole before the old one goes. (build 196)
 - **Effect modules install over Bluetooth too** (build 191), so a phone can do it with Open Stomp Manager in the browser. It needed the USB
   cable before. After an install or a delete the Manager reads only the effects that changed, not the whole list again.
 - **Moving a block** past a Split leaves it where you put it, before the Split or after the rows.

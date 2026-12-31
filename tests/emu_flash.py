@@ -4027,7 +4027,7 @@ if "command" in sym and "accept_upload" in sym:
           sa1[:2] == ["slotat", "nam"] and [int(x) for x in e7[:2]] == [N7, len7] and (int(e7[2]) == L7) == fits_
           and lp == ["ok lightput", "err lightput not for this model", "err lightput not for this model", "err lightput crc", "err lightput not a filter", "err lightput size", "err lightput size"]
           and bytes(flash[at_:at_ + len(ll)]) == ll and int(sa2[3]) == len(ll) and flash[L7:L7 + 4] == b"\xff" * 4
-          and rm_.startswith("room free=") and " fx=32704 " in rm_ and " shell=131008 " in rm_ and " nam=16384 " in rm_ and rm_.endswith(" ir=32704"), f"{e7} {fits_} {lp} {sa2} {rm_}")
+          and rm_.startswith("room free=") and " fx=32704 " in rm_ and " shell=131008 " in rm_ and " nam=16384 " in rm_ and rm_.endswith(" ir=32768"), f"{e7} {fits_} {lp} {sa2} {rm_}")
     S7 = N7
     # build 163 (#98) Normalize: the Amp's level match = the file's (-18 - loudness) + its model's Normalize (by the slot
     # header's CRC, in its sector 0x00F5C000). Learn Normalize ends after 8 s of playing (the DSP's totals, written
@@ -4204,7 +4204,7 @@ if "command" in sym and "accept_upload" in sym:
         for ch in id_.encode(): h = ((h ^ ch) * 16777619) & 0xFFFFFFFF
         return 0x800000 | (h & 0x7FFFFF)
     def fxat(id_):                                         # where an installed effect's record is (build 194: any sector; 0: none)
-        return next((a_ for a_ in range(LO3, HI4, 0x1000) if flash[a_:a_ + 4] == b"FXST" and bytes(flash[a_ + 16:a_ + 40]).split(b"\0")[0] == id_.encode()), 0)
+        return next((a_ for a_ in range(0x200000, 0xF58000, 0x1000) if flash[a_:a_ + 4] == b"FXST" and bytes(flash[a_ + 16:a_ + 40]).split(b"\0")[0] == id_.encode()), 0)
     wr(sym["flash_ok"], 1)
     for a_ in range(LO3, HI3, 0x1000): flash[a_:a_ + 0x1000] = b"\xff" * 0x1000   # (the stock image's old data: as if
     call("fxreg_build")                                                             # erased... the store reads its records)
@@ -4243,9 +4243,9 @@ if "command" in sym and "accept_upload" in sym:
     st["ops"].clear()
     r_ = fxput(m2)
     num = fnv("test.chorus-two")
-    check("app (v77): fxput installs a module in the first free sector (0x701000: its record, then the file)",
-          r_ == f"ok fxput num={num} val={num} id=test.chorus-two" and bytes(flash[0x701040:0x701040 + len(m2)]) == m2
-          and flash[0x701000:0x701004] == b"FXST" and all(LO3 <= a and a + n <= HI3 for _, a, n, _w in st["ops"]), r_)
+    check("app (v77): fxput installs a module (its record, then the file)",
+          r_ == f"ok fxput num={num} val={num} id=test.chorus-two" and (at2_ := fxat("test.chorus-two")) and bytes(flash[at2_ + 64:at2_ + 64 + len(m2)]) == m2
+          and all(at2_ <= a and a + n <= at2_ + ((len(m2) + 64 + 4095) & ~4095) for _, a, n, _w in st["ops"]) and st["ops"][-1][1] == at2_, r_)
     # build 191: fxput over Bluetooth: the bytes are then read from the tunnel, not from USB
     wr(UP, 0); wr(sym["out_ble"], 1); cmd(f"fxput {len(m2)} 1"); wr(sym["out_ble"], 0)
     ble_ = (rd(UP), rd(UP + 4), rd(UP + 20), rd(UP + 28))
@@ -4275,7 +4275,7 @@ if "command" in sym and "accept_upload" in sym:
     m3 = osfx2(chorus, "test.chorus-two", "Chorus Two", ver=2)
     r_ = fxput(m3)
     check("app (v77): installing the same id again replaces it (a new place, the old one erased)",
-          r_.startswith("ok fxput") and flash[0x701000:0x701004] == b"\xff\xff\xff\xff" and (at3_ := fxat("test.chorus-two")) > 0x701000 and
+          r_.startswith("ok fxput") and flash[at2_:at2_ + 4] == b"\xff\xff\xff\xff" and (at3_ := fxat("test.chorus-two")) not in (0, at2_) and
           bytes(flash[at3_ + 64:at3_ + 64 + len(m3)]) == m3 and fxinfo(29).get("ver") == "2" and call("fxreg_count") == 30, r_)
     # the Type row, the knobs, the DSP
     tvu = sym["tv_ui"]
@@ -4354,7 +4354,7 @@ if "command" in sym and "accept_upload" in sym:
         check("app (v77): installing a factory module's id replaces it: the same type value (0) plays the installed one",
               r_.startswith("ok fxput") and "val=0 " in r_ and fxinfo(10).get("where") == "replaced" and
               inf.get("val") == "0" and inf.get("name") == "Better%20Chorus" and g_ and fo_[0] == 0 and
-              LO3 <= fo_[1] < HI3, f"{r_} {fxinfo(10).get('where')} {inf.get('val')} {fo_}")
+              fo_[1] == fxat(fid) + 64, f"{r_} {fxinfo(10).get('where')} {inf.get('val')} {fo_}")
         d_ = fxcmd(f"fxdel {fnv(fid)}")
         check("app (v77): deleting the replacement brings the factory one back", d_ == "ok fxdel" and
               fxinfo(10).get("where") == "factory" and call("fxreg_count") == 29, d_)
@@ -4428,6 +4428,8 @@ if "command" in sym and "accept_upload" in sym:
     def shinfo(i):
         return dict(t.split("=", 1) for t in fxcmd(f"shinfo {i}").split()[1:] if "=" in t)
     hw_ = rd(sym["hw_model"]); wr(sym["hw_model"], 2); model_ = 2
+    def shat(id_):                                         # where an installed shell's record is (0: none)
+        return next((a_ for a_ in range(0x200000, 0xF58000, 0x1000) if flash[a_:a_ + 4] == b"SHST" and bytes(flash[a_ + 16:a_ + 40]).split(b"\0")[0] == id_.encode()), 0)
     def again():                                           # (as after a restart)
         return call("shellstore_build", model_)
     before = bytes(flash)
@@ -4439,10 +4441,10 @@ if "command" in sym and "accept_upload" in sym:
     num_ = dict(name="Corners", type=2, lo=-4, hi=10, step=2, unit="px", key=9, labels=[]); num_["def"] = 4
     a1 = shell("test.night-drive", settings=(look, num_))
     r_ = shput(a1); n1 = fnv("test.night-drive")
-    check("app (shells): shput installs one in place 1 (0x920000: its record, then the file), inside its range only",
-          r_ == f"ok shput num={n1} id=test.night-drive" and bytes(flash[0x920040:0x920040 + len(a1)]) == a1 and flash[0x920000:0x920004] == b"SHST"
-          and st["ops"] and all(LO4 <= a and a + n <= HI4 for _, a, n, _w in st["ops"]), r_)
-    check("app (shells): the record is written last", st["ops"][-1][0] == "program" and st["ops"][-1][1] == 0x920000, str(st["ops"][-1]))
+    check("app (shells): shput installs one (its record, then the file), in the sectors it takes only",
+          r_ == f"ok shput num={n1} id=test.night-drive" and (sa_ := shat("test.night-drive")) and bytes(flash[sa_ + 64:sa_ + 64 + len(a1)]) == a1
+          and st["ops"] and all(sa_ <= a and a + n <= sa_ + ((len(a1) + 64 + 4095) & ~4095) for _, a, n, _w in st["ops"]), r_)
+    check("app (shells): the record is written last", st["ops"][-1][0] == "program" and st["ops"][-1][1] == sa_, str(st["ops"][-1]))
     i0 = shinfo(1)
     check("app (shells): shinfo: who it is, its settings and their choices",
           i0.get("num") == str(n1) and i0.get("state") == "ok" and i0.get("name") == "Night%20Drive" and i0.get("author") == "Test" and i0.get("ver") == "1"
@@ -4466,7 +4468,7 @@ if "command" in sym and "accept_upload" in sym:
     a2 = shell("test.night-drive", ver=2, code=9000, settings=(look, num_))
     start = bytes(flash); snaps = []
     def cut(i_state):
-        flash[:] = i_state
+        flash[:] = i_state; _call("pool_forget")           # (a restart: nothing is remembered)
         n_ = again()
         s_ = shinfo(1) if n_ else {}
         good = n_ == 1 and s_.get("ver") in ("1", "2")
@@ -4499,10 +4501,10 @@ if "command" in sym and "accept_upload" in sym:
           r_.startswith("ok shput") and len(res_) > 40 and all(g for g, _ in res_) and {v for _, v in res_} == {"1", "2"} and bytes(img) == after,
           f"{r_} {len(res_)} states, {sum(not g for g, _ in res_)} bad, versions {[v for _, v in res_].count('1')} / {[v for _, v in res_].count('2')}")
     flash[:] = after; again()
-    check("app (shells): the update took another place, the old one's record is erased", flash[0x922000:0x922004] == b"SHST" and
-          flash[0x920000:0x920040] == b"\xff" * 0x40 and shinfo(1).get("ver") == "2")
+    check("app (shells): the update took another place, the old one's record is erased", shat("test.night-drive") not in (0, sa_) and
+          flash[sa_:sa_ + 0x40] == b"\xff" * 0x40 and shinfo(1).get("ver") == "2")
     # both records there (power lost between the last two steps): the newer counts; deleting it doesn't bring the old one back
-    both = bytearray(after); both[0x920000:0x922000] = start[0x920000:0x922000]
+    both = bytearray(after); both[sa_:sa_ + 0x2000] = start[sa_:sa_ + 0x2000]
     flash[:] = both; n_ = again(); v_ = shinfo(1).get("ver"); d_ = fxcmd(f"shdel {n1}")
     check("app (shells): with both versions' records there, the newer one counts; shdel removes both",
           (n_, v_, d_) == (1, "2", "ok shdel") and again() == 0, f"{n_} {v_} {d_}")
@@ -4524,8 +4526,8 @@ if "command" in sym and "accept_upload" in sym:
     again()
     check("app (shells): an installed one this firmware can't run is listed as such", shinfo(1).get("state") == "newer" and shinfo(1).get("settings") == "0",
           str(shinfo(1))[:200])
-    other = bytes(flash[:LO4]) + bytes(flash[HI4:])
-    check("app (shells): nothing outside the store's range changed", other == before[:LO4] + before[HI4:])
+    diff = [i_ for i_ in range(0, 0x1000000, 0x1000) if flash[i_:i_ + 0x1000] != before[i_:i_ + 0x1000] and not LO4 <= i_ < HI4]
+    check("app (shells): nothing outside the shared storage changed", all(call("pool_has", i_, 0x1000) for i_ in diff), str([hex(i_) for i_ in diff][:8]))
     flash[:] = before; wr(sym["hw_model"], hw_); again()
 
     # v74: the interrupt code (the audio processor with every block on, the input tick, the overload guard) reads
