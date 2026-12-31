@@ -81,10 +81,12 @@ doesn't fit, look for data that can move to the resource area, or code that can 
 | `0x60000000..0x60040000` | SORAN's boot program, its update loader (`0x60020000`) and the unit config: never written | |
 | `0x60040000..0x60100000` | The app, its second copy and the resource area: written only by an update | `tools/mkupdate.py` |
 | `0x60180000..0x60190000` | The update loader's staged copy: never written | |
-| `0x60200000..0x60690000` | NAM and IR slots 11 to 100, presets 21 to 100 | `drivers/slots.h`, `drivers/presets.h` |
-| `0x60700000..0x60A80000` | Installed effect modules and shells, in one pool of 4 KB sectors (build 194; before: 63 places of 32 KB, then 11 of 128 KB) | `drivers/pool.h`, `drivers/fxstore.h`, `drivers/shellstore.h` |
+| `0x60200000..0x603E0000`, `0x60430000..0x60688000` | Shared storage (build 195): NAM models, IRs, fitted filters, effects and shells, in 4 KB sectors (older firmware: NAM and IR slots 11 to 100) | `drivers/pool.h` |
+| `0x603E0000..0x60430000` | Presets 21 to 100 | `drivers/presets.h` |
+| `0x60700000..0x60A80000` | Shared storage too (older firmware: 63 places of 32 KB for effects, then 11 of 128 KB for shells); its first sector: the hidden list | `drivers/pool.h`, `drivers/fxstore.h`, `drivers/shellstore.h` |
 | `0x60900000..0x60920000` | ... in it: the shell chosen and the shells' settings | `drivers/shellval.h` |
-| `0x60EE0000..0x61000000` | NAM and IR slots 1 to 10, the last-used log, settings (two images: `0x60F59000`, then `0x60F5B000` for what doesn't fit), the crash log (`0x60F5A000`: up to 16 records of 256 bytes), each NAM model's Normalize (`0x60F5C000`, build 163), presets 1 to 20 | `drivers/slots.h`, `drivers/presets.h`, `apps/v7-ui/levels.h` |
+| `0x60EE0000..0x60F58000` | Shared storage (older firmware: NAM and IR slots 1 to 10) | `drivers/pool.h` |
+| `0x60F58000..0x61000000` | The last-used log, settings (two images: `0x60F59000`, then `0x60F5B000` for what doesn't fit), the crash log (`0x60F5A000`: up to 16 records of 256 bytes), each NAM model's Normalize (`0x60F5C000`, build 163), presets 1 to 20 | `drivers/slots.h`, `drivers/presets.h`, `apps/v7-ui/levels.h` |
 
 `drivers/flash.h` lists the only ranges the firmware may erase or program. Presets and settings are stored as
 key / value pairs by name, so presets keep working when the firmware adds or drops a parameter. One image holds

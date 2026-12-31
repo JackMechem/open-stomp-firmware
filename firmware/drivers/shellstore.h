@@ -1,10 +1,8 @@
 /* Installed shells (.osshell, sdk/shell/osshell_abi.h): the store in flash and the list of what is in it. Like the effect
  * modules' (fxstore.h); nothing here runs one (shell.h does).
  *
- * In flash: the pool (pool.h), shared with the effects since build 194, in its part from SHELLSTORE_BASE. The first 128 KB there
- * are the one chosen and their settings' values (shellval.h). Each shell: a 64-byte record, then the file. Installing writes the
- * file, then the record (with its own CRC: the commit), then erases the old version's record. Power lost at any point leaves the old one or the new one,
- * never half of one; both records there (between the last two steps): the newer counts (seq), the other goes at the next install or delete.
+ * In flash: the shared storage (pool.h), in its part from SHELLSTORE_BASE. The first 128 KB there are the one chosen and their
+ * settings' values (shellval.h).
  *
  * Everything here is the main loop's. */
 #pragma once
@@ -23,10 +21,9 @@
 enum { SHS_OK, SHS_OLDER, SHS_NEWER, SHS_MODEL };          /* can it run here: made for older / newer firmware, another model */
 
 struct shellinfo {                                         /* an installed shell */
-    uint32_t num, size, crc, seq;                          /* num: osfx_number(id) */
+    uint32_t num, size, crc;                               /* num: osfx_number(id) */
     uint32_t screens, models;                              /* the header's */
     uint16_t version, abi;
-    uint16_t place;                                        /* its sector in the pool */
     uint8_t state, nsettings, nlabels;                     /* state: SHS_* */
     char id[25], name[25], author[17];
 };

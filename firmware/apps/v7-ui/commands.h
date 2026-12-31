@@ -48,30 +48,80 @@ UI_COLD static const char *shs_why(int e)
 #ifdef SHELL_COMMANDS
 UI_COLD static char *put_int(char *o, int v) { if (v < 0) *o++ = '-'; return fmt_u(o, (uint32_t)(v < 0 ? -v : v)); }
 #endif
-/* build 194: the bytes free for effects (or shells), and the largest file that fits now */
-__attribute__((noinline)) static char *pool_usb(char *o, int kind)
+#define ROOM() (o = out_room(buf, o))
+/* build 194: the bytes free, and the largest file that fits now */
+static uint32_t fits(int kind)
 {
-    static const char ITCM_RO f[] = " free=", ITCM_RO b[] = " big=";
-    uint32_t all, big;
-    pool_map();
-    big = pool_room(kind, &all);
-    if (kind == POOL_FX) { if (big > FXSTORE_FILE_MAX) big = FXSTORE_FILE_MAX; o = fmt_u(put(o, f), all); }
-    return fmt_u(put(o, b), big);
+    const uint32_t n = pool_room(kind);
+    return kind == POOL_FX && n > FXSTORE_FILE_MAX ? FXSTORE_FILE_MAX : n;
+}
+UI_COLD static char *pool_usb(char *o, int kind)
+{
+    if (kind == POOL_FX) o = fmt_u(put(o, " free="), pool_free());
+    return fmt_u(put(o, " big="), fits(kind));
+}
+/* build 195: the shared storage (drivers/pool.h) for the Manager: room | pool | slotat nam|ir | poolraw on | pooldrop slots; o: 0: none of them.
+ * lightput <slot> <len> <crc32>: a slot's fitted filter, sent as a file */
+static uint8_t pool_raw;                                   /* `datawrite` may write into it (a restore, which ends with a restart) */
+UI_COLD static char *pool_cmds(char *buf, const char *c)
+{
+    char *o = buf;
+    const char *r;
+    if (word(c, "room")) {
+        static const char *const n[4] = {" fx=", " shell=", " nam=", " ir="};
+        static const uint8_t k[4] = {POOL_FX, POOL_SHELL, POOL_NAM, POOL_IR};
+        o = fmt_u(put(o, "room free="), pool_free());
+        for (int i = 0; i < 4; i++) {
+            uint32_t v = fits(k[i]), most = i == 2 ? slot_capacity(SLOT_KIND_NAM) : i == 3 ? slot_capacity(SLOT_KIND_IR) : ~0u;
+            o = fmt_u(put(o, n[i]), v > most ? most : v);
+        }
+        return o;
+    }
+    if (word(c, "pool")) {                                 /* what every 4 KB holds */
+        const uint8_t *m = pool_map();
+        o = put(o, "pool base=2097152 step=4096 map=");
+        for (uint32_t i = 0; i < POOL_HI - POOL_LO; i++) { *o = 0; ROOM(); *o++ = ".esnilrx"[m[i]]; }
+        return o;
+    }
+    if ((r = word(c, "slotat"))) {
+        while (*r == ' ') r++;
+        const int ir = word(r, "ir") != 0;
+        o = put(o, ir ? "slotat ir" : "slotat nam");
+        for (uint32_t i = 0; i < SLOT_COUNT; i++) {
+            const struct pool_item *p = pool_get(ir ? POOL_IR : POOL_NAM, i), *l = ir ? 0 : pool_get(POOL_LIGHT, i);
+            uint32_t of = 0;
+            if (!p) continue;
+            if (l && (flash_read(pool_file(l) + 16u, &of, 4) || of != pk_nam.slot[i].payload_crc)) l = 0;   /* (another model's) */
+            const uint32_t v[4] = {pool_file(p), p->size, l ? pool_file(l) : 0, l ? l->size : 0};
+            ROOM();
+            *o++ = ' '; o = fmt_u(o, i + 1u);
+            for (int k = 0; k < 4; k++) { *o++ = k ? ',' : '='; o = fmt_u(o, v[k]); }
+        }
+        return o;
+    }
+    if ((r = word(c, "poolraw"))) { pool_raw = 1; return put(o, "ok poolraw"); }
+    if ((r = word(c, "pooldrop"))) return put(o, !flash_ok || pool_del_slots() ? "err pooldrop flash" : "ok pooldrop");
+    if ((r = word(c, "lightput"))) {
+        uint32_t v[3] = {0, 0, 0};
+        for (int i = 0; i < 3; i++) { while (*r == ' ') r++; if (!(*r >= '0' && *r <= '9')) return put(o, "err lightput <slot> <len> <crc32>"); r = parse_u(r, &v[i]); }
+        if (!flash_ok || !v[0] || v[0] > SLOT_COUNT || v[1] < 32u || v[1] > LIGHT_MAX) return put(o, "err lightput size");
+        up.active = 1; up.ble = out_ble; up.len = v[1]; up.got = 0; up.crc = v[2]; up.last_ms = 0; up.dw = 0; up.fx = 3; up.lw = 0; up.keep = (int)v[0] - 1;
+        return put(o, "ready");
+    }
+    return 0;
 }
 
 /* shwhy (build 192): how the last shell that ended did, and the bus errors let pass (modfx_lost). shwhy <n>: how many may.
  * In the ITCM with its strings: the resource area is full */
 __attribute__((noinline)) static char *more_usb(char *o, const char *c)
 {
-    static const char ITCM_RO wd[] = "doom", ITCM_RO wy[] = "shwhy", ITCM_RO wp[] = "pool", ITCM_RO pt[] = "pool base=7340032 step=4096 map=", ITCM_RO pc[] = ".esr";
+    static const char ITCM_RO wd[] = "doom", ITCM_RO wy[] = "shwhy";
     const char *r = word(c, wd);
     if (r) { while (*r == ' ') r++; return doom_usb(o, r); }
-    if (word(c, wp)) {                                     /* build 194: what every 4 KB of the effects' and shells' storage holds */
-        const uint8_t *m = pool_map();
-        o = put(o, pt);
-        for (uint32_t i = 0; i < POOL_N; i++) *o++ = pc[m[i]];
-        return o;
-    }
+#ifndef SH_NEW_ID                                          /* (the browser demo has no shells) */
+    (void)wy; (void)o;
+    return 0;
+#else
     if (!(r = word(c, wy))) return 0;
     static const char ITCM_RO k[15][8] = {"shwhy ", "num=", " n=", " why=", " kind=", " pc=", " cfsr=", " addr=", " bus=", " semc=", " ticks=", " all=", " lost=", "/", " lbus="};
     while (*r == ' ') r++;
@@ -82,6 +132,7 @@ __attribute__((noinline)) static char *more_usb(char *o, const char *c)
     for (int i = 0; i < 14; i++) { o = put(o, k[i + 1]); o = (i >= 4 && i <= 8) || i == 13 ? fmt_hex(o, v[i]) : fmt_u(o, v[i]); }
     for (int i = 0; i < 4; i++) { *o++ = i ? ',' : ' '; o = fmt_hex(o, modfx_lost.pc[i]); }
     return o;
+#endif
 }
 
 UI_COLD static void command(const char *c)
@@ -89,7 +140,6 @@ UI_COLD static void command(const char *c)
     char buf[CMD_BUF], *o = buf;                          /* (long replies go out in pieces: ROOM) */
     /* v71b: a long line is sent in pieces, one line still: "help" (3074 bytes) ran past buf, and "settings" (2.4 KB,
      * and 16 more for each "(not saved yet)") did after a restore: over the stack. USB and Bluetooth join the pieces. */
-#define ROOM() (o = out_room(buf, o))
     const char *r;
     float v;
     for (unsigned i = 0; i < NKEYS; i++)
@@ -343,7 +393,7 @@ UI_COLD static void command(const char *c)
         o = put(o, "ok loopload "); o = fmt_u(o, loop_load_len);
         goto done;
     }
-    if ((r = more_usb(o, c))) { o = (char *)r; goto done; }   /* (doom, shwhy) */
+    if ((r = pool_cmds(buf, c)) || (r = more_usb(o, c))) { o = (char *)r; goto done; }   /* (doom, shwhy) */
     if ((r = word(c, "loopwrite"))) {                     /* build 140: loopwrite <sample> <bytes> <crc32>, then the bytes */
         float fo = -1, fl = 0;
         uint32_t crc = 0;
@@ -374,7 +424,7 @@ UI_COLD static void command(const char *c)
         while (*q == ' ') q++;
         int keep = !dw && word(q, "keep") != 0;            /* build 139: upload .. keep: the Amp / Cab keep their pick */
         uint32_t len = (uint32_t)fl, a = (uint32_t)fo;
-        if (dw ? (out_ble || !flash_ok || (a | len) & 0xFFFu || !len || len > 0x4000u || !flash_writable(a, len))
+        if (dw ? (out_ble || !flash_ok || (a | len) & 0xFFFu || !len || len > 0x4000u || !flash_writable(a, len) || (pool_has(a, len) && !pool_raw))
                : (len < SLOT_HDR || len > UPLOAD_MAX)) { o = put(o, dw ? "err datawrite range" : "err upload size"); goto done; }
         up.active = 1; up.ble = out_ble; up.len = len; up.got = 0; up.crc = crc; up.last_ms = 0; up.dw = dw ? a + 1 : 0; up.fx = 0; up.lw = 0;
         up.keep = keep;
@@ -701,7 +751,6 @@ UI_COLD static void command(const char *c)
     /* build 139: slotname N [ir] <name>: a NAM / IR slot renamed in place (its first 4 KB sector only: the model and a
      * NAM slot's fitted filter stay, nothing reloads) */
     if ((r = word(c, "slotname"))) {
-        static uint8_t sec[0x1000] __attribute__((section(".tuner.io")));
         float fn = 0;
         if (!parse_float(r, &fn) || fn < 1 || fn > SLOT_COUNT) { o = put(o, "err slotname 1..100 [ir] name"); goto done; }
         const char *q = r;
@@ -714,8 +763,9 @@ UI_COLD static void command(const char *c)
         if (!*q) { o = put(o, "err slotname 1..100 [ir] name"); goto done; }
         if (!flash_ok) { o = put(o, "err flash not ready"); goto done; }
         audio_dsp_pause(0);
-        int i = (int)fn - 1, e = slot_rename(pk->kind, i, q, sec);
+        int i = (int)fn - 1, e = slot_rename(pk->kind, i, q);
         scan_slots(pk);
+        if (e == SLOT_FULL) { o = put(o, "err slotname full"); goto done; }
         if (e) { o = put(o, "err slotname "); o = put(o, e < 0 ? "-" : ""); o = fmt_u(o, (uint32_t)(e < 0 ? -e : e)); goto done; }
         o = put(o, "ok renamed "); o = put(o, pk->kind == SLOT_KIND_IR ? "ir " : "");
         o = put(o, slot_label(pk, i));
@@ -736,6 +786,7 @@ UI_COLD static void command(const char *c)
         int e = del ? slot_delete(pk->kind, i) : slot_save(pk->kind, i, pk->usb_image, pk->usb_len + SLOT_HDR);
         scan_slots(pk);
         pk->slot_gen++;
+        if (e == SLOT_FULL) { o = put(o, "err save full"); goto done; }
         if (e) { o = put(o, del ? "err delete " : "err save "); o = put(o, e < 0 ? "-" : ""); o = fmt_u(o, (uint32_t)(e < 0 ? -e : e)); goto done; }
         o = put(o, del ? "ok deleted " : "ok saved "); o = put(o, pk->kind == SLOT_KIND_IR ? "ir " : "");
         o = put(o, slot_label(pk, i));

@@ -433,7 +433,7 @@ costs no code space.
 [effect modules](../guide/effect-modules.md) and [the SDK](../../firmware/sdk/README.md).
 
 - **Every effect is a module.** Factory effects are modules packed into the resource area; installed ones are `.osfx`
-  files in flash (a pool they share with the shells: `drivers/pool.h`). One registry (`fxreg_*`) lists both. An installed module with a factory
+  files in flash (in the storage they share with models, IRs and shells: `drivers/pool.h`). One registry (`fxreg_*`) lists both. An installed module with a factory
   module's id replaces it. **Why:** one code path for built-in and user effects, so user effects get the same
   treatment, and every pedal exercises the loader with the built-ins.
 - **Install is two writes.** The file is written first, then its 64-byte record. The record is the commit. **Why:** a

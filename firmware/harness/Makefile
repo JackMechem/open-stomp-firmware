@@ -12,7 +12,7 @@ all: build/harness build/mathtest build/ui_preview build/nam_run build/ir_check 
 build/looper_check: looper_check.c ../dsp/looper.c ../dsp/looper.h
 	@mkdir -p build
 	$(CC) -O2 -g -Wall -Wextra -Werror -I../dsp looper_check.c ../dsp/looper.c -lm -o $@
-build/pool_check: pool_check.c $(addprefix ../drivers/,pool.c fxstore.c shellstore.c shell_file.c pool.h fxstore.h shellstore.h flash.h)
+build/pool_check: pool_check.c $(addprefix ../drivers/,pool.c slots.c fxstore.c shellstore.c shell_file.c pool.h slots.h fxstore.h shellstore.h flash.h)
 	@mkdir -p build
 	$(CC) -O2 -g -Wall -Wextra -Werror -DOS_SIM -DFXMODS_NO_COLD -I../include -I../drivers $(filter %.c,$^) -o $@
 build/drums_check: drums_check.c ../dsp/drums.c ../dsp/drums.h

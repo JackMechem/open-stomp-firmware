@@ -1,28 +1,45 @@
-/* The storage the installed effects (fxstore.h) and shells (shellstore.h) share, build 194: flash 0x00700000 .. 0x00A80000 in sectors
- * of 4 KB. (Before: 63 places of 32 KB for effects, 11 of 128 KB for shells, each with one item however small.)
+/* The storage that NAM models, IRs, fitted filters, installed effects and shells share (build 195; effects and shells from 194), in
+ * sectors of 4 KB. analysis/storage-pool.md
  *
- * An item is what it was: a 64-byte record, then the file, from the start of a sector. It takes the sectors it needs. There is no
- * table: the records are the table, so an item is there once its record is written (last), and gone once that is erased; and
- * those installed by older firmware are items as they are, at the starts of the old places.
+ * An item: a 64-byte record, then the file, from the start of a sector, as many sectors as it needs. There is no table: the records are
+ * the table. An item is there once its record is written (last), and gone once that is spoilt. One is known by its kind and number:
+ * a slot, or an effect's or a shell's own number (osfx_number).
  *
- * An effect never crosses a multiple of 32 KB, a shell never one of 128 KB (both are at most that big): so an older firmware, which
- * writes from the start of an old place, erases the record of every item it writes over, and none is ever left with a part of
- * another in it. Shells stay in their old part; effects go there only when nothing else fits, from its end down.
+ * What older firmware stored is an item where it is: its effects and shells have the same record; its NAM and IR slots have none, but
+ * a slot's place says its number (seq 0), and a fitted filter is in the last sector of a NAM slot's place.
  *
- * Reserved: sector 0 (the hidden list) and the shell part's first 128 KB (shellval.h). */
+ * Boxes: an item never crosses the edge of an old place (16 KB where NAM slots were, 128 KB for shells, else 32 KB). Older firmware
+ * writes from the start of a place, so it spoils the record of every item it writes over: none is ever left with a part of another
+ * in it. (One exception: a fitted filter that older firmware writes into the last sector of a place. The CRC finds that.)
+ *
+ * Each kind goes to its own part first (the smallest gap that holds it), then to the others', last to the shells' part from its end down.
+ * When no gap is large enough but there is room, items move out of one box (each is copied, then dropped). */
 #pragma once
 #include <stdint.h>
 
-#define POOL_BASE   0x00700000u
-#define POOL_N      896u                                   /* sectors */
-#define POOL_SHELLS 512u                                   /* the shells' part, from this sector */
-enum { POOL_FREE, POOL_FX, POOL_SHELL, POOL_KEPT };
+enum { POOL_FREE, POOL_FX, POOL_SHELL, POOL_NAM, POOL_IR, POOL_LIGHT, POOL_KEPT, POOL_NOT };   /* KEPT: lists, settings; NOT: not of the pool */
+#define POOL_LO    0x200u                                  /* the sectors a map has: flash 0x00200000 .. 0x00F58000 */
+#define POOL_HI    0xF58u
+#define POOL_ITEMS 900
 
-static inline uint32_t pool_off(uint32_t s) { return POOL_BASE + 4096u * s; }
-static inline uint32_t pool_sectors(uint32_t file) { return (file + 64u + 4095u) >> 12; }
-int pool_next(uint32_t *s, uint32_t *n);                   /* the first item from sector *s on: *s its sector, *n how many it has; what
-                                                              it is (POOL_FX, POOL_SHELL), POOL_FREE: no more. Go on from *s + *n */
-const uint8_t *pool_map(void);                             /* POOL_N of POOL_*, read afresh */
-uint32_t pool_find(int kind, uint32_t n);                  /* n sectors for an item, by the last pool_map: the first one, 0: no room */
-int pool_drop(uint32_t s);                                  /* the item at sector s goes: 0 done (s 0: nothing to do) */
-uint32_t pool_room(int kind, uint32_t *all);               /* the largest file that fits now (0: none), and the bytes free in all */
+struct pool_item {
+    uint32_t num, seq, size;                               /* size: the file's bytes. seq: counts what is stored; 0: older firmware's */
+    uint16_t s;                                            /* its first sector (flash offset / 4096) */
+    uint8_t n, kind;                                       /* how many sectors */
+    uint8_t bare, stale;                                   /* without a record (older firmware's slot); an older version of another item */
+};
+enum { POOL_OK, POOL_FULL, POOL_FLASH };
+
+void pool_scan(void);                                      /* read all of it afresh (after a change by itself) */
+void pool_forget(void);                                    /* the flash was written behind its back: read again at the next use */
+const struct pool_item *pool_at(int i);                    /* the i-th in the order of their places (stale ones left out by pool_get); 0: no more */
+const struct pool_item *pool_get(int kind, uint32_t num);  /* 0: there is none */
+uint32_t pool_file(const struct pool_item *p);             /* where its file is in the flash */
+/* Store it (id: at most 24 characters, or 0): written whole, then the version before it goes. POOL_* */
+int pool_put(int kind, uint32_t num, const char *id, const uint8_t *file, uint32_t len, uint32_t crc);
+int pool_del(int kind, uint32_t num);                      /* POOL_OK also when it isn't there */
+int pool_del_slots(void);                                  /* every NAM, IR and filter that isn't at older firmware's place */
+const uint8_t *pool_map(void);                             /* POOL_* of sector POOL_LO + i */
+uint32_t pool_room(int kind);                              /* the largest file that fits now (items moved, if that helps) */
+uint32_t pool_free(void);                                  /* bytes */
+int pool_has(uint32_t off, uint32_t len);                  /* 1: a part of that is the pool's */

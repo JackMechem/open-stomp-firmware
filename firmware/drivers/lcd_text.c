@@ -48,6 +48,9 @@ int res_ok(void)
 
 static const struct lcd_glyph *glyph(const struct lcd_font *f, char c)
 {
+#ifdef OPENSTOMP_CUSTOM_HOME
+    if (!font_ready) font_load();                          /* (the glyphs are packed with their pixels) */
+#endif
     if (c < 0x20 || c > 0x7E) c = '?';
     return &f->g[c - 0x20];
 }
@@ -244,8 +247,16 @@ FONT_COLD static void make_tiny(void)
     made_at = made_px + ((k + 1) >> 1);
     font_sets[0][FONT_TINY] = (struct lcd_font){t, made_px, s->height / 2, s->base / 2, 1};
 }
+/* where each glyph's pixels start, two a byte: after those before it (tools/fontpack.py) */
+static void font_offs(void)
+{
+    struct lcd_glyph *g = (struct lcd_glyph *)(void *)font_ram;
+    for (int f = 0; f < FONT_TINY; f++)
+        for (uint32_t i = 0, at = 0; i < 95u; i++, g++) { g->off = (uint16_t)at; at += ((uint32_t)g->w * g->h + 1u) / 2u; }
+}
 static void font_make(void)
 {
+    font_offs();
     for (int f = 0; f < FONT_TINY; f++) font_sets[0][f] = font_sets[1][f] = font_smooth[f];   /* (font_note: only smooth) */
     make_tiny();
     for (int f = FONT_HUGE; f < FONTS; f++) make_pixel(f);

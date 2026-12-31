@@ -1,9 +1,7 @@
 /* v77: installed effect modules, and the list of every module the pedal knows (analysis/modules-install.md).
  *
- * The store, in flash: the pool (pool.h), shared with the shells since build 194. Its first sector holds the hidden list (the
- * ids of factory modules the owner deleted); each module: a struct fxstore_rec (64 bytes), then the .osfx file. Installing
- * writes the file, then its record (the commit), then erases an older version's; deleting erases the record's sector. Both
- * records there (power lost between the last two steps): the newer counts (seq), the other goes at the next install.
+ * The store, in flash: the shared storage (pool.h). The hidden list (the ids of factory modules the owner deleted) is in the
+ * sector at FXSTORE_BASE.
  *
  * The registry (fxreg_*): the factory modules (the firmware's pack, drivers/fxmods.c) and the installed ones, with
  * what a block's type value holds for each (val): a factory module its old index (0..9 OD/FX, ...), an installed one
@@ -15,7 +13,7 @@
 
 #define FXSTORE_BASE     0x00700000u
 #define FXSTORE_FILE_MAX (0x8000u - 64u)
-#define FXSTORE_MOST     256                               /* installed at once, room or not */
+#define FXSTORE_MOST     448                               /* installed at once, room or not */
 #define FXREG_MAX        (64 + FXSTORE_MOST)
 #define FXREG_LABELS     32                                /* list labels kept per module (the rest show "?") */
 
@@ -27,9 +25,8 @@ struct fxreg {
     uint8_t kind;                                          /* the block kind: 1 OD/FX, 5 Mod, 6 Delay, 7 Reverb */
     uint8_t where;                                         /* FXR_* */
     uint8_t nknobs, nlabels;
-    uint16_t at;                                           /* installed: its sector in the pool; factory: its pack entry */
+    uint16_t at;                                           /* factory: its pack entry */
     uint16_t version;
-    uint32_t seq;                                          /* installed: counts installs (0: by firmware before build 194) */
     uint32_t flags, size, cost;
     char id[OSFX_ID_LEN + 1], name[25], author[17];
     struct osfx_knob knob[OSFX_MAX_KNOBS];

@@ -178,6 +178,21 @@ class Link:
                         for k, v in (t.split("=", 1) for t in r[-1].split()[1:] if "=" in t)} if r else {})
         return out
 
+    def light(self, slot, data):
+        """a fitted filter for NAM slot 1..100: build 195 stores it itself (lightput); before, into the slot's last 4 KB"""
+        import zlib
+        r = self.command(f"lightput {slot} {len(data)} {zlib.crc32(data) & 0xFFFFFFFF}", ("ready", "err", "? lightput"), 2)
+        if r and r[-1].startswith("?"):
+            return self.datawrite(nam_slot_offset(slot - 1) + LIGHT_OFF, data + b"\xff" * (LIGHT_MAX - len(data)))
+        if not r or not r[-1].startswith("ready"):
+            raise RuntimeError(r[-1] if r else "no reply to lightput")
+        for i in range(0, len(data), 512):
+            os.write(self.fd, data[i:i + 512])
+        r = self.read(8, ("ok lightput", "err"))
+        if not r or not r[-1].startswith("ok"):
+            raise RuntimeError(r[-1] if r else "no reply after the filter")
+        return r[-1]
+
     def shell_install(self, data):
         import zlib
         r = self.command(f"shput {len(data)} {zlib.crc32(data) & 0xFFFFFFFF}", ("ready", "err"), 2)
@@ -223,7 +238,14 @@ class Link:
     def nam_slot(self, slot):
         """NAM slot SLOT's (1-based) model payload as the pedal holds it, checked; None when empty."""
         import struct, zlib
-        off = nam_slot_offset(slot - 1)
+        r = self.command("slotat nam", ("slotat", "err", "? slotat"), 3)
+        if r and r[-1].startswith("slotat"):                   # (build 195: a slot can be anywhere)
+            at = dict(t.split("=", 1) for t in r[-1].split()[2:] if "=" in t).get(str(slot))
+            if at is None:
+                return None
+            off = int(at.split(",")[0])
+        else:
+            off = nam_slot_offset(slot - 1)
         h = self.flashread(off, 72)
         if h[:4] != b"OSSB" or struct.unpack_from("<I", h, 8)[0] != 1:
             return None
@@ -523,7 +545,7 @@ def main():
             if data[16:20] != (zlib.crc32(model) & 0xFFFFFFFF).to_bytes(4, "little"):
                 sys.exit(f"{sys.argv[3]} was made for another model than the one in slot {slot} "
                          f"(make it from the slot: tools/namlight.py --slot {slot} OUT.oslt)")
-            print(link.datawrite(nam_slot_offset(slot - 1) + LIGHT_OFF, data + b"\xff" * (LIGHT_MAX - len(data))))
+            print(link.light(slot, data))
         except RuntimeError as e:
             sys.exit(str(e))
         return
