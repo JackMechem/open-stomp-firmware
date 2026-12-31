@@ -4169,7 +4169,7 @@ if "command" in sym and "accept_upload" in sym:
     for a_ in range(LO3, HI3, 0x1000): flash[a_:a_ + 0x1000] = b"\xff" * 0x1000   # (the stock image's old data: as if
     call("fxreg_build")                                                             # erased... the store reads its records)
     n0 = call("fxreg_count")
-    l0 = fxcmd("fxlist")
+    l0 = fxcmd("fxlist"); s0_ = fxcmd("fxsums").split()
     check("app (v77): fxlist: the factory modules, an empty store", n0 == 29 and l0.startswith("fxlist n=29 store=0/63 "), l0)
     raw_ = open(os.path.join(os.path.dirname(os.path.abspath(sys.argv[1])), "fxpack.bin"), "rb").read()
     check("app (v77): the compressed factory pack unpacks (into SDRAM) to the pack, byte for byte",
@@ -4206,7 +4206,17 @@ if "command" in sym and "accept_upload" in sym:
     check("app (v77): fxput installs a module in the first place (0x708000: its record, then the file)",
           r_ == f"ok fxput num={num} val={num} id=test.chorus-two" and bytes(flash[0x708040:0x708040 + len(m2)]) == m2
           and flash[0x708000:0x708004] == b"FXST" and all(LO3 <= a and a + n <= HI3 for _, a, n, _w in st["ops"]), r_)
+    # build 191: fxput over Bluetooth: the bytes are then read from the tunnel, not from USB
+    wr(UP, 0); wr(sym["out_ble"], 1); cmd(f"fxput {len(m2)} 1"); wr(sym["out_ble"], 0)
+    ble_ = (rd(UP), rd(UP + 4), rd(UP + 20), rd(UP + 28))
+    wr(UP, 0); fxcmd(f"fxput {len(m2)} 1")
+    check("app (build 191): fxput takes a module over Bluetooth, and over USB as before",
+          ble_ == (1, len(m2), 1, 1) and (rd(UP), rd(UP + 20), rd(UP + 28)) == (1, 0, 1), str(ble_))
+    wr(UP, 0); wr(UP + 28, 0)
     l1 = fxcmd("fxlist"); i29 = fxinfo(29)
+    s1_ = fxcmd("fxsums").split()
+    check("app (build 191): fxsums: one checksum for each module, only the installed one's new",
+          s0_[0] == s1_[0] == "fxsums" and len(s0_) == 30 and len(s1_) == 31 and s1_[:30] == s0_ and len(set(s1_)) == 31, f"{s0_[:4]} {s1_[-2:]}")
     sum_ = lambda l_: dict(kv.split("=", 1) for kv in l_.split()[1:] if "=" in kv).get("sum")
     check("app (build 131): fxlist's sum= changes when the list does, and stays the same while it doesn't",
           sum_(l0) and sum_(l1) and sum_(l0) != sum_(l1) and sum_(fxcmd("fxlist")) == sum_(l1), f"{l0} | {l1}")

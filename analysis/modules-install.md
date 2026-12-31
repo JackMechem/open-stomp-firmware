@@ -47,7 +47,8 @@ limiter (linked) run on both sides.
 |---|---|
 | `fxlist` | `fxlist n=<count> store=<used>/<places> max=<largest file> format=<n> abi=<n>` |
 | `fxinfo <i>` (0..n-1) | `fxinfo i= num= val= kind= flags= ver= where=factory\|installed\|hidden size= cost= id= name= author= knobs=<n> k0=<name>,<lo>,<hi>,<def>,<unit>,<taper>,<labels joined by ;> k1=...` |
-| `fxput <len> <crc32>` | `ready`, then the file's bytes (as `upload`), then `ok fxput num= id=` or `err fxput <why>` |
+| `fxsums` (build 191) | `fxsums <n> <n> ...`: a checksum for each module, in `fxinfo`'s order, that changes when its `fxinfo` does (`i=` aside) |
+| `fxput <len> <crc32>` | `ready`, then the file's bytes (as `upload`; build 191: over Bluetooth too), then `ok fxput num= id=` or `err fxput <why>` |
 | `fxdel <num>` | `ok fxdel` (installed: erased; factory: hidden) |
 | `fxrestore [<num>]` | `ok fxrestore` (that hidden factory module shown again; no number: every one) |
 
