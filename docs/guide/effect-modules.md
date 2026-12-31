@@ -14,7 +14,7 @@ You install and delete effects with [Open Stomp Manager](https://open-stomp.dev/
 version and id, mono or stereo, its size and about how much of the processor it takes. It shows only when the pedal's
 firmware has modules.
 
-1. Connect the pedal with the USB cable (installing doesn't work over Bluetooth).
+1. Connect the pedal with the USB cable, or over Bluetooth with firmware build 191 or newer (**Settings > Info and Reset > Info** shows the build).
 2. Press **Install Module…** and pick the `.osfx` file.
 3. The Manager shows what the file is (name, block, id, author, version, knobs) and what installing it does. Press
    **Install**.

@@ -6,28 +6,31 @@
 /* build 131 (#70): a checksum (FNV-1a) of what fxinfo tells about every module, for fxlist's sum= */
 static uint32_t fx_h(uint32_t h, uint32_t v) { for (int i = 0; i < 4; i++) { h ^= v >> (8 * i) & 255u; h *= 16777619u; } return h; }
 static uint32_t fx_hs(uint32_t h, const char *t) { for (; t && *t; t++) { h ^= (uint8_t)*t; h *= 16777619u; } return fx_h(h, 0); }
+UI_COLD static uint32_t fx_sum1(uint32_t h, const struct fxreg *g)   /* ... h, and one module */
+{
+    h = fx_h(h, g->num); h = fx_h(h, (uint32_t)g->val); h = fx_h(h, g->kind); h = fx_h(h, g->where);
+    h = fx_h(h, g->flags); h = fx_h(h, g->version); h = fx_h(h, g->size); h = fx_h(h, g->cost);
+    h = fx_hs(h, g->id); h = fx_hs(h, g->name); h = fx_hs(h, g->author); h = fx_h(h, g->nknobs);
+    for (int k = 0; k < g->nknobs; k++) {
+        const struct osfx_knob *kn = &g->knob[k];
+        union { float f; uint32_t u; } lo = {kn->lo}, hi = {kn->hi}, df = {kn->def};
+        char nm[17];
+        int c = 0;
+        for (; c < 16 && kn->name[c]; c++) nm[c] = kn->name[c];
+        nm[c] = 0;
+        h = fx_hs(h, nm); h = fx_h(h, lo.u); h = fx_h(h, hi.u); h = fx_h(h, df.u);
+        h = fx_h(h, kn->unit); h = fx_h(h, kn->taper); h = fx_h(h, kn->nlabels);
+        for (int j = 0; j < kn->nlabels; j++) h = fx_hs(h, fxreg_knob_label(g, k, j));
+    }
+    return h;
+}
 UI_COLD static uint32_t fx_sum(void)
 {
-    uint32_t h = 2166136261u;
     int n = fxreg_count();
-    h = fx_h(h, (uint32_t)n);
+    uint32_t h = fx_h(2166136261u, (uint32_t)n);
     for (int i = 0; i < n; i++) {
         const struct fxreg *g = fxreg_at(i);
-        if (!g) continue;
-        h = fx_h(h, g->num); h = fx_h(h, (uint32_t)g->val); h = fx_h(h, g->kind); h = fx_h(h, g->where);
-        h = fx_h(h, g->flags); h = fx_h(h, g->version); h = fx_h(h, g->size); h = fx_h(h, g->cost);
-        h = fx_hs(h, g->id); h = fx_hs(h, g->name); h = fx_hs(h, g->author); h = fx_h(h, g->nknobs);
-        for (int k = 0; k < g->nknobs; k++) {
-            const struct osfx_knob *kn = &g->knob[k];
-            union { float f; uint32_t u; } lo = {kn->lo}, hi = {kn->hi}, df = {kn->def};
-            char nm[17];
-            int c = 0;
-            for (; c < 16 && kn->name[c]; c++) nm[c] = kn->name[c];
-            nm[c] = 0;
-            h = fx_hs(h, nm); h = fx_h(h, lo.u); h = fx_h(h, hi.u); h = fx_h(h, df.u);
-            h = fx_h(h, kn->unit); h = fx_h(h, kn->taper); h = fx_h(h, kn->nlabels);
-            for (int j = 0; j < kn->nlabels; j++) h = fx_hs(h, fxreg_knob_label(g, k, j));
-        }
+        if (g) h = fx_sum1(h, g);
     }
     return h;
 }
@@ -397,6 +400,16 @@ UI_COLD static void command(const char *c)
         o = put(o, " sum="); o = fmt_u(o, fx_sum());       /* build 131: the Manager keeps a list with the same sum */
         goto done;
     }
+    if (word(c, "fxsums")) {                               /* build 191: one checksum for each fxinfo (its i= left out): the
+                                                              Manager reads only the ones that changed */
+        o = put(o, "fxsums");
+        for (int i = 0, n = fxreg_count(); i < n; i++) {
+            const struct fxreg *g = fxreg_at(i);
+            ROOM();
+            *o++ = ' '; o = fmt_u(o, g ? fx_sum1(2166136261u, g) : 0);
+        }
+        goto done;
+    }
     if ((r = word(c, "fxinfo"))) {
         uint32_t i = 0;
         const char *q = r;
@@ -431,8 +444,8 @@ UI_COLD static void command(const char *c)
         while (*q == ' ') q++;
         if (!(*q >= '0' && *q <= '9')) { o = put(o, "err fxput <len> <crc32>"); goto done; }
         parse_u(q, &crc);
-        if (out_ble || !flash_ok || len < sizeof(struct osfx_header) || len > FXSTORE_FILE_MAX) { o = put(o, "err fxput size"); goto done; }
-        up.active = 1; up.ble = 0; up.len = len; up.got = 0; up.crc = crc; up.last_ms = 0; up.dw = 0; up.fx = 1; up.lw = 0;
+        if (!flash_ok || len < sizeof(struct osfx_header) || len > FXSTORE_FILE_MAX) { o = put(o, "err fxput size"); goto done; }
+        up.active = 1; up.ble = out_ble; up.len = len; up.got = 0; up.crc = crc; up.last_ms = 0; up.dw = 0; up.fx = 1; up.lw = 0;
         o = put(o, "ready");
         goto done;
     }

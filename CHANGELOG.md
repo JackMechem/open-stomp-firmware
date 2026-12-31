@@ -10,7 +10,8 @@ New features come out first in betas: pre-releases like `1.1.0-beta.1`, for tryi
 
 ## [1.2.2] - in beta
 
-Not a stable release yet: these changes are in 1.2.2-beta.7 (build 190). The earlier betas have some of them: see
+Not a stable release yet: these changes are in 1.2.2-beta.7 (build 190), except those marked build 191, which
+come in the next beta. The earlier betas have some of them: see
 **Betas** below.
 
 ### Added
@@ -86,6 +87,8 @@ Not a stable release yet: these changes are in 1.2.2-beta.7 (build 190). The ear
 
 ### Changed
 
+- **Effect modules install over Bluetooth too** (build 191), so a phone can do it with Open Stomp Manager in the browser. It needed the USB
+  cable before. After an install or a delete the Manager reads only the effects that changed, not the whole list again.
 - **Moving a block** past a Split leaves it where you put it, before the Split or after the rows.
 - **Large NAM models**: the biggest that fit in an Amp are about 4 % smaller, and one that doesn't fit is refused at
   upload. Models with 2, 4 or 8 channels take more of the processor than before. Models converted to A2-Lite aren't
