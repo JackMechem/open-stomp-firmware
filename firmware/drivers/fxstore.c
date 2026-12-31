@@ -2,8 +2,15 @@
 #include "fxstore.h"
 #include "unlz.h"
 #include "flash.h"
+#include "pool.h"
 #include "modfx.h"
 #include "rt.h"
+
+#ifdef FXMODS_NO_COLD
+#define COLD
+#else
+#define COLD __attribute__((section(".res.code"), noinline))   /* the main loop's: in flash (shellstore.c) */
+#endif
 
 extern const uint8_t fxpack_z[];       /* tools/fxmods.py: the pack, compressed ("FXPL"; or as it is: "FXPK") */
 extern uint8_t fxpack_ram[];           /* (.sdram, the pack's size) where it is unpacked */
@@ -15,20 +22,21 @@ static const uint8_t *fxpack;          /* the pack, unpacked (0 until pack(): no
 #define HID_MAGIC  0x44485846u                             /* "FXHD" */
 #define HID_MAX    64
 
-struct fxstore_rec {                                       /* a place's first 64 bytes */
+struct fxstore_rec {                                       /* an item's first 64 bytes */
     uint32_t magic, size, crc, num;                        /* crc: the file's own (its header's) */
     char id[OSFX_ID_LEN];
-    uint32_t reserved[6];
+    uint32_t seq, reserved[5];
 };
-struct hidden {                                            /* place 0's first sector */
+struct hidden {                                            /* the pool's first sector */
     uint32_t magic, n;
     char id[HID_MAX][OSFX_ID_LEN];
     uint32_t crc;                                          /* of everything before it */
 };
 
-static __attribute__((section(".sdram"), aligned(8))) struct fxreg R[FXREG_MAX];
+static __attribute__((section(".tuner.fxreg"), aligned(8))) struct fxreg R[FXREG_MAX];   /* (the tuner's megabyte has room, cached) */
 static __attribute__((section(".sdram"), aligned(8))) struct hidden H;
 static int nreg, used;
+static uint32_t seq, stale;                                /* the highest seen; an older version left there: its sector (0: none) */
 static uint32_t gen = 1;
 
 
@@ -41,7 +49,6 @@ static void pack(void)                 /* once (the first registry build, at sta
     if (unlz(fxpack_z + 16, zn, fxpack_ram, n) == n && crc32_image(fxpack_ram, n, CRC_NO_SKIP) == crc &&
         rd32le(fxpack_ram) == PACK_MAGIC) fxpack = fxpack_ram;
 }
-static uint32_t place_off(int p) { return FXSTORE_BASE + (uint32_t)p * FXSTORE_PLACE; }
 static int kind_of(uint8_t k) { static const uint8_t t[5] = {1, 5, 6, 7, 1}; return k < 5 ? t[k] : 0; }   /* osfx.py KINDS */
 static void cpy(char *d, const char *s, int n) { int i = 0; for (; i < n && s[i]; i++) d[i] = s[i]; d[i] = 0; }
 static int same(const char *a, const char *b) { for (int i = 0; i < OSFX_ID_LEN; i++) { if (a[i] != b[i]) return 0; if (!a[i]) return 1; } return 1; }
@@ -128,22 +135,31 @@ int fxreg_build(void)
         }
     }
     int nf = nreg;
-    for (int p = 1; p <= FXSTORE_PLACES && nreg < FXREG_MAX; p++) {
+    seq = stale = 0;
+    for (uint32_t p = 0, n; nreg < FXREG_MAX; p += n) {
         struct fxstore_rec rec;
-        if (flash_read(place_off(p), &rec, sizeof rec) || rec.magic != REC_MAGIC || rec.size > FXSTORE_FILE_MAX ||
-            rec.size < sizeof(struct osfx_header)) continue;
+        int k = pool_next(&p, &n);
+        if (!k) break;
+        if (k != POOL_FX || flash_read(pool_off(p), &rec, sizeof rec)) continue;
         uint32_t want = rec.size < sizeof head ? rec.size : (uint32_t)sizeof head;
-        if (flash_read(place_off(p) + 64u, head, want) || rd32le(head) != OSFX_MAGIC) continue;
-        used++;
+        if (flash_read(pool_off(p) + 64u, head, want)) continue;
         struct fxreg *r = &R[nreg];
         fill(r, head, rec.size);
+        used++;
         if (!r->kind || !r->id[0]) continue;
         r->where = FXR_INSTALLED;
-        r->at = (uint8_t)p;
+        r->at = (uint16_t)p;
+        r->seq = rec.seq;
+        if (rec.seq > seq && rec.seq != ~0u) seq = rec.seq;   /* (~0: cut off while it was written, so the newest) */
         r->val = (int32_t)r->num;
         for (int i = 0; i < nf; i++)                       /* a factory module's id: it replaces that one */
             if (same(R[i].id, r->id) && R[i].kind == r->kind) { r->val = R[i].val; R[i].where = FXR_REPLACED; }
-        nreg++;
+        int i = nf;
+        while (i < nreg && !same(R[i].id, r->id)) i++;
+        if (i == nreg) { nreg++; continue; }
+        used--;                                            /* (two versions of one: the newer) */
+        stale = r->at;
+        if (r->seq > R[i].seq) { stale = R[i].at; R[i] = *r; }
     }
     gen++;
     return nreg;
@@ -168,7 +184,7 @@ const struct fxreg *fxreg_play(int kind, int32_t val, const uint8_t **file, uint
     const struct fxreg *r = lookup(kind, val, 0);
     *file = 0; *flash_off = 0;
     if (!r) return 0;
-    if (r->where == FXR_INSTALLED) *flash_off = place_off(r->at) + 64u;
+    if (r->where == FXR_INSTALLED) *flash_off = pool_off(r->at) + 64u;
     else *file = fxpack + rd32le(fxpack + 8 + 12u * r->at + 4);
     return r;
 }
@@ -187,12 +203,10 @@ static int place_of(const char *id)
     for (int i = 0; i < nreg; i++) if (R[i].where == FXR_INSTALLED && same(R[i].id, id)) return R[i].at;
     return 0;
 }
-static int free_place(void)
+/* older versions that a power cut, or older firmware in between, left there: they go */
+static int tidy(void)
 {
-    for (int p = 1; p <= FXSTORE_PLACES; p++) {
-        struct fxstore_rec rec;
-        if (!flash_read(place_off(p), &rec, sizeof rec) && rec.magic != REC_MAGIC) return p;
-    }
+    while (stale) { if (pool_drop(stale)) return -1; fxreg_build(); }
     return 0;
 }
 const char *fxstore_put(const uint8_t *f, uint32_t len, const struct fxreg **got)
@@ -222,15 +236,18 @@ const char *fxstore_put(const uint8_t *f, uint32_t len, const struct fxreg **got
         if (R[i].num == num && !same(R[i].id, id)) return "id clash";
     for (int i = 0; i < nreg; i++)
         if (same(R[i].id, id) && R[i].kind != kind) return "id taken by another kind";
-    int old = place_of(id), p = free_place();
+    if (tidy()) return "flash";
+    int old = place_of(id);
+    pool_map();
+    uint32_t p = old || used < FXSTORE_MOST ? pool_find(POOL_FX, pool_sectors(len)) : 0;
     if (!p) return "full";
-    uint32_t a = place_off(p);
-    struct fxstore_rec rec = {REC_MAGIC, len, h->crc, num, {0}, {0}};
+    uint32_t a = pool_off(p);
+    struct fxstore_rec rec = {REC_MAGIC, len, h->crc, num, {0}, seq + 1u, {0}};
     for (int i = 0; i < OSFX_ID_LEN && id[i]; i++) rec.id[i] = id[i];
     for (uint32_t s = 0; s < 64u + len; s += 4096u) if (flash_erase_4k(a + s)) return "flash";
     if (flash_program(a + 64u, f, len) || !flash_same(a + 64u, f, len)) return "flash";
     if (flash_program(a, &rec, sizeof rec) || !flash_same(a, &rec, sizeof rec)) return "flash";
-    if (old && flash_erase_4k(place_off(old))) return "flash";   /* (the new one is in: the old goes) */
+    if (pool_drop((uint32_t)old)) return "flash";   /* (the new one is in: the old goes) */
     fxreg_build();
     for (int i = 0; i < nreg; i++) if (R[i].where == FXR_INSTALLED && R[i].at == p) *got = &R[i];
     return 0;
@@ -238,11 +255,12 @@ const char *fxstore_put(const uint8_t *f, uint32_t len, const struct fxreg **got
 
 const char *fxstore_del(uint32_t num)
 {
+    if (tidy()) return "flash";                            /* (one would be back) */
     for (int i = 0; i < nreg; i++) {
         const struct fxreg *r = &R[i];
         if (r->num != num) continue;
         if (r->where == FXR_INSTALLED) {
-            if (flash_erase_4k(place_off(r->at))) return "flash";
+            if (pool_drop(r->at)) return "flash";
         } else if (r->where == FXR_FACTORY) {
             if (H.n >= HID_MAX) return "full";
             for (int j = 0; j < OSFX_ID_LEN; j++) H.id[H.n][j] = r->id[j];
@@ -256,7 +274,7 @@ const char *fxstore_del(uint32_t num)
     return "no such module";
 }
 
-const char *fxstore_restore(uint32_t num)
+COLD const char *fxstore_restore(uint32_t num)
 {
     if (num) {                                             /* one hidden factory module */
         const struct fxreg *r = 0;

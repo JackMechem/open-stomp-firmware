@@ -215,6 +215,9 @@ const char *fxstore_put(const uint8_t *f, uint32_t len, const struct fxreg **got
 const char *fxstore_del(uint32_t num) { (void)num; return "not here"; }
 const char *fxstore_restore(uint32_t num) { (void)num; return 0; }
 int fxstore_used(void) { return 0; }
+#include "pool.h"
+const uint8_t *pool_map(void) { static uint8_t m[POOL_N]; return m; }
+uint32_t pool_room(int kind, uint32_t *all) { (void)kind; *all = 0; return 0; }
 /* nor shells */
 #include "shellstore.h"
 int shellstore_build(int model) { (void)model; return 0; }

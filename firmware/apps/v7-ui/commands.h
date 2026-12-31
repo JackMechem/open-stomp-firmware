@@ -48,13 +48,30 @@ UI_COLD static const char *shs_why(int e)
 #ifdef SHELL_COMMANDS
 UI_COLD static char *put_int(char *o, int v) { if (v < 0) *o++ = '-'; return fmt_u(o, (uint32_t)(v < 0 ? -v : v)); }
 #endif
+/* build 194: the bytes free for effects (or shells), and the largest file that fits now */
+__attribute__((noinline)) static char *pool_usb(char *o, int kind)
+{
+    static const char ITCM_RO f[] = " free=", ITCM_RO b[] = " big=";
+    uint32_t all, big;
+    pool_map();
+    big = pool_room(kind, &all);
+    if (kind == POOL_FX) { if (big > FXSTORE_FILE_MAX) big = FXSTORE_FILE_MAX; o = fmt_u(put(o, f), all); }
+    return fmt_u(put(o, b), big);
+}
+
 /* shwhy (build 192): how the last shell that ended did, and the bus errors let pass (modfx_lost). shwhy <n>: how many may.
  * In the ITCM with its strings: the resource area is full */
 __attribute__((noinline)) static char *more_usb(char *o, const char *c)
 {
-    static const char ITCM_RO wd[] = "doom", ITCM_RO wy[] = "shwhy";
+    static const char ITCM_RO wd[] = "doom", ITCM_RO wy[] = "shwhy", ITCM_RO wp[] = "pool", ITCM_RO pt[] = "pool base=7340032 step=4096 map=", ITCM_RO pc[] = ".esr";
     const char *r = word(c, wd);
     if (r) { while (*r == ' ') r++; return doom_usb(o, r); }
+    if (word(c, wp)) {                                     /* build 194: what every 4 KB of the effects' and shells' storage holds */
+        const uint8_t *m = pool_map();
+        o = put(o, pt);
+        for (uint32_t i = 0; i < POOL_N; i++) *o++ = pc[m[i]];
+        return o;
+    }
     if (!(r = word(c, wy))) return 0;
     static const char ITCM_RO k[15][8] = {"shwhy ", "num=", " n=", " why=", " kind=", " pc=", " cfsr=", " addr=", " bus=", " semc=", " ticks=", " all=", " lost=", "/", " lbus="};
     while (*r == ' ') r++;
@@ -413,10 +430,11 @@ UI_COLD static void command(const char *c)
     }
     if (word(c, "fxlist")) {                               /* v77: the modules the pedal knows (fxinfo: each one) */
         o = put(o, "fxlist n="); o = fmt_u(o, (uint32_t)fxreg_count());
-        o = put(o, " store="); o = fmt_u(o, (uint32_t)fxstore_used()); *o++ = '/'; o = fmt_u(o, FXSTORE_PLACES);
+        o = put(o, " store="); o = fmt_u(o, (uint32_t)fxstore_used()); *o++ = '/'; o = fmt_u(o, FXSTORE_MOST);
         o = put(o, " max="); o = fmt_u(o, FXSTORE_FILE_MAX);
         o = put(o, " format="); o = fmt_u(o, OSFX_FORMAT); o = put(o, " abi="); o = fmt_u(o, OSFX_ABI);
         o = put(o, " sum="); o = fmt_u(o, fx_sum());       /* build 131: the Manager keeps a list with the same sum */
+        o = pool_usb(o, POOL_FX);
         goto done;
     }
     if (word(c, "fxsums")) {                               /* build 191: one checksum for each fxinfo (its i= left out): the
@@ -492,13 +510,14 @@ UI_COLD static void command(const char *c)
         o = put(o, " max="); o = fmt_u(o, SHELL_FILE_MAX);
         o = put(o, " format="); o = fmt_u(o, OSS_FORMAT); o = put(o, " abi="); o = fmt_u(o, OSS_ABI);
         o = put(o, " sum="); o = fmt_u(o, h); o = put(o, " cur="); o = fmt_u(o, sh_run);
+        o = pool_usb(o, POOL_SHELL);
         goto done;
     }
     if ((r = word(c, "shinfo"))) {
         uint32_t i = 0;
         const char *q = r;
         while (*q == ' ') q++;
-        const struct shellinfo *s = *q >= '0' && *q <= '9' ? (q = parse_u(q, &i), i > SHELLSTORE_MAX ? 0 : sh_at((int)i)) : 0;
+        const struct shellinfo *s = *q >= '0' && *q <= '9' ? (q = parse_u(q, &i), i > SHELLSTORE_LIST ? 0 : sh_at((int)i)) : 0;
         if (!s) { o = put(o, "err shinfo <i>"); goto done; }
         o = put(o, "shinfo i="); o = fmt_u(o, i); o = put(o, " num="); o = fmt_u(o, s->num);
         o = put(o, " factory="); o = fmt_u(o, s->num == SH_NEW); o = put(o, " off="); o = fmt_u(o, sh_off(s->num));

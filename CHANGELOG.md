@@ -87,6 +87,10 @@ come in the next beta. The earlier betas have some of them: see
 
 ### Changed
 
+- **Room for many more effects** (build 194): installed effects and shells share one storage and take only the space they need, 256 effects at
+  most. Before, 63 fit, however small. Those you have stay where they are, and nothing has to be moved. **If you go back to an older
+  version**, some effects and shells may be missing there and need installing again; presets, NAM models and IRs are not affected.
+- Power lost while an effect is deleted can no longer leave a damaged one behind. (build 194)
 - **Effect modules install over Bluetooth too** (build 191), so a phone can do it with Open Stomp Manager in the browser. It needed the USB
   cable before. After an install or a delete the Manager reads only the effects that changed, not the whole list again.
 - **Moving a block** past a Split leaves it where you put it, before the Split or after the rows.

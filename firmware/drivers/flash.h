@@ -14,7 +14,7 @@
 #define FLASH_WRITABLE_HI  0x01000000u
 #define FLASH_WRITABLE2_LO 0x00200000u
 #define FLASH_WRITABLE2_HI 0x00690000u
-/* v77: installed effect modules (drivers/fxstore.h), in the stock app's old resources (0x00690000..0x00E9E000: unused by
+/* v77: installed effect modules (drivers/fxstore.h; build 194: both ranges are one pool, drivers/pool.h), in the stock app's old resources (0x00690000..0x00E9E000: unused by
  * this firmware and by the boot program; flashing the official file writes them back) */
 #define FLASH_WRITABLE3_LO 0x00700000u
 #define FLASH_WRITABLE3_HI 0x00900000u

@@ -24,6 +24,7 @@
 #include "rt.h"
 #include "lcd.h"
 #include "ble.h"
+#include "pool.h"
 #include "audio.h"
 #include "adc.h"
 #include "volume_curve.h"

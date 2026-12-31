@@ -36,7 +36,7 @@ limiter (linked) run on both sides.
 ## Installing (flash store)
 
 - `0x00700000..0x00900000` (2 MB, in the stock app's old resources, unused by this firmware and the boot program):
-  64 places of 32 KB, one module each (largest factory module: 9.4 KB).
+  64 places of 32 KB, one module each (largest factory module: 9.4 KB). Build 194: a pool instead (`analysis/storage-pool.md`).
 - A place: `struct fxstore_rec` (magic, state, size, crc, number, id) in its first 64 bytes, then the file.
 - Factory modules stay in the firmware (the resource-area pack). Deleting one hides it (a list of ids in place 0);
   `fxrestore` shows them again. An installed module with a factory module's id is used instead of it.
@@ -47,6 +47,7 @@ limiter (linked) run on both sides.
 |---|---|
 | `fxlist` | `fxlist n=<count> store=<used>/<places> max=<largest file> format=<n> abi=<n>` |
 | `fxinfo <i>` (0..n-1) | `fxinfo i= num= val= kind= flags= ver= where=factory\|installed\|hidden size= cost= id= name= author= knobs=<n> k0=<name>,<lo>,<hi>,<def>,<unit>,<taper>,<labels joined by ;> k1=...` |
+| `pool` (build 194) | `pool base=7340032 step=4096 map=<896 characters>`: every 4 KB of the storage: `.` free, `e` an effect, `s` a shell, `r` kept for lists. `fxlist` also ends in `free=<bytes> big=<the largest file that fits now>`, `shlist` in `big=` |
 | `fxsums` (build 191) | `fxsums <n> <n> ...`: a checksum for each module, in `fxinfo`'s order, that changes when its `fxinfo` does (`i=` aside) |
 | `fxput <len> <crc32>` | `ready`, then the file's bytes (as `upload`; build 191: over Bluetooth too), then `ok fxput num= id=` or `err fxput <why>` |
 | `fxdel <num>` | `ok fxdel` (installed: erased; factory: hidden) |
