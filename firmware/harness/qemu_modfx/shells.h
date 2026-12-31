@@ -143,6 +143,10 @@ static void shells(void)
         check(sh.state == SHELL_READY && bands == OSS_ALL_BANDS && fb_hash() == pic, "and the shell drew on, unspoilt", 0);
     }
 
+    /* 3b. build 193: a late error is let pass only when it came on the peripheral bus alone (QEMU makes none) */
+    check(modfx_late(0x400u, 4u) && !modfx_late(0x400u, 8u) && !modfx_late(0x400u, 0x20Cu) && !modfx_late(0x400u, 0u) && !modfx_late(0x8200u, 4u)
+          && !modfx_late(0x82u, 4u), "late errors: only the peripheral bus's pass", 0);
+
     /* 4. what a shell can do wrong: it is ended, nothing else changes, the sound goes on */
     static const struct { const char *name; int want; } crime[] = {
         {"none", MODFX_OK}, {"writes the firmware's memory", MODFX_FAULT}, {"never returns", MODFX_TIME},
@@ -152,7 +156,7 @@ static void shells(void)
         {"reads a peripheral", MODFX_FAULT}, {"svc early", MODFX_OK}, {"writes past its memory", MODFX_FAULT},
         {"masks interrupts and loops", MODFX_TIME}, {"spoils its own call", MODFX_OK}, {"a breakpoint", MODFX_FAULT},
         {"stack pointer nowhere", MODFX_FAULT}, {"loops with floats", MODFX_TIME},
-        {"writes before its memory", MODFX_FAULT},
+        {"writes before its memory", MODFX_FAULT}, {"writes a peripheral", MODFX_FAULT},
     };
     for (unsigned c = 0; c < sizeof crime / sizeof crime[0]; c++) {
         load(&A, S_CHORUS, CODE_A, RAM_A, knobs[0]); defaults(&A, knobs[0], file(S_CHORUS, &n)); modfx_start(&A, 48000.0f);
@@ -168,6 +172,7 @@ static void shells(void)
         out_s("     shell: "); out_s(crime[c].name); out_s(": why "); out_u((uint32_t)got); out_s(", pc "); out_x(sh.end.pc);
         out_s(", cfsr "); out_x(sh.end.cfsr); out_s(", address "); out_x(sh.end.addr); out_s(", ticks "); out_u(sh.end.ticks); out_s("\n");
         check(r == 0 && got == crime[c].want && sentinel_ok() && A.state == MODFX_READY && hash_then == alone, crime[c].name, (uint32_t)got);
+        if (c == 20) check(!modfx_late(sh.end.cfsr, 4u), "and that isn't taken for a late error of someone else's", sh.end.cfsr);
         if (c == 15) {
             sh.call->set[0] = 0;
             check(shell_draw(&sh, 1, 0) == OSS_ALL_BANDS && sh.call->fb == sh.fb, "and the next call is set right again", 0);

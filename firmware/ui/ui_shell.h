@@ -18,6 +18,7 @@ int ui_shell_use(const uint8_t *file, uint32_t size);
 void ui_shell_end(void);
 extern uint32_t ui_shell_screens;
 int ui_shell_why(void);
+const struct modfx_end *ui_shell_how(void);                /* ... and how */
 void ui_shell_again(void);                                 /* a new picture: ask it again for the screens it declined */
 void ui_shell_set(int k, int v);                           /* its k-th setting; then ui_set_theme */
 

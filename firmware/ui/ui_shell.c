@@ -72,6 +72,7 @@ static int run(uint32_t op)
 int ui_shell_use(const uint8_t *file, uint32_t size) { (void)file; (void)size; ui_shell_screens = NEW_SCREENS; shown = asked = 0; return 0; }
 void ui_shell_end(void) { }
 int ui_shell_why(void) { return 0; }
+const struct modfx_end *ui_shell_how(void) { static const struct modfx_end e; return &e; }
 #else
 static struct shell sh UI_OCRAM;
 uint32_t ui_shell_screens UI_OCRAM;
@@ -116,6 +117,7 @@ int ui_shell_use(const uint8_t *file, uint32_t size)
 }
 void ui_shell_end(void) { sh.state = SHELL_EMPTY; sh.why = 0; ui_shell_screens = 0; shown = asked = 0; }
 int ui_shell_why(void) { return sh.why; }
+const struct modfx_end *ui_shell_how(void) { return &sh.end; }
 #endif
 void ui_shell_again(void)
 {

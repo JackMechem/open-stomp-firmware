@@ -102,6 +102,9 @@ come in the next beta. The earlier betas have some of them: see
 - **A shell could stop by itself with a heavy preset**: its time limit also counted the time the sound takes. Only its own
   time counts now; one that hangs is still stopped. (build 187)
 - **The Glass style is faster**: it takes about a third to half less work to draw, and looks the same. (build 187)
+- **The Experimental shell stopped by itself in the Glass style**, at any DSP load
+  ([#126](https://github.com/JackMechem/open-stomp-firmware/issues/126)): an error on the pedal's peripheral bus, which a shell can't
+  even reach, was taken for the shell's own. It goes on now. If a shell still stops, the USB command `shwhy` says how. (build 193)
 - **Loading a WAV file into the looper** failed for loops longer than about a third of a second: the pedal refused the size of the pieces the
   Manager sends. It takes them now (build 190). Open Stomp Manager 0.13.2-beta.5 also sends smaller ones, which work with older firmware.
 - **An effect that didn't come on** ([#94](https://github.com/JackMechem/open-stomp-firmware/issues/94)):

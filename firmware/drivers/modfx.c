@@ -6,6 +6,7 @@
 #define SCB_HFSR   REG32(0xE000ED2Cu)
 #define SCB_MMFAR  REG32(0xE000ED34u)
 #define SCB_BFAR   REG32(0xE000ED38u)
+#define SCB_ABFSR  REG32(0xE000EFA8u)                       /* (a write clears it) */
 #define SCB_CCR    REG32(0xE000ED14u)
 #define SCB_SHPR2  REG32(0xE000ED1Cu)
 #define FPU_FPCCR  REG32(0xE000EF34u)
@@ -38,6 +39,8 @@ struct ctx {
     uint32_t limit;          /* 52 */
     uint32_t pc, cfsr, addr; /* 56: a fault */
     uint32_t all, limit_all; /* 68: every tick since it started, the DSP's too (ticks: only those that find it running) */
+    uint32_t bus;            /* 76: ABFSR at the fault */
+    uint32_t late;           /* 80: late errors on the peripheral bus since it started */
 };
 _Static_assert(__builtin_offsetof(struct ctx, why) == 44 && __builtin_offsetof(struct ctx, fpscr) == 40, "modfx: ctx");
 
@@ -167,6 +170,13 @@ void modfx_tick(uint32_t *frame, uint32_t exc_return)
 }
 
 struct modfx_lost modfx_lost;
+#define LATE_MOST 100u                                     /* in one call: more isn't chance, and it ends */
+
+/* Build 193 (issue #126): a write refused late (IMPRECISERR alone) and on the peripheral bus only (ABFSR: AHBP). A module or a shell has
+ * no access to that bus (the MPU ends it with another fault, before the write), so this one is not its doing: the call goes on. Seen
+ * on the pedal every ten seconds to a minute of drawing in the Experimental shell's Glass, which it ended each time; whose write it is
+ * isn't known. */
+int modfx_late(uint32_t cfsr, uint32_t bus) { return cfsr == 0x400u && (bus & 0x1Fu) == 4u; }
 
 uint32_t modfx_fault(uint32_t *frame, uint32_t exc_return)
 {
@@ -185,17 +195,21 @@ uint32_t modfx_fault(uint32_t *frame, uint32_t exc_return)
         return exc_return;
     }
     if (!c || (exc_return & 0xCu) != 0xCu) return 0;          /* not a module's (privileged code, or no call) */
-    if (cfsr == 0x400u && modfx_lost.n < modfx_lost.most) {
+    const uint32_t bus = SCB_ABFSR;
+    SCB_ABFSR = 0;
+    if ((modfx_late(cfsr, bus) && c->late++ < LATE_MOST) || (cfsr == 0x400u && modfx_lost.n < modfx_lost.most)) {
         /* IMPRECISERR alone: a write the bus refused some time ago, maybe an interrupt's. It can't be done again; the call goes on */
         uint32_t i = modfx_lost.n++ % 4u;
         modfx_lost.pc[i] = frame[6];
         modfx_lost.semc |= REG32(0x402F003Cu);
+        modfx_lost.bus |= bus;
         SCB_CFSR = cfsr;
         SCB_HFSR = SCB_HFSR;
         return exc_return;
     }
     c->why = MODFX_FAULT;
     c->cfsr = cfsr;
+    c->bus = bus;
     c->addr = (cfsr & 0x80u) ? SCB_MMFAR : (cfsr & 0x8000u) ? SCB_BFAR : 0;
     c->pc = (cfsr & 0x1818u) ? 0 : frame[6];                   /* (stacking failed: no frame to read) */
     SCB_CFSR = cfsr;
@@ -244,7 +258,7 @@ int modfx_guest(uint32_t entry, void *arg, uint32_t stack_top, int region, uint3
     c.basepri = 0;
     c.limit = limit;
     c.limit_all = modfx_limit_all;
-    c.all = c.pc = c.cfsr = c.addr = 0;
+    c.all = c.pc = c.cfsr = c.addr = c.bus = c.late = 0;
     uint32_t pm = irq_save();
     if (ram_region >= 0) region_open(ram_region, 0);
     region_open(region, 1);
@@ -258,7 +272,7 @@ int modfx_guest(uint32_t entry, void *arg, uint32_t stack_top, int region, uint3
     if (ram_region >= 0) region_open(ram_region, 1);
     __asm volatile("dsb\n isb");
     irq_restore(pm);
-    *end = (struct modfx_end){c.pc, c.cfsr, c.addr, c.ticks, c.all};
+    *end = (struct modfx_end){c.pc, c.cfsr, c.addr, c.ticks, c.all, c.bus};
     return why;
 }
 
@@ -273,7 +287,7 @@ static int call(struct modfx *m, uint32_t limit)
     c.basepri = ipsr ? dsp_basepri : 0u;                       /* (from the main loop: the DSP may interrupt it) */
     c.limit = limit;
     c.limit_all = ipsr ? ~0u : modfx_limit_all;
-    c.all = c.pc = c.cfsr = c.addr = 0;
+    c.all = c.pc = c.cfsr = c.addr = c.late = 0;
     int g = guest_ram;
     if (__builtin_expect(g >= 0, 0)) {                         /* it interrupted a shell: neither gets at the other's memory */
         uint32_t f;
@@ -316,6 +330,7 @@ int modfx_sandbox_init(int code_reg, int ram_reg, uint32_t ram_base, int ram_log
     MPU_RASR = (1u << 28) | (3u << 24) | (1u << 19) | (1u << 17) | (1u << 16) | ((ram_srd & 0xFFu) << 8) |
                ((uint32_t)(ram_log2 - 1) << 1) | 1u;
     __asm volatile("dsb\n isb");
+    SCB_ABFSR = 0;                                             /* (nothing from before) */
     code_region = code_reg;
     ram_region = ram_reg;
     dsp_basepri = dsp_prio & 0xFFu;
