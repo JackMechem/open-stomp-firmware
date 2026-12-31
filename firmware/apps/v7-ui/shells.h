@@ -222,11 +222,15 @@ static void sh_said(const char *name, const char *b)
     ui_message(n, b);
 }
 static void sh_drawn(void) { sh_mark = 0; if (flash_ok) shv_started(1); }   /* it isn't starting any more */
+/* the last one that ended (USB shwhy) */
+static struct { uint32_t num, n, semc; int why, kind; struct modfx_end e; } sh_last UI_OCRAM;
 /* the shell chosen ended, or couldn't start: the original from now on. Three times: not tried again at the next power-on */
 static void sh_fail(uint32_t num, const char *what)
 {
     const struct shellinfo *s = sh_info(num);
     int n = sh_state(num) & 255;
+    sh_last.num = num; sh_last.n++; sh_last.why = ui_shell_why(); sh_last.kind = ui_desc.h.kind; sh_last.e = *ui_shell_how();
+    sh_last.semc = REG32(0x402F003Cu);
     if (n < 255) n++;
     shv_set(num, SHV_STATE, n | (n >= 3 ? 256 : 0));
     sh_down = num;

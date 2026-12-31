@@ -48,6 +48,25 @@ UI_COLD static const char *shs_why(int e)
 #ifdef SHELL_COMMANDS
 UI_COLD static char *put_int(char *o, int v) { if (v < 0) *o++ = '-'; return fmt_u(o, (uint32_t)(v < 0 ? -v : v)); }
 #endif
+/* shwhy (build 192): how the last shell that ended did, and the bus errors let pass (modfx_lost). shwhy <n>: how many may.
+ * In the ITCM with its strings: the resource area is full */
+__attribute__((noinline)) static char *more_usb(char *o, const char *c)
+{
+    static const char ITCM_RO wd[] = "doom", ITCM_RO wy[] = "shwhy";
+    const char *r = word(c, wd);
+    if (r) { while (*r == ' ') r++; return doom_usb(o, r); }
+    if (!(r = word(c, wy))) return 0;
+    static const char ITCM_RO k[15][8] = {"shwhy ", "num=", " n=", " why=", " kind=", " pc=", " cfsr=", " addr=", " bus=", " semc=", " ticks=", " all=", " lost=", "/", " lbus="};
+    while (*r == ' ') r++;
+    if (*r >= '0' && *r <= '9') { uint32_t m = 0; parse_u(r, &m); modfx_lost = (struct modfx_lost){.most = m}; }
+    const uint32_t v[14] = {sh_last.num, sh_last.n, (uint32_t)sh_last.why, (uint32_t)sh_last.kind, sh_last.e.pc, sh_last.e.cfsr, sh_last.e.addr, sh_last.e.bus,
+                            sh_last.semc, sh_last.e.ticks, sh_last.e.all, modfx_lost.n, modfx_lost.most, modfx_lost.bus};
+    o = put(o, k[0]);
+    for (int i = 0; i < 14; i++) { o = put(o, k[i + 1]); o = (i >= 4 && i <= 8) || i == 13 ? fmt_hex(o, v[i]) : fmt_u(o, v[i]); }
+    for (int i = 0; i < 4; i++) { *o++ = i ? ',' : ' '; o = fmt_hex(o, modfx_lost.pc[i]); }
+    return o;
+}
+
 UI_COLD static void command(const char *c)
 {
     char buf[CMD_BUF], *o = buf;                          /* (long replies go out in pieces: ROOM) */
@@ -307,7 +326,7 @@ UI_COLD static void command(const char *c)
         o = put(o, "ok loopload "); o = fmt_u(o, loop_load_len);
         goto done;
     }
-    { static const char ITCM_RO w[] = "doom"; if ((r = word(c, w))) { while (*r == ' ') r++; o = doom_usb(o, r); goto done; } }
+    if ((r = more_usb(o, c))) { o = (char *)r; goto done; }   /* (doom, shwhy) */
     if ((r = word(c, "loopwrite"))) {                     /* build 140: loopwrite <sample> <bytes> <crc32>, then the bytes */
         float fo = -1, fl = 0;
         uint32_t crc = 0;

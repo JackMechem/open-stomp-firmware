@@ -70,9 +70,11 @@ extern uint32_t modfx_limit_all;
  * the DSP running don't count. Returns MODFX_OK, MODFX_FAULT or MODFX_TIME, and how it ended. */
 /* bus errors that came too late to say whose write it was: a call goes on after them while n < most (0: it ends); where it was
  * then (the last four), and the memory controller's status (SEMC INTR: 4 a command's error, 8 the bus's) */
-struct modfx_lost { uint32_t n, most, pc[4], semc; };
+int modfx_late(uint32_t cfsr, uint32_t bus);               /* 1: such an error isn't the call's (build 193, modfx.c) */
+struct modfx_lost { uint32_t n, most, pc[4], semc, bus; };
 extern struct modfx_lost modfx_lost;
-struct modfx_end { uint32_t pc, cfsr, addr, ticks, all; };
+/* bus: ABFSR at a fault: which of the CPU's buses (8: AXI, the SDRAM and the flash), and at 9:8 its answer (2 SLVERR, 3 DECERR) */
+struct modfx_end { uint32_t pc, cfsr, addr, ticks, all, bus; };
 int modfx_guest(uint32_t entry, void *arg, uint32_t stack_top, int region, uint32_t limit, struct modfx_end *end);
 
 /* The relocations of a file's code and data (as sdk/os/osfx_abi.h's): checked, then applied to a copy of one segment */

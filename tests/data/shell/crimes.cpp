@@ -47,6 +47,7 @@ extern "C" __attribute__((section(".text.oss_entry"), used)) void oss_entry(oss_
     case 17: __asm volatile("mov sp, %0\n 1: b 1b" :: "r"(0x30000000u)); break;
     case 18: __asm volatile("1: vadd.f32 s0, s0, s0\n b 1b"); break;
     case 19: *(volatile uint32_t *)0x6027FFF0u = 1u; break;    /* (the display's, before it) */
+    case 20: *(volatile uint32_t *)0x40004004u = 1u; break;
     default: break;
     }
 }
