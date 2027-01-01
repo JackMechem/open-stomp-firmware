@@ -635,6 +635,45 @@ if "command" in sym and "accept_upload" in sym:
           len(out_) == 105 and out_[:2] == ["1 SVT | sm57", "2 (empty)"] and out_[99:] == ["100 Plain", "102 SVT | md421", "301 Ampeg | md421", "4096 Ampeg | sm57", "ok slots used=5", ""], f"{len(out_)} {out_[98:]}")
     flash[:] = flash_was; call("pool_forget"); call("scan_slots", pk_nam); call("scan_slots", pk_ir); wr(pk_nam + PK_USB_LEN, usb_len0); rows(0)
 
+    # build 202: update mode mended from its spare copy (drivers/loader.c). The flash here may be a stand-in (no dump): a loader of ours then,
+    # its last 4 bytes chosen so that its CRC is the real one's
+    LD_, SP_, LN_, KN_ = 0x20000, 0x180000, 0xFB58, 0x652C006F
+    good_ = bytes(flash[SP_:SP_ + 0x10000])
+    if zlib.crc32(good_[:LN_]) != KN_:
+        good_ = __import__("random").Random(1).randbytes(0x10000)
+        tb_ = []
+        for i_ in range(256):
+            c_ = i_
+            for _ in range(8): c_ = c_ >> 1 ^ (0xEDB88320 if c_ & 1 else 0)
+            tb_.append(c_)
+        want_, back_ = KN_ ^ 0xFFFFFFFF, []
+        for _ in range(4):
+            i_ = next(k_ for k_ in range(256) if tb_[k_] >> 24 == want_ >> 24); back_.append(i_); want_ = (want_ ^ tb_[i_]) << 8 & 0xFFFFFFFF
+        c_, tail_ = zlib.crc32(good_[:LN_ - 4]) ^ 0xFFFFFFFF, b""
+        for i_ in reversed(back_): tail_ += bytes([(c_ ^ i_) & 255]); c_ = c_ >> 8 ^ tb_[i_]
+        good_ = good_[:LN_ - 4] + tail_ + good_[LN_:]
+        assert zlib.crc32(good_[:LN_]) == KN_
+    was_ = bytes(flash)
+    def loader_case(ld_, sp_):
+        flash[:] = was_; flash[LD_:LD_ + 0x10000] = ld_; flash[SP_:SP_ + 0x10000] = sp_
+        st["ops"].clear(); buf_ = sym["rx_buf"]
+        return call("loader_state", buf_), call("loader_repair", buf_), [(o[0], o[1]) for o in st["ops"]], bytes(flash[LD_:LD_ + 0x10000]) == good_, \
+            bytes(flash[:LD_]) + bytes(flash[LD_ + 0x10000:SP_]) + bytes(flash[SP_ + 0x10000:]) == was_[:LD_] + was_[LD_ + 0x10000:SP_] + was_[SP_ + 0x10000:] and bytes(flash[SP_:SP_ + 0x10000]) == sp_
+    hurt_ = bytearray(good_); hurt_[0x3005] ^= 0x40; hurt_[0xA000:0xB000] = b"\xff" * 0x1000; hurt_ = bytes(hurt_)
+    bad_ = bytearray(good_); bad_[9] ^= 1; bad_ = bytes(bad_)
+    c1, c2, c3, c4, c5 = loader_case(good_, good_), loader_case(hurt_, good_), loader_case(good_, hurt_), loader_case(hurt_, bad_), loader_case(hurt_, hurt_)
+    check("app (build 202): update mode damaged and its spare good: mended, only its bad sectors written, nothing else in the flash",
+          c2[0] == 1 and c2[1] == 0 and c2[3] and c2[4] and {o[1] & ~0xFFF for o in c2[2]} == {LD_ + 0x3000, LD_ + 0xA000}, f"{c2[:2]} {c2[3:]} {sorted({hex(o[1] & ~0xFFF) for o in c2[2]})}")
+    check("app (build 202): ... never otherwise: a good one, a bad spare, both bad, another version of both: nothing written",
+          [(c_[0], c_[1], c_[2]) for c_ in (c1, c3, c4, c5)] == [(0, -1, []), (2, -1, []), (3, -1, []), (0, -1, [])] and all(c_[4] for c_ in (c1, c3, c4, c5)), str([c_[:3] for c_ in (c1, c3, c4, c5)]))
+    half_ = bytearray(hurt_); half_[0x3000:0x4000] = b"\xff" * 0x1000; half_[0xA000:0xA800] = good_[0xA000:0xA800]
+    c6 = loader_case(bytes(half_), good_)
+    check("app (build 202): the power lost while it was mended: it can be done again", c6[0] == 1 and c6[1] == 0 and c6[3] and c6[4], f"{c6[:2]} {c6[3:]}")
+    check("app (build 202): the guard is closed again", rd(sym["flash_loader_open"]) == 0 and all(call("flash_writable", a_, 0x1000) == 0 for a_ in (0x0, 0x10000, LD_, LD_ + 0xF000, 0x30000, 0x3E000, SP_)))
+    wr(sym["flash_loader_open"], 1); op_ = [call("flash_writable", a_, 0x1000) for a_ in (0x1F000, LD_, LD_ + 0xF000, LD_ + 0x10000, SP_)]; wr(sym["flash_loader_open"], 0)
+    check("app (build 202): open, it lets the loader's 64 KB through and no more", op_ == [0, 1, 1, 0, 0], str(op_))
+    flash[:] = was_; st["ops"].clear()
+
     # 7. presets: save by USB, list, edit + load restores, last-used log, rename, delete, guards
     PBASE, PLOG = 0x00F60000, 0x00F58000
     keyaddr = {}

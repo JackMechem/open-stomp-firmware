@@ -8,6 +8,13 @@ New features come out first in betas: pre-releases like `1.1.0-beta.1`, for tryi
 [Betas](https://open-stomp.dev/firmware/install#betas)). This page lists what each stable version brings, and under
 **Betas** what came in which beta.
 
+## [Unreleased]
+
+### Added
+
+- **Update mode is checked, and can be repaired.** The pedal checks update mode at every start, and says so if it is damaged. Open Stomp Manager can then
+  put the spare copy, which every pedal has, in its place. (build 202)
+
 ## [2.0.0] - in beta
 
 Not a stable release yet: these changes are in 2.0.0-beta.4 (build 201). The earlier betas, numbered 1.2.2, have some of them: see

@@ -25,6 +25,7 @@
 #include "lcd.h"
 #include "ble.h"
 #include "pool.h"
+#include "loader.h"
 #include "audio.h"
 #include "adc.h"
 #include "volume_curve.h"
@@ -4309,6 +4310,7 @@ int main(void)
     dsp_init(48000.0f);
     flash_ok = flash_init() == 0;
     flash_xip_base = RES_XIP; flash_xip_len = RES_XIP_LEN;   /* build 105: the resource area (flash.c drops its cached lines) */
+    int ldr_bad = flash_ok && loader_state(rx_buf) == LOADER_DAMAGED;   /* build 202: said once the screen is up */
     fxreg_build();                                          /* v77: the modules the pedal knows (factory, installed) */
     scan_slots(&pk_nam);                                    /* the main loop loads the first saved ones */
     scan_slots(&pk_ir);
@@ -4388,6 +4390,7 @@ int main(void)
         fx_fail_note();                                    /* v75: one failed: say which */
         uint32_t now = DWT_CYCCNT, d = (now - t_prev) / CYCLES_PER_MS;
         ms += d; t_prev += d * CYCLES_PER_MS;
+        if (ldr_bad && ms > 3000u) { static const char ITCM_RO t[] = "Update mode is damaged: see the Manager"; ldr_bad = 0; ui_message(t, t + sizeof t - 1); }
         main_ms = ms;
         link_poll(ms);                                     /* an upload's bytes, else a command line; MIDI in */
         if (doom_go) doom_run();                           /* (doom.h: ends with a restart) */

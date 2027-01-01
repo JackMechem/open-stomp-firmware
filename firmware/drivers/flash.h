@@ -28,6 +28,10 @@
  * official file, like the others: analysis/storage-pool.md. 0x00100000..0x00180000 is kept for this firmware to grow into) */
 #define FLASH_WRITABLE5_LO 0x00190000u
 #define FLASH_WRITABLE5_HI 0x00200000u
+/* Update mode and its spare copy. The first is writable only while loader.c mends it (flash_loader_open), the spare never */
+#define FLASH_LOADER       0x00020000u
+#define FLASH_SPARE        0x00180000u
+extern int flash_loader_open;
 int flash_writable(uint32_t off, uint32_t len);               /* the whole range inside one writable range */
 
 int flash_init(void);                                         /* stock's LUT, 60 MHz, 16 MB */

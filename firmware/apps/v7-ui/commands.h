@@ -117,8 +117,15 @@ UI_COLD static char *pool_cmds(char *buf, const char *c)
  * In the ITCM with its strings: the resource area is full */
 __attribute__((noinline)) static char *more_usb(char *o, const char *c)
 {
-    static const char ITCM_RO wd[] = "doom", ITCM_RO wy[] = "shwhy";
-    const char *r = word(c, wd);
+    static const char ITCM_RO wd[] = "doom", ITCM_RO wy[] = "shwhy", ITCM_RO wl[] = "loader";
+    const char *r = word(c, wl);
+    if (r && flash_ok && !up.active) {                     /* build 202: update mode: loader: how it is; loader repair (drivers/loader.h) */
+        static const char ITCM_RO st[4][8] = {"ok", "damaged", "spare", "other"}, ITCM_RO rp[] = " repair", ITCM_RO eq[] = "loader state=", ITCM_RO er[] = "err ";
+        if (!word(r + (*r == ' '), rp + 1)) return put(put(o, eq), st[loader_state(rx_buf)]);
+        audio_dsp_pause(0);
+        return put(put(put(o, loader_repair(rx_buf) ? er : st[0]), er + 3), wl);
+    }
+    r = word(c, wd);
     if (r) { while (*r == ' ') r++; return doom_usb(o, r); }
 #ifndef SH_NEW_ID                                          /* (the browser demo has no shells) */
     (void)wy; (void)o;

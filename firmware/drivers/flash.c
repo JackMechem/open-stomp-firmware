@@ -8,7 +8,7 @@
  *
  * SAFETY: every erase and program goes through issue_write(), which refuses (before touching any
  * register) anything not wholly inside one of the two writable ranges (flash.h): the tail, and the stock app's
- * former data area. Never the boot program, the update loader or its staged copy, or our app. Reads may go anywhere.
+ * former data area. Never the boot program, the update loader (but loader.c, to mend it) or its staged copy, or our app. Reads may go anywhere.
  * Everything runs from ITCM; nothing executes from or reads flash over AHB while a command runs. */
 #include "flash.h"
 #include "mem.h"
@@ -207,9 +207,11 @@ int flash_read(uint32_t off, void *buf, uint32_t len)
     return r;
 }
 
+int flash_loader_open;
 int flash_writable(uint32_t off, uint32_t len)
 {
-    return (off >= FLASH_WRITABLE_LO && off < FLASH_WRITABLE_HI && len <= FLASH_WRITABLE_HI - off) ||
+    return (flash_loader_open && off >= FLASH_LOADER && off < FLASH_LOADER + 0x10000u && len <= FLASH_LOADER + 0x10000u - off) ||
+           (off >= FLASH_WRITABLE_LO && off < FLASH_WRITABLE_HI && len <= FLASH_WRITABLE_HI - off) ||
            (off >= FLASH_WRITABLE2_LO && off < FLASH_WRITABLE2_HI && len <= FLASH_WRITABLE2_HI - off) ||
            (off >= FLASH_WRITABLE3_LO && off < FLASH_WRITABLE3_HI && len <= FLASH_WRITABLE3_HI - off) ||
            (off >= FLASH_WRITABLE4_LO && off < FLASH_WRITABLE4_HI && len <= FLASH_WRITABLE4_HI - off) ||

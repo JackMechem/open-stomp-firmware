@@ -463,6 +463,21 @@ costs no code space.
 - **Cost.** A module's header states its cost in instructions per block, which the overload guard uses (see above).
   `tools/osfx.py` measures it.
 
+## Update mode, mended
+
+`drivers/loader.c` (build 202). Update mode (SORAN's loader) is at flash `0x20000`, a spare copy at `0x180000`. The boot program starts the first with both
+footswitches held and doesn't check it. Nothing of ours writes to either.
+
+- **At start** the two are compared (about 20 ms). They are the same: fine, whatever the version. They differ and the spare is the one every pedal seen has
+  (by its CRC): damaged, and a message says so. Anything else is left alone.
+- **USB:** `loader` (`state=ok|damaged|spare|other`), `loader repair`: only when damaged. Each 4 KB that differs is erased, written and read back. Only then does
+  the flash guard let the loader's 64 KB through (`flash_loader_open`).
+
+**Why:** a broken update mode is only noticed when it is needed, after an install that failed, and then only opening the pedal helps. While the app runs it can
+still be mended. Power lost in the repair leaves it broken as before, with the spare still whole: it can be done again.
+
+**Why not a recovery mode of our own:** the boot program knows only those two places, and changing it would risk the one part that nothing can repair.
+
 ## Shells
 
 `drivers/shellstore.c`, `drivers/shell.c`, `sdk/shell/`. See also [the shell SDK](../../firmware/sdk/shell/README.md) and
