@@ -3690,6 +3690,40 @@ if "command" in sym and "accept_upload" in sym:
     reply("chain fixed"); wr(sym["preset_cur"], pc_cur_)                       # (as before: no preset in use)
     for k_, v_ in (("s_exp_en", 0.0), ("s_exp_lo", 960.0), ("s_exp_hi", 3376.0)):
         wf(sym[k_], v_)
+    # build 198 (#130): a pedal's control, opened from its page, then a list opened from there: the way there at the top
+    # ("Settings>Expression Pedal>Built-in Pedal>Built-in Pedal, State 2") is longer than its buffer: it was written over the
+    # stack (the crash's PC was the text "te 2"). Every row that opens a list, on the Dual and the Tiny, both kinds of pages
+    def crumb_walk(model_, kind_, cc_, states_):
+        pd_clear(); wr(sym["hw_model"], model_); wr(sym["tiny"], int(model_ == 3)); wf(sym["s_pd"], kind_); wf(sym["s_pn"], states_)
+        if cc_ >= 160: wf(sym["s_pb"], 1.0); wf(sym["s_pa"], 1.0); wf(sym["s_pb"] + 4, 2.0); wf(sym["s_pa"] + 4, 1.0)
+        call("groups_order"); ccl(f"cc set g {cc_} delay_mix"); call("pd_poll"); call("pd_rebuild")
+        nm_ = exp_names()[1]; seen_ = []
+        for row_ in range(12):
+            for _ in range(8): call("ui_input", 0, 0, 1)
+            at_exp(nm_); press()
+            r_ = next((i_ for i_, n_ in enumerate(pd_names_()) if "elay" in n_ and "ix" in n_), -1)
+            if r_ < 0: return nm_, pd_names_()
+            for _ in range(60):
+                if int(ustr().split(".")[1].split(":")[0]) == r_: break
+                call("ui_input", 1, 0, 0)
+            press()
+            for _ in range(row_): call("ui_input", 1, 0, 0)
+            n_ = sel_name()
+            if n_.startswith("Remove") or any(x_.split(":")[0] == n_ for x_ in seen_): break
+            press(); call("ui_refresh"); seen_.append(n_ + (":list" if ustr().startswith("pick") else ""))
+            call("ui_input", 0, 0, 1)
+        return nm_, seen_
+    lh0 = rf(sym["s_list_hold"]); wf(sym["s_list_hold"], 0.0); call("prefs_apply")   # (a press opens a list, as the pedal comes)
+    cw = [crumb_walk(1, 1.0, 129, 2.0), crumb_walk(3, 1.0, 128, 1.0), crumb_walk(3, 1.0, 131, 4.0), crumb_walk(1, 1.0, 161, 2.0)]
+    check("app (build 198, #130): a pedal's control opened from its page, each of its lists opened (Parameter, State, Map ...): no "
+          "crash, on the Dual Stomp and the Tiny", all("Parameter:list" in c_[1] and "Map:list" in c_[1] for c_ in cw), f"{cw}")
+    wf(sym["s_list_hold"], lh0); call("prefs_apply")
+    for _ in range(8): call("ui_input", 0, 0, 1)
+    long_ = BUF2 + 0x300; mu.mem_write(long_, b"W" * 60 + b"\0"); after_ = bytes(mu.mem_read(sym["msg"] + 48, 32))
+    call("ui_message", long_, long_); m_ = bytes(mu.mem_read(sym["msg"], 48))
+    check("app (build 198): a message longer than its 48 bytes is cut, not written past its end",
+          bytes(mu.mem_read(sym["msg"] + 48, 32)) == after_ and m_ == b"W" * 47 + b"\0", f"{m_}")
+    wr(sym["tiny"], 0)
     wr(sym["hw_model"], 0); pd_clear(); call("pd_poll"); call("groups_order"); wr(G1, g1_0); setf("delay_mix", dm0); feed()
     for h in hk:
         mu.hook_del(h)

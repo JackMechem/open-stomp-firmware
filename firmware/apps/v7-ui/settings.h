@@ -221,7 +221,7 @@ UI_COLD static const char *lab_exp_ab(int i)              /* build 124: a pedal'
 }
 UI_COLD static void cced_title(void)
 {
-    static char t[32];
+    static char t[40];                                     /* ("Exp / Ctrl Footswitch, Footswitch 1": 35) */
     int c = sidx(&cced_cc);
     if (c >= EXP_CC) pd_idname(t, c);                      /* (build 124: the pedal's name, its state or button) */
     else fmt_u(put(t, "CC "), (uint32_t)c);

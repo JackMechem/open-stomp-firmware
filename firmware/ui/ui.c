@@ -175,6 +175,12 @@ static int h_ntiles;
 
 /* ---- tiny formatting (no libc) ------------------------------------------------------------------ */
 static char *put(char *o, const char *s) { while (*s) *o++ = *s++; *o = 0; return o; }
+static char *put_to(char *o, const char *s, const char *last)   /* build 198: put, cut at the buffer's last byte */
+{
+    while (*s && o < last) *o++ = *s++;
+    *o = 0;
+    return o;
+}
 static char *put_u(char *o, uint32_t v)
 {
     char t[11]; int n = 0;
@@ -629,12 +635,17 @@ static void usb_logo(int x, int y)                        /* 11 x 13: v60d, the 
 }
 /* build 104: in Settings, the way there: "Settings>MIDI" (> drawn as a chevron) */
 static int set_crumb(void) { return !ppage && ((mode == MODE_SETTINGS && sgrp >= 0) || (mode == MODE_PICK && pick_ret == MODE_SETTINGS)); }
-UI_COLD static void crumb(char *o)
+enum { CRUMB = 48 };                                       /* (the buffer: draw_status, status_hash) */
+UI_COLD static void crumb(char *b)
 {
-    o = put(o, "Settings");
+    char *o, *last = b + CRUMB - 1;
     int k0 = sdep > 2 ? sdep - 2 : 0;                      /* (the last two groups above at most) */
-    for (int k = k0; k < sdep; k++) { *o++ = '>'; o = put(o, G[sstk_g[k]].name); }
-    if (mode == MODE_PICK && sgrp >= 0) { *o++ = '>'; put(o, G[sgrp].name); }
+    do {                                                   /* build 198 (#130): again with one fewer when it is full: a
+                                                              pedal's names are long (it was written past the end) */
+        o = put(b, "Settings");
+        for (int k = k0; k < sdep; k++) o = put_to(put_to(o, ">", last), G[sstk_g[k]].name, last);
+        if (mode == MODE_PICK && sgrp >= 0) o = put_to(put_to(o, ">", last), G[sgrp].name, last);
+    } while (o == last && k0++ < sdep);
 }
 UI_COLD static int text_crumb(int x, int y, const char *s, uint16_t c)
 {
@@ -663,7 +674,7 @@ static void status_left(char *o)
 static int st_menu(void) { return MICON() && !mode && page < 0 ? 1 + (on_preset == 5) : 0; }   /* v62c: 2 the knob's on it */
 static void draw_status(void)
 {
-    char left[48], b[16];
+    char left[CRUMB], b[16];
     status_left(left);
     int edited = P && P->current() >= 0 && P->edited();
     lcd_fill(0, 0, LCD_W, ST_H, BG);
@@ -715,7 +726,7 @@ static void draw_status(void)
 }
 static uint32_t status_hash(void)
 {
-    char left[48];
+    char left[CRUMB];
     status_left(left);
     uint32_t h = hs(H0, left);
     h = hu(h, (uint32_t)dsp_pct); h = hu(h, (uint32_t)pw.pct); h = hu(h, pw.host | pw.charging << 1 | pw.bt << 2 | (uint32_t)pw.exp << 24 | (uint32_t)DRU.run << 3 | (uint32_t)DRU.beat << 4 | (uint32_t)DRU.bpm << 8);
@@ -1378,10 +1389,10 @@ static void tile_info2(int b, char *o, int w)              /* v58: a big tile's 
     *o = 0;
     if (placeholder(b) || PF.tiles || !is_on(b) || NP(b) < 2 || b == SP()) return;
     const struct ui_param *p = &PRM(b)[1];
-    char v[36], t[48], *q = put(t, p->name);
+    char v[36], t[48], *q = put_to(t, p->name, t + 30);
     *q++ = ' ';
     fmt_value(v, p, *p->v);
-    put(q, v);
+    put_to(q, v, t + sizeof t - 1);
     fit(o, t, F_SMALL, w - 14);
 }
 static void draw_sv_tile(int which)                      /* build 83: the Split view's back arrow, a row's "+" */
@@ -2521,7 +2532,7 @@ UI_COLD static void settings_rows(int all)
         uint32_t h = hu(hu(H0, (uint32_t)ssel), (uint32_t)sgrp);
         if (all || h != h_sbot) {
             char b[40];
-            if (ssel < 0) put(put(b, "Back to "), sdep > 0 ? G[sstk_g[sdep - 1]].name : "Settings");
+            if (ssel < 0) put_to(put(b, "Back to "), sdep > 0 ? G[sstk_g[sdep - 1]].name : "Settings", b + sizeof b - 1);
             help_bar(ssel < 0 ? b : s_param(ssel)->name, ssel < 0 ? 0 : G[sgrp].help[ssel]);
             h_sbot = h;
         }
@@ -2671,8 +2682,8 @@ static void draw_all(void)
 
 static void message(const char *a, const char *b)
 {
-    char *o = put(msg, a);
-    put(o, b);
+    const char *last = msg + sizeof msg - 1;               /* (build 198: cut there: both can be names) */
+    put_to(put_to(msg, a, last), b, last);
     msg_ticks = PF.msg_ticks ? PF.msg_ticks : 1;          /* (refreshes: 50 ms each) */
     if (suspended) return;                                 /* (shown when the UI is back) */
     if (new_view()) { custom_home_draw(0); return; }
@@ -3600,8 +3611,8 @@ int ui_selected(volatile float **v, char *label)
     if (!p || !p->v || p->fmt == UI_ACTION) return 0;
     *v = p->v;
     char t[48], *o = t;
-    if (head) { o = put(o, head); o = put(o, ": "); }
-    put(o, p->name);
+    if (head) o = put(put_to(o, head, t + 30), ": ");      /* (build 198: cut to fit) */
+    put_to(o, p->name, t + sizeof t - 1);
     fit(label, t, F_SMALL, 300);
     return 1;
 }

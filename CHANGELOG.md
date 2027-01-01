@@ -10,7 +10,7 @@ New features come out first in betas: pre-releases like `1.1.0-beta.1`, for tryi
 
 ## [2.0.0] - in beta
 
-Not a stable release yet: these changes are in 2.0.0-beta.1 (build 197). The earlier betas, numbered 1.2.2, have some of them: see
+Not a stable release yet: these changes are in 2.0.0-beta.2 (build 198). The earlier betas, numbered 1.2.2, have some of them: see
 **Betas** below. It is 2.0.0 because the pedal stores models, IRs, effects and shells another way: older versions don't find what is saved
 with this one, so it needs Open Stomp Manager 0.14.0-beta.1 or newer, which converts a backup when you go back.
 
@@ -103,6 +103,9 @@ with this one, so it needs Open Stomp Manager 0.14.0-beta.1 or newer, which conv
 
 ### Fixed
 
+- **A crash when editing an expression pedal's mapping**: opening a list there, such as Parameter or Map, could crash the
+  pedal. The path at the top of the screen was longer than the room kept for it, since 1.2.0. Long messages are cut to fit
+  now too. ([#130](https://github.com/JackMechem/open-stomp-firmware/issues/130)) (build 198)
 - **A pedal that had crashed could get stuck on the crash screen** (1.2.2-beta.3 to beta.5): pressing the edit knob to
   continue restarted it, and the same screen came back. It goes on now. (build 186)
 - **A shell could stop by itself with a heavy preset**: its time limit also counted the time the sound takes. Only its own
@@ -128,6 +131,8 @@ with this one, so it needs Open Stomp Manager 0.14.0-beta.1 or newer, which conv
 
 ### Betas
 
+- **2.0.0-beta.2** (build 198): fixes a crash when opening a list in an expression pedal's mapping. Use it with Open Stomp Manager
+  0.14.0-beta.1.
 - **2.0.0-beta.1** (build 197): one storage for models, IRs, effects and shells, effect modules over Bluetooth, and the Glass style no
   longer stops. Needs Open Stomp Manager 0.14.0-beta.1.
 - **1.2.2-beta.7** (build 190): Doom, sent from Open Stomp Manager, and loading loops from WAV files works again. Use it with Open Stomp Manager
