@@ -126,8 +126,8 @@ static volatile float rev_kv[5][4] = {{0.5f, 0.6f, 0.3f}, {0.5f, 20, 0.5f, 0.35f
 #define NAM_IMAGE_MAX 12288u
 #define IR_IMAGE_MAX (SLOT_HDR + 16u + 4u * IR_MAX)
 #define M_SLOT0  0
-#define M_USB    SLOT_COUNT
-#define M_COUNT  (M_USB + 1)
+#define M_USB    SLOT_FIRST                                /* (in presets: it stays 100 with more slots after it) */
+#define M_COUNT  SLOT_COUNT
 #define OCRAM_BUF __attribute__((section(".ocram"), aligned(4)))   /* not hot: keep DTCM for DSP (zeroed at start since
                                                                      build 109, like .bss) */
 /* build 139: the main loop's upload buffers in SDRAM (cached; not zeroed: written before they are read), to leave
@@ -272,6 +272,12 @@ static void out_write(const char *s) { if (out_ble) ble_text(s); else usb_write(
 static char *put(char *o, const char *s);
 static int flash_ok;
 
+/* The slots in use (and the USB upload), build 199: as many as the flash holds. A model's variants are together, the models in the order
+ * of their first slot. Their names stay in the flash: read when shown. */
+struct pk_list {
+    int n, ng, usb;                                       /* usb: the upload is in it */
+    struct pk_ent { uint32_t at, model; } e[POOL_ITEMS + 1];   /* at: the model it belongs to << 16 | the slot's number; model: its name's hash */
+};
 struct picker {
     int kind;                                             /* SLOT_KIND_NAM / SLOT_KIND_IR */
     volatile float *sel;                                  /* the list's UI parameter */
@@ -279,7 +285,7 @@ struct picker {
     uint32_t usb_cap, usb_len, usb_gen;                   /* usb_len: payload bytes, 0 = empty */
     float usb_loud;
     char usb_label[56];
-    struct slot_info *slot;                               /* SLOT_COUNT headers (OCRAM: cold, and DTCM is full) */
+    struct pk_list *l;                                    /* what it lists */
     uint32_t slot_gen;                                    /* +1 per save/delete: reload a playing slot */
     int loaded, err;                                      /* loaded entry (-1: none), last load error */
     uint32_t usb_gen_loaded, slot_gen_loaded;
@@ -287,55 +293,57 @@ struct picker {
     /* Model / Variant (v37): slots named "Model | Variant" are grouped; the Amp / Cab page shows a Model list and,
      * when the model has more than one, a Variant list. These are views of *sel (the slot: what presets store). */
     volatile float *gsel, *vsel;                          /* the Model and Variant rows' values */
-    int8_t gof[M_COUNT];                                  /* each entry's model (-1: empty) */
-    int8_t ghead[M_COUNT];                                /* each model's first entry */
-    int ng, g_seen, v_seen;
+    int ng, g_seen, v_seen;                               /* ng: how many models */
     /* build 139: the second Amp's / Cab's picker: its engine (1), and the first's picker, whose slot list and USB entry
      * it shares (copied in by pk_update); it loads only while its block is in the chain (inst) */
     int eng;
     struct picker *main;
     int inst;
 };
-static struct slot_info nam_slots[SLOT_COUNT] OCRAM_BUF, ir_slots[SLOT_COUNT] OCRAM_BUF;
+static __attribute__((section(".tuner.slots"), aligned(8))) struct pk_list nam_slots, ir_slots;
 static volatile float amp_grp, amp_var, cab_grp, cab_var;   /* (UI only: not preset keys) */
 static struct picker pk_nam = {.kind = SLOT_KIND_NAM, .sel = &amp_model, .gsel = &amp_grp, .vsel = &amp_var, .usb_image = usb_nam_image,
-                               .usb_cap = NAM_IMAGE_MAX, .usb_label = "USB (empty)", .slot = nam_slots, .loaded = -1};
+                               .usb_cap = NAM_IMAGE_MAX, .usb_label = "USB (empty)", .l = &nam_slots, .loaded = -1};
 static struct picker pk_ir = {.kind = SLOT_KIND_IR, .sel = &cab_ir, .gsel = &cab_grp, .vsel = &cab_var, .usb_image = usb_ir_image,
-                              .usb_cap = IR_IMAGE_MAX, .usb_label = "USB (empty)", .slot = ir_slots, .loaded = -1};
+                              .usb_cap = IR_IMAGE_MAX, .usb_label = "USB (empty)", .l = &ir_slots, .loaded = -1};
 static volatile float x_type[DSP_NX], xk[DSP_NX][DSP_XK];   /* (v58's copies' values, below) */
 static volatile float amp2_grp, amp2_var, cab2_grp, cab2_var;
 static struct picker pk_nam2 = {.kind = SLOT_KIND_NAM, .sel = &x_type[DSP_AMP2], .gsel = &amp2_grp, .vsel = &amp2_var,
                                 .usb_image = usb_nam_image, .usb_cap = NAM_IMAGE_MAX, .usb_label = "USB (empty)",
-                                .slot = nam_slots, .loaded = -1, .eng = 1, .main = &pk_nam, .inst = DSP_X0 + DSP_AMP2};
+                                .l = &nam_slots, .loaded = -1, .eng = 1, .main = &pk_nam, .inst = DSP_X0 + DSP_AMP2};
 static struct picker pk_ir2 = {.kind = SLOT_KIND_IR, .sel = &x_type[DSP_CAB2], .gsel = &cab2_grp, .vsel = &cab2_var,
                                .usb_image = usb_ir_image, .usb_cap = IR_IMAGE_MAX, .usb_label = "USB (empty)",
-                               .slot = ir_slots, .loaded = -1, .eng = 1, .main = &pk_ir, .inst = DSP_X0 + DSP_CAB2};
+                               .l = &ir_slots, .loaded = -1, .eng = 1, .main = &pk_ir, .inst = DSP_X0 + DSP_CAB2};
 static struct picker *last_upload = &pk_nam;              /* what "save N" stores */
 
-static void scan_slots(struct picker *pk)
-{
-    for (int i = 0; i < SLOT_COUNT; i++) {
-        if (!flash_ok || slot_info(pk->kind, i, &pk->slot[i])) pk->slot[i].used = 0;
-        pk->slot[i].name[47] = 0;
-    }
-}
 static char *fmt_u(char *o, uint32_t v);
-/* "12 name" or "12 (empty)", made when asked (a few rotating buffers: callers copy it before the next ones) */
+/* a slot's name (empty: none), made when asked (a few rotating buffers: callers copy it before the next ones) */
+static const char *slot_name(const struct picker *pk, int i)
+{
+    static struct slot_info si[4] UI_OCRAM;
+    static unsigned k;
+    struct slot_info *s = &si[k++ & 3];
+    if (!flash_ok || slot_info(pk->kind, i, s) || !s->used) s->name[0] = 0;
+    return s->name;
+}
+/* "12 name" or "12 (empty)" (as slot_name) */
 static const char *slot_label(const struct picker *pk, int i)
 {
     static char buf[4][56];
     static unsigned k;
+    const char *nm = slot_name(pk, i);
     char *b = buf[k++ & 3], *o = fmt_u(b, (uint32_t)i + 1);
     *o++ = ' ';
-    put(o, pk->slot[i].used ? pk->slot[i].name : "(empty)");
+    put(o, nm[0] ? nm : "(empty)");
     return b;
 }
 
-static int pk_available(const struct picker *pk, int i)
+static int pk_pos(const struct picker *pk, int i)          /* where entry i is in the list; -1: it isn't */
 {
-    if (i >= M_SLOT0 && i < M_USB) return pk->slot[i].used;
-    return i == M_USB && pk->usb_len;
+    for (int k = 0; k < pk->l->n; k++) if ((int)(pk->l->e[k].at & 0xFFFFu) == i) return k;
+    return -1;
 }
+static int pk_available(const struct picker *pk, int i) { return pk_pos(pk, i) >= 0; }
 
 static const char *pk_label(const struct picker *pk, int i)
 {
@@ -407,24 +415,28 @@ static int light_ok(const uint8_t *b, uint32_t len)        /* a whole one */
     uint32_t n = rd32le(b + 8);
     return rd32le(b) == 0x544C534Fu && n >= 16 && n <= len && n <= LIGHT_MAX && crc32_image(b + 16, n - 16, CRC_NO_SKIP) == rd32le(b + 12);
 }
-static void light_try(int e, int i)
+static void light_try(int e, int i, uint32_t crc)          /* crc: the model's */
 {
     const struct pool_item *p = pool_get(POOL_LIGHT, (uint32_t)i);
     if (!p || p->size > LIGHT_MAX || flash_read(pool_file(p), rx_buf, p->size) || !light_ok(rx_buf, p->size)) return;
-    light_load_at(e, rx_buf, rd32le(rx_buf + 8), pk_nam.slot[i].payload_crc);
+    light_load_at(e, rx_buf, rd32le(rx_buf + 8), crc);
 }
 
-/* First available entry from i stepping by dir, or -1. */
+/* The nearest entry from i on in direction dir, or -1. */
 static int pk_find(const struct picker *pk, int i, int dir)
 {
-    while (i >= 0 && i < M_COUNT && !pk_available(pk, i)) i += dir;
-    return i >= 0 && i < M_COUNT ? i : -1;
+    int b = -1;
+    for (int k = 0; k < pk->l->n; k++) {
+        const int x = (int)(pk->l->e[k].at & 0xFFFFu);
+        if ((x - i) * dir >= 0 && (b < 0 || (b - x) * dir > 0)) b = x;
+    }
+    return b;
 }
 
 /* ---- Model / Variant (v37) ------------------------------------------------------------------
  * A saved slot named "Model | Variant" (tools/oslink.py import names a pack's files so) is a variant of Model; any
  * other name is a model of its own, as is the USB upload. Models are listed in the order of their first slot. */
-static const char *pk_entry_name(const struct picker *pk, int e) { return e == M_USB ? pk->usb_label : pk->slot[e].name; }
+static const char *pk_entry_name(const struct picker *pk, int e) { return e == M_USB ? pk->usb_label : slot_name(pk, e); }
 static int model_len(const char *s)                       /* the "Model" part's length (all of a plain name) */
 {
     int i = 0;
@@ -432,41 +444,58 @@ static int model_len(const char *s)                       /* the "Model" part's 
     return i;
 }
 static const char *variant_part(const char *s) { int n = model_len(s); return s[n] ? s + n + 3 : s; }
-static int same_model(const struct picker *pk, int a, int b)
+static void pk_sort(struct pk_list *l)
 {
-    if (a == M_USB || b == M_USB) return a == b;
-    const char *x = pk->slot[a].name, *y = pk->slot[b].name;
-    int n = model_len(x);
-    if (n != model_len(y) || !x[n] || !y[n]) return a == b;   /* plain names: a model each */
-    for (int i = 0; i < n; i++) if (x[i] != y[i]) return 0;
-    return 1;
+    for (int i = 1; i < l->n; i++) {
+        const struct pk_ent x = l->e[i];
+        int k = i;
+        for (; k && l->e[k - 1].at > x.at; k--) l->e[k] = l->e[k - 1];
+        l->e[k] = x;
+    }
 }
-__attribute__((noipa)) static void pk_groups(struct picker *pk)   /* (every pass: 101 entries, cheap; tests call it) */
+__attribute__((noipa)) static void scan_slots(struct picker *pk)   /* the list afresh: after a save, a delete, a rename, the first upload */
+{
+    struct pk_list *l = pk->l;
+    const struct pool_item *p;
+    struct slot_info si;
+    l->n = l->ng = 0;
+    for (int i = 0; flash_ok && (p = pool_at(i)) != 0; i++) {
+        if (p->kind != (pk->kind == SLOT_KIND_NAM ? POOL_NAM : POOL_IR) || p->stale || p->num >= SLOT_COUNT || p->num == M_USB || slot_info_of(p, &si) || !si.used) continue;
+        const int n = model_len(si.name);
+        uint32_t h = 2166136261u;
+        for (int k = 0; k < n; k++) h = (h ^ (uint8_t)si.name[k]) * 16777619u;
+        l->e[l->n++] = (struct pk_ent){p->num, n && si.name[n] && h ? h : 0};   /* (0: a plain name: a model of its own) */
+    }
+    l->usb = pk->usb_len != 0;
+    if (l->usb) l->e[l->n++] = (struct pk_ent){M_USB, 0};
+    pk_sort(l);
+    for (int i = 0; i < l->n; i++) {                      /* (in the order of their numbers) */
+        int k = 0;
+        while (k < i && (!l->e[i].model || l->e[k].model != l->e[i].model)) k++;
+        l->e[i].at |= k < i ? l->e[k].at & 0xFFFF0000u : (uint32_t)l->ng++ << 16;
+    }
+    pk_sort(l);
+}
+__attribute__((noipa)) static void pk_groups(struct picker *pk)   /* (every pass; tests call it) */
 {
     if (pk->main) {                                       /* build 139: the second Amp's / Cab's: the first's list */
         const struct picker *m = pk->main;
         pk->usb_len = m->usb_len; pk->usb_gen = m->usb_gen; pk->usb_loud = m->usb_loud; pk->slot_gen = m->slot_gen;
         for (int i = 0; i < (int)sizeof pk->usb_label; i++) pk->usb_label[i] = m->usb_label[i];
     }
-    pk->ng = 0;
-    for (int e = 0; e < M_COUNT; e++) {
-        pk->gof[e] = -1;
-        if (!pk_available(pk, e)) continue;
-        for (int g = 0; g < pk->ng && pk->gof[e] < 0; g++)
-            if (same_model(pk, pk->ghead[g], e)) pk->gof[e] = (int8_t)g;
-        if (pk->gof[e] < 0) { pk->ghead[pk->ng] = (int8_t)e; pk->gof[e] = (int8_t)pk->ng++; }
-    }
+    if (pk->l->usb != (pk->usb_len != 0)) scan_slots(pk);
+    pk->ng = pk->l->ng;
 }
-static int pk_nvar(const struct picker *pk, int g)
+static int pk_first(const struct picker *pk, int g)        /* where model g's variants start in the list */
 {
-    int n = 0;
-    for (int e = 0; e < M_COUNT; e++) n += pk->gof[e] == g && g >= 0;
-    return n;
+    int a = 0, b = pk->l->n;
+    while (a < b) { const int m = (a + b) >> 1; if ((int)(pk->l->e[m].at >> 16) < g) a = m + 1; else b = m; }
+    return a;
 }
+static int pk_nvar(const struct picker *pk, int g) { return g < 0 ? 0 : pk_first(pk, g + 1) - pk_first(pk, g); }
 static int pk_var_entry(const struct picker *pk, int g, int v)   /* model g's variant v, or -1 */
 {
-    for (int e = 0; e < M_COUNT; e++) if (pk->gof[e] == g && g >= 0 && v-- == 0) return e;
-    return -1;
+    return g < 0 || v < 0 || v >= pk_nvar(pk, g) ? -1 : (int)(pk->l->e[pk_first(pk, g) + v].at & 0xFFFFu);
 }
 static int streq(const char *a, const char *b) { while (*a && *a == *b) { a++; b++; } return *a == *b; }
 /* the Model / Variant rows were turned: pick the slot (a new model keeps the variant's name if it has it, e.g. the
@@ -476,10 +505,13 @@ __attribute__((noipa)) static void pk_rows_in(struct picker *pk)
     int g = (int)(*pk->gsel + 0.5f), v = (int)(*pk->vsel + 0.5f), cur = (int)(*pk->sel + 0.5f), e = -1;
     if (g != pk->g_seen && g >= 0 && g < pk->ng) {
         int n = pk_nvar(pk, g);
-        const char *cv = cur >= 0 && cur < M_COUNT && pk->gof[cur] >= 0 ? variant_part(pk_entry_name(pk, cur)) : 0;
-        for (int k = 0; k < n && e < 0 && cv; k++) {
+        const int has = pk_available(pk, cur);
+        char cv[56];
+        if (has) put(cv, variant_part(pk_entry_name(pk, cur)));
+        for (int k = 0; k < n && e < 0 && has; k++) {
             int x = pk_var_entry(pk, g, k);
-            if (streq(variant_part(pk_entry_name(pk, x)), cv) && pk_entry_name(pk, x)[model_len(pk_entry_name(pk, x))]) e = x;
+            const char *nm = pk_entry_name(pk, x);
+            if (nm[model_len(nm)] && streq(variant_part(nm), cv)) e = x;
         }
         if (e < 0) e = pk_var_entry(pk, g, pk->v_seen < n ? pk->v_seen : 0);
     } else if (v != pk->v_seen && g == pk->g_seen) {
@@ -489,9 +521,7 @@ __attribute__((noipa)) static void pk_rows_in(struct picker *pk)
 }
 __attribute__((noipa)) static void pk_rows_out(struct picker *pk)   /* the slot (a preset, USB, a skip) -> the rows */
 {
-    int e = (int)(*pk->sel + 0.5f), g = e >= 0 && e < M_COUNT ? pk->gof[e] : -1, v = 0;
-    if (g < 0) g = 0;
-    else for (int x = 0; x < e; x++) v += pk->gof[x] == g;
+    int at = pk_pos(pk, (int)(*pk->sel + 0.5f)), g = at < 0 ? 0 : (int)(pk->l->e[at].at >> 16), v = at < 0 ? 0 : at - pk_first(pk, g);
     *pk->gsel = (float)g; *pk->vsel = (float)v;
     pk->g_seen = g; pk->v_seen = v;
 }
@@ -500,7 +530,7 @@ static const char *pk_model_label(const struct picker *pk, int g)
 {
     if (pk->ng == 0) return "None";
     if (g < 0 || g >= pk->ng) return "?";
-    const char *s = pk_entry_name(pk, pk->ghead[g]);
+    const char *s = pk_entry_name(pk, pk_var_entry(pk, g, 0));
     char *b = lab_buf();
     int n = model_len(s), i = 0;
     for (; i < n && i < 47; i++) b[i] = s[i];
@@ -3605,7 +3635,8 @@ UI_COLD static char *accept_light(char *b)                 /* build 195: a fitte
     const uint32_t i = (uint32_t)up.keep;
     if (crc32_image(rx_buf, up.len, CRC_NO_SKIP) != up.crc) return put(o, "crc");
     if (!light_ok(rx_buf, up.len)) return put(o, "not a filter");
-    if (!pk_nam.slot[i].used || rd32le(rx_buf + 16) != pk_nam.slot[i].payload_crc) return put(o, "not for this model");
+    struct slot_info si;
+    if (slot_info(SLOT_KIND_NAM, (int)i, &si) || !si.used || rd32le(rx_buf + 16) != si.payload_crc) return put(o, "not for this model");
     const int e = pool_put(POOL_LIGHT, i, 0, rx_buf, up.len, up.crc);
     if (e) return put(o, e == POOL_FULL ? "full" : "flash");
     pk_nam.slot_gen++;                                     /* (one that plays is loaded again, with it) */
@@ -3686,16 +3717,18 @@ __attribute__((noipa)) static void pk_update(struct picker *pk)   /* (noipa: tes
         return;
     }
     if (want == pk->loaded && !(want == M_USB && pk->usb_gen != pk->usb_gen_loaded) &&
-        !(want < M_USB && pk->slot_gen != pk->slot_gen_loaded))
+        !(want != M_USB && pk->slot_gen != pk->slot_gen_loaded))
         return;
     audio_dsp_pause(1);
     const uint8_t *blob;
     int n;
     const char *name;
     float loud;
-    if (want < M_USB) {
+    struct slot_info si = {.used = 0};
+    if (want != M_USB) {
         n = slot_load(pk->kind, want, rx_buf, sizeof rx_buf);
-        blob = rx_buf; name = pk->slot[want].name; loud = pk->slot[want].loudness;
+        slot_info(pk->kind, want, &si);
+        blob = rx_buf; name = si.name; loud = si.loudness;
         pk->slot_gen_loaded = pk->slot_gen;
     } else {
         n = (int)pk->usb_len;
@@ -3705,9 +3738,9 @@ __attribute__((noipa)) static void pk_update(struct picker *pk)   /* (noipa: tes
     if (nam) light_unload_at(en);                         /* (v73: its memory is after the model's) */
     pk->err = n <= 0 ? -100 : nam ? nam_load_at(en, blob, (uint32_t)n) : ir_load_at(en, blob, (uint32_t)n);
     if (pk->err) { if (nam) nam_unload_at(en); else ir_unload_at(en); }
-    if (nam) amp_level_loaded(en, pk->err ? 0u : want < M_USB ? pk->slot[want].payload_crc : rd32le(pk->usb_image + 16), loud);   /* (#98: its
+    if (nam) amp_level_loaded(en, pk->err ? 0u : want != M_USB ? si.payload_crc : rd32le(pk->usb_image + 16), loud);   /* (#98: its
                                                               checksum, the slot header's: a learned level) */
-    if (nam && !pk->err && want < M_USB) light_try(en, want);   /* (rx_buf is free again: the model is in place) */
+    if (nam && !pk->err && want != M_USB) light_try(en, want, si.payload_crc);   /* (rx_buf is free again: the model is in place) */
     if (nam) amp_sync();
     int k = 0;
     for (; k < 47 && name[k]; k++) pk->name[k] = name[k];

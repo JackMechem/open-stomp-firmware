@@ -8,18 +8,18 @@ the pedal's own, from build 70; 1209:0001 before).
     oslink.py load FILE [name]       FILE = MODEL.nam (A2-Lite submodel) or IR.wav: convert and load it
                                      into the pedal (RAM only: it plays until power-off, as "USB: <name>"
                                      in Amp > Model or Cab > IR)
-    oslink.py save FILE SLOT [name]  load, then store it in slot 1..50 of its kind (survives power-off)
+    oslink.py save FILE SLOT [name]  load, then store it in slot SLOT of its kind (survives power-off)
     oslink.py import PATH... [--dry-run]
                                      bulk import: .nam files and IR .wavs, .zip packs and folders into the next
                                      empty slots of their kind; one already saved under the same name is
-                                     skipped; stops a kind when its 100 slots are full. Each zip, and each folder
+                                     skipped; stops when there is no room (before build 199: a kind when its 100 slots are full). Each zip, and each folder
                                      holding files, is a pack: with more than one file of a kind its files are
                                      named "Model | Variant" (Model = the zip / folder, Variant = the file name
                                      without the words they all share), shown on the pedal as a Model list and a
                                      Variant list (v37). A folder holding only folders / zips: each is a pack.
     oslink.py light SLOT FILE.oslt   write a model's Light amp data (tools/namlight.py) to NAM slot SLOT's last
                                      4 KB; the pedal uses it only with the model it was made for (v73)
-    oslink.py slots [ir]             list the 100 NAM (or IR) slots
+    oslink.py slots [ir]             list the NAM (or IR) slots
     oslink.py delete SLOT [ir]       empty a slot
     oslink.py flash [OFFSET]         read-only: chip id, guard counter, 16 bytes at OFFSET
     oslink.py fx                     the effect modules on the pedal (v77): factory and installed
@@ -274,6 +274,7 @@ class Link:
         """{slot number: name or None} for kind "nam" or "ir"."""
         out = {}
         for l in self.command("slots" + (" ir" if kind == "ir" else ""), ("ok slots", "err")):
+            self.no_limit = l.startswith("ok slots used=")     # (the last line, build 199)
             n, _, name = l.partition(" ")
             if n.isdigit():
                 out[int(n)] = None if name == "(empty)" else name
@@ -315,7 +316,13 @@ def nam_image(nam_json, name=None, fallback="model"):
     return nam2os.slot_image(nam2os.SLOT_KIND_NAM, blob, name, loud), name, loud, info
 
 
-SLOTS = 100                                                  # per kind (firmware/drivers/slots.h; 50 before v38)
+SLOTS = 100                                                  # per kind before build 199 (firmware/drivers/slots.h; 50 before v38)
+SLOT_MAX = 4096                                              # build 199: as many as there is room for, their numbers up to this; 101 is none
+
+
+def free_slot(slots, no_limit):
+    """The first free number in {number: name}; None: every slot is used."""
+    return next((n for n in range(1, (SLOT_MAX if no_limit else SLOTS) + 1) if slots.get(n) is None and not (no_limit and n == SLOTS + 1)), None)
 
 
 EXTS = (".nam", ".wav")
@@ -453,10 +460,11 @@ def import_files(paths, dry_run=False):
         sys.exit("nothing to import")
     link = None if dry_run else Link()
     have = {k: (link.slots(k) if link else {}) for k in ("nam", "ir")}
+    no_limit = bool(link and getattr(link, "no_limit", False))
     for kind in ("nam", "ir"):
         need = sum(1 for p in plan if p[3] == kind and p[1] not in have[kind].values())
         free = sum(1 for n in range(1, SLOTS + 1) if have[kind].get(n) is None)
-        if need > free:
+        if need > free and not no_limit:
             print(f"note: {need} {kind.upper()} files to import, {free} free {kind.upper()} slots: the last "
                   f"{need - free} won't fit")
     saved = skipped = failed = 0
@@ -473,7 +481,7 @@ def import_files(paths, dry_run=False):
                   f"{next(n for n, v in slots.items() if v == name)}")
             skipped += 1
             continue
-        free = next((n for n in range(1, SLOTS + 1) if slots.get(n) is None), None)
+        free = free_slot(slots, no_limit)
         if free is None:
             print(f"FULL  {disp}: all {SLOTS} {kind.upper()} slots are used (oslink.py delete N{' ir' if kind == 'ir' else ''})")
             failed += 1
@@ -512,8 +520,8 @@ def main():
         os.close(fd)
         slot = int(sys.argv[3]) if cmd == "save" else None
         name_arg = sys.argv[4] if cmd == "save" and len(sys.argv) > 4 else sys.argv[3] if cmd == "load" and len(sys.argv) > 3 else None
-        if slot is not None and not 1 <= slot <= SLOTS:
-            sys.exit(f"slot must be 1..{SLOTS}")
+        if slot is not None and not 1 <= slot <= SLOT_MAX:
+            sys.exit(f"slot must be 1..{SLOT_MAX}")
         try:
             img, kind, name, desc = file_image(sys.argv[2], name_arg)
         except ValueError as e:
@@ -532,8 +540,8 @@ def main():
         if len(sys.argv) < 4:
             sys.exit("usage: oslink.py light SLOT FILE.oslt")
         slot, data = int(sys.argv[2]), open(sys.argv[3], "rb").read()
-        if not 1 <= slot <= SLOTS:
-            sys.exit(f"slot must be 1..{SLOTS}")
+        if not 1 <= slot <= SLOT_MAX:
+            sys.exit(f"slot must be 1..{SLOT_MAX}")
         if data[:4] != b"OSLT" or len(data) > LIGHT_MAX:
             sys.exit(f"{sys.argv[3]}: not Light data (tools/namlight.py makes it)")
         link = Link()

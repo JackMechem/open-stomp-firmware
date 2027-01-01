@@ -12,7 +12,10 @@
 #pragma once
 #include <stdint.h>
 
-#define SLOT_COUNT     100
+#define SLOT_COUNT     4096                                /* a slot's number is below this (build 199; before: 100). No limit: the flash
+                                                              holds about half as many, whatever they are */
+#define SLOT_FIRST     100                                 /* as many as older firmware has; number 100 is no slot: in a preset it
+                                                              means the USB upload */
 #define SLOT_KIND_NAM  1
 #define SLOT_KIND_IR   2
 #define SLOT_HDR_SIZE  72u
@@ -27,6 +30,8 @@ struct slot_info {
 #define SLOT_FULL (-40)                                    /* slot_save: no room */
 uint32_t slot_offset(int kind, int i);                      /* where its image is in the flash; 0: the slot is empty */
 uint32_t slot_capacity(int kind);                           /* bytes per slot incl. header */
+struct pool_item;
+int slot_info_of(const struct pool_item *p, struct slot_info *out);   /* an item's (pool.h) */
 int slot_info(int kind, int i, struct slot_info *out);      /* reads the header only */
 /* Reads the payload into buf (cap bytes) and checks its CRC. Returns the length, or < 0. */
 int slot_load(int kind, int i, void *buf, uint32_t cap);

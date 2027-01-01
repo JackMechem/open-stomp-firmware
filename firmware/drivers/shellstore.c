@@ -13,7 +13,7 @@
                                                                   driver would go to ITCM; the commands have them) */
 #endif
 
-static __attribute__((section(".sdram"), aligned(8))) struct shellinfo shs_list[SHELLSTORE_LIST];
+static __attribute__((section(".tuner.shells"), aligned(8))) struct shellinfo shs_list[SHELLSTORE_MAX];   /* (the tuner's megabyte has room) */
 static int n_s, model_s;
 
 /* made for this pedal (0: a pedal that doesn't say what it is: any) */
@@ -41,7 +41,7 @@ COLD int shellstore_build(int model)
     const struct pool_item *p;
     model_s = model;
     n_s = 0;
-    for (int j = 0; (p = pool_at(j)) != 0 && n_s < SHELLSTORE_LIST; j++) {
+    for (int j = 0; (p = pool_at(j)) != 0 && n_s < SHELLSTORE_MAX; j++) {
         struct shellinfo *s = &shs_list[n_s];
         struct oss_header h;
         if (p->kind != POOL_SHELL || p->stale || flash_read(pool_file(p), &h, sizeof h)) continue;
@@ -109,7 +109,6 @@ COLD int shellstore_put(const uint8_t *f, uint32_t len, const struct shellinfo *
     const uint32_t num = osfx_number(id);
     const struct shellinfo *was = shellstore_find(num);
     for (int i = 0; was && i < 24; i++) if (was->id[i] != id[i]) return SHSE_CLASH; else if (!id[i]) break;   /* (two ids, one number) */
-    if (!was && n_s >= SHELLSTORE_MAX) return SHSE_FULL;
     const int e = pool_put(POOL_SHELL, num, id, f, len, h.crc);
     shellstore_build(model_s);
     *got = shellstore_find(num);

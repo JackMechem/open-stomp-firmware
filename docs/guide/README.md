@@ -23,7 +23,7 @@ pedal: read [Install](install.md) first, risks included.
 | Audio | Stereo or mono output, a USB audio interface (record the processed or dry sound), Bluetooth audio from a phone, a Mixer page with level meters |
 | Setup | Any action on any button, eight screen themes, and a switch back to the old way for every changed behaviour |
 
-Up to 100 NAM models and 100 IRs live on the pedal. You load them with
+NAM models and IRs live on the pedal, as many as fit in its storage. You load them with
 [Open Stomp Manager](https://open-stomp.dev/manager/), the desktop app for Linux, macOS and Windows, which also
 installs the firmware, edits every preset and setting, and backs up the pedal.
 

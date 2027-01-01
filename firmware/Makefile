@@ -210,7 +210,7 @@ $(OUT)/%.elf: $$(if $$(filter v7-ui,$$*),$(OUT)/fxpack.o $(SHELL_OBJ)) $$(wildca
 	$(SIZE) $@
 
 # v75: the firmware's own effect types as modules, packed into the resource area (tools/fxmods.py; drivers/fxmods.c)
-FXMOD_DEPS = ../tools/fxmods.py ../tools/osfx.py dsp/modules/engine.cpp dsp/fx_engine.h dsp/fx_types.h dsp/od_fx.h \
+FXMOD_DEPS = apps/v7-ui/help.txt ../tools/fxmods.py ../tools/osfx.py dsp/modules/engine.cpp dsp/fx_engine.h dsp/fx_types.h dsp/od_fx.h \
              dsp/os_fx.h dsp/os_math.h dsp/os4_fir.h dsp/eq_design.h sdk/os/osfx_abi.h sdk/module/module.ld
 $(OUT)/fxpack.S: $(FXMOD_DEPS)
 	@mkdir -p $(OUT)

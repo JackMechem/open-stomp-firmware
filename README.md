@@ -49,7 +49,7 @@ YOUR HEARING, ARISING FROM THE USE OF THIS SOFTWARE. If you are not comfortable 
 | Setup | Any action on any button or combination of buttons (Settings > Knob and Buttons > Button Shortcuts); switches that bring back earlier behaviour |
 | Safety | DSP load shown on screen; overload protection, an overload guard when adding blocks, a grace period on preset changes |
 
-Up to 100 NAM models and 100 IRs live on the pedal. They are loaded with **[Open Stomp Manager](https://github.com/JackMechem/open-stomp-manager)**,
+NAM models and IRs live on the pedal, as many as fit in its storage. They are loaded with **[Open Stomp Manager](https://github.com/JackMechem/open-stomp-manager)**,
 the desktop app for Linux, macOS and Windows, which also installs the firmware, edits every preset and setting, mirrors
 the pedal's screen, and backs up the pedal's data.
 

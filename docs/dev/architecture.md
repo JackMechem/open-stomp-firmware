@@ -86,7 +86,7 @@ doesn't fit, look for data that can move to the resource area, or code that can 
 | `0x60700000..0x60A80000` | Shared storage too (older firmware: 63 places of 32 KB for effects, then 11 of 128 KB for shells); its first sector: the hidden list | `drivers/pool.h`, `drivers/fxstore.h`, `drivers/shellstore.h` |
 | `0x60900000..0x60920000` | ... in it: the shell chosen and the shells' settings | `drivers/shellval.h` |
 | `0x60EE0000..0x60F58000` | Shared storage (older firmware: NAM and IR slots 1 to 10) | `drivers/pool.h` |
-| `0x60F58000..0x61000000` | The last-used log, settings (two images: `0x60F59000`, then `0x60F5B000` for what doesn't fit), the crash log (`0x60F5A000`: up to 16 records of 256 bytes), each NAM model's Normalize (`0x60F5C000`, build 163), presets 1 to 20 | `drivers/slots.h`, `drivers/presets.h`, `apps/v7-ui/levels.h` |
+| `0x60F58000..0x61000000` | The last-used log, settings (two images: `0x60F59000`, then `0x60F5B000` for what doesn't fit), the crash log (`0x60F5A000`: up to 16 records of 256 bytes), each NAM model's Normalize (`0x60F5C000`, build 163; up to four sectors from build 199), presets 1 to 20 | `drivers/slots.h`, `drivers/presets.h`, `apps/v7-ui/levels.h` |
 
 `drivers/flash.h` lists the only ranges the firmware may erase or program. Presets and settings are stored as
 key / value pairs by name, so presets keep working when the firmware adds or drops a parameter. One image holds
