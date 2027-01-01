@@ -10,7 +10,8 @@
  * follows the model into both Amps and every preset, survives a rename and is dropped with the model. Not a preset key:
  * presets, scenes and CCs don't change it.
  *
- * Storage, one 4 KB sector of the flash tail (LVL_OFF, after settings 2; flash.h), little-endian:
+ * Storage, from one 4 KB sector of the flash tail on (LVL_OFF, after settings 2; flash.h), as many of LVL_SIZE as it needs (build 199;
+ * before, one: 509 models. Older firmware finds the same there, until it is more than that), little-endian:
  *   0  "OSLV"   magic
  *   4  u32 version = 3 (2, test build 165: no level, entries at 16, read as at -2 dB: its target was 2 dB lower;
  *                         1, test build 164: the whole level match, not read)
@@ -22,7 +23,8 @@
 #define LVL_OFF        0x00F5C000u
 #define LVL_HDR        20u
 #define LVL_VERSION    3u
-#define LVL_MAX        ((0x1000u - LVL_HDR) / 8u)
+#define LVL_SIZE       0x4000u
+#define LVL_MAX        ((LVL_SIZE - LVL_HDR) / 8u)            /* (2045: more NAM models than there is room for) */
 #define LVL_LEARN_S    8u                                  /* seconds of playing to measure */
 #define LVL_TIMEOUT_MS 30000u                              /* nothing played for this long: stop */
 #define LVL_SAVE_MS    1000u                               /* a turned Normalize (Level) is saved once it rests this long */
@@ -31,9 +33,9 @@
  * models with a bass DI (-24 dBFS rms) the median of (-18 - loudness) + gain was +3.8 dB (a typical model at its file's
  * level); on the pedal that played soft, so 2 dB more (test build 165). */
 #define LVL_TARGET_DB  5.8f
-_Static_assert(LVL_OFF >= 0x00F5C000u && LVL_OFF + 0x1000u <= 0x00F60000u, "the levels sector: between settings 2 and the presets");
+_Static_assert(LVL_OFF >= 0x00F5C000u && LVL_OFF + LVL_SIZE <= 0x00F60000u, "the levels' sectors: between settings 2 and the presets");
 
-static uint8_t lvl_img[0x1000] __attribute__((section(".tuner.io"), aligned(4)));   /* (as slotname's sector buffer) */
+static uint8_t lvl_img[LVL_SIZE] __attribute__((section(".tuner.io"), aligned(4)));   /* (as slotname's sector buffer) */
 static uint32_t lvl_n;
 static float lvl_at;                                       /* the Normalize Level the table's entries are at */
 static volatile float s_nz_level;                          /* Settings > Sound > Normalize Level (dB) */
@@ -86,10 +88,11 @@ UI_COLD static int lvl_write(void)                                 /* the RAM co
     __builtin_memcpy(&b, &lvl_at, 4);
     lvl_img[0] = 'O'; lvl_img[1] = 'S'; lvl_img[2] = 'L'; lvl_img[3] = 'V';
     wr32le(lvl_img + 4, LVL_VERSION); wr32le(lvl_img + 8, lvl_n); wr32le(lvl_img + 16, b); wr32le(lvl_img + 12, lvl_sum());
-    for (uint32_t i = LVL_HDR + lvl_n * 8u; i < sizeof lvl_img; i++) lvl_img[i] = 0xFF;
-    int r = flash_erase_4k(LVL_OFF);
-    if (!r) r = flash_program(LVL_OFF, lvl_img, sizeof lvl_img);
-    if (!r && !flash_same(LVL_OFF, lvl_img, sizeof lvl_img)) r = -30;
+    const uint32_t len = LVL_HDR + lvl_n * 8u;
+    int r = 0;
+    for (uint32_t a = 0; a < len && !r; a += 0x1000u) r = flash_erase_4k(LVL_OFF + a);
+    if (!r) r = flash_program(LVL_OFF, lvl_img, len);
+    if (!r && !flash_same(LVL_OFF, lvl_img, len)) r = -30;
     return r;
 }
 /* The model's Normalize saved (0 dB: its entry dropped; when full, the oldest goes). Unchanged: nothing written. */

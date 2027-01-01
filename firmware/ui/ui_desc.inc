@@ -632,7 +632,7 @@ UI_COLD static void ds_list(void)                          /* the presets (to lo
     g->top_row = (uint16_t)top;
     for (int i = top; i < top + fit_n && i < n; i++) {
         struct oss_row *d = ds_row(lsel == i);
-        two(d->num, i + 1);
+        two(d->num, (i + 1) % 1000);                       /* (room for three digits) */
         if (pick) {
             ui_label_p = p;
             const char *l = p->label ? p->label(i + iround(p->min)) : "?";

@@ -135,9 +135,10 @@ static uint32_t a_size(int k)
 }
 
 /* ---- what should be there ---- */
-static const int IDS[KINDS] = {500, 12, 100, 100, 100};
+#define MOST 2200                                          /* more than there are sectors */
+static const int IDS[KINDS] = {MOST, MOST, MOST, MOST, MOST}, USED[KINDS] = {500, 12, 100, 100, 100};   /* USED: in months of use */
 struct want { uint8_t *f; uint32_t n; };
-static struct want W[KINDS][500];
+static struct want W[KINDS][MOST];
 static void set(int k, int i, const uint8_t *f, uint32_t n)
 {
     struct want *w = &W[k][i];
@@ -164,11 +165,11 @@ static int is(int k, int i, const uint8_t *f, uint32_t n)  /* that file is there
     if (k == NAM || k == IR) return slot_load(k == NAM ? 1 : 2, i, tmp, sizeof tmp) == (int)n - 72 && !memcmp(tmp, f + 72, n - 72);
     return 1;
 }
-static uint32_t nums[2][500];                              /* (their numbers, worked out once) */
+static uint32_t nums[2][MOST];                             /* (their numbers, worked out once) */
 static void all_there(const char *when, int but)           /* everything as wanted and nothing else (but: a slot whose filter may be there) */
 {
     uint32_t sec = 0, got = 0, stale = 0;
-    static const struct pool_item *at[KINDS][500];
+    static const struct pool_item *at[KINDS][MOST];
     const struct pool_item *p;
     memset(at, 0, sizeof at);
     if (!nums[0][0]) for (int k = 0; k < 2; k++) for (int i = 0; i < IDS[k]; i++) nums[k][i] = num_of(k, i);
@@ -197,7 +198,7 @@ static struct op any(int slots)                            /* slots: how many of
 {
     static const uint8_t mix[16] = {FX, FX, FX, FX, FX, FX, SH, NAM, NAM, NAM, NAM, IR, IR, IR, LT, LT};
     struct op o = {mix[rnd(16)], 0, 0};
-    o.i = (int)rnd(o.k >= NAM ? (uint32_t)slots : (uint32_t)IDS[o.k]);
+    o.i = (int)rnd(o.k >= NAM ? (uint32_t)slots : (uint32_t)USED[o.k]);
     if (o.k == LT && !W[NAM][o.i].n) o.k = NAM;
     if ((filling ? !rnd(12) : rnd(5) < 2) && W[o.k][o.i].n && o.k != LT) return o;
     o.n = make(o.k, o.i, a_size(o.k));
@@ -231,13 +232,9 @@ static int doit(const struct op *o)
     int nw = 0;
     const struct pool_item *p;
     for (; (p = pool_at(nw)) != 0; nw++) was[nw] = *p;
-    int count = 0, lim = o->k == FX ? FXSTORE_MOST : o->k == SH ? SHELLSTORE_MAX : 999;
-    for (int i = 0; i < IDS[o->k]; i++) count += W[o->k][i].n != 0;
-    lim = o->n && !W[o->k][o->i].n && count >= lim;
     const int e = run(o);
     CHECK(e < 2, "%s %d: an error", KN[o->k], o->i);
-    CHECK(!lim || e == 1, "%s: more than the limit", KN[o->k]);
-    if (e) { CHECK(o->n, "a delete found it full"); off_room += !lim && o->n <= room; if (!lim && pool_free() >= o->n + 64) { fulls++; full_free += pool_free(); } return 1; }
+    if (e) { CHECK(o->n, "a delete found it full"); off_room += o->n <= room; if (pool_free() >= o->n + 64) { fulls++; full_free += pool_free(); } return 1; }
     off_room += o->n > room;
     int went = 0;                                          /* another item is somewhere else now */
     for (int i = 0; i < nw; i++) if (!was[i].stale && !(was[i].kind == pool_kind[o->k] && was[i].num == num_of(o->k, o->i))) { p = pool_get(was[i].kind, was[i].num); went |= p && p->s != was[i].s; }
@@ -320,7 +317,7 @@ int main(int ac, char **av)
     all_there("**older firmware's store", -1);
     CHECK(ops == 0 && !memcmp(keep, fl, sizeof fl), "reading it wrote something");
     int more = 0;
-    for (int i = 100; i < IDS[FX]; i++) { struct op o = {FX, i, make(FX, i, 5000 + rnd(8000))}; if (doit(&o)) break; more++; }
+    for (int i = 100; i < USED[FX]; i++) { struct op o = {FX, i, make(FX, i, 5000 + rnd(8000))}; if (doit(&o)) break; more++; }
     all_there("**... and filled up", -1);
     printf("ok    older firmware's 63 effects, 10 shells, 100 NAMs, 100 IRs, 34 filters: all there untouched, and %d more effects fit\n", more);
     CHECK(more > 100, "only %d more fit", more);
@@ -331,7 +328,55 @@ int main(int ac, char **av)
     int fit = 0;
     for (int i = 0; i < IDS[FX]; i++) { struct op o = {FX, i, make(FX, i, 5000 + rnd(7650))}; if (doit(&o)) break; fit++; }
     all_there("**20 and 20", -1);
-    printf("ok    20 NAMs, 20 IRs and %d effects (at most %d), %u KB still free\n", fit, FXSTORE_MOST, pool_free() / 1024);
+    printf("ok    20 NAMs, 20 IRs and %d effects, %u KB still free\n", fit, pool_free() / 1024);
+
+    /* 2b. no limit but the space (build 199): filled with the smallest files of each kind, then of all kinds, to the last sector */
+    for (int t = 0; t < 5; t++) {
+        clear(t & 1);
+        int n = 0, no = 0;
+        const uint32_t sec = pool_free() / 4096u;
+        for (int i = 0; i < MOST && !no; i++)
+            for (int k = t < 4 ? t : 0; k <= (t < 4 ? t : IR) && !no; k++) {
+                if (k >= NAM && i == SLOT_FIRST) {         /* (no slot: what a preset calls the USB upload) */
+                    CHECK(slot_save(k == NAM ? 1 : 2, i, file, make(k, i, 1000)) == -1, "slot 101 took a file");
+                    continue;
+                }
+                struct op o = {k, i, make(k, i, 600 + rnd(3000))};
+                const int e = run(&o);
+                CHECK(e == 0 || (e == 1 && !pool_free()), "%s %d: %d with %u free", KN[k], i, e, pool_free());
+                if (e) no = 1; else { set(k, i, file, o.n); n++; }
+            }
+        CHECK(no && n == (int)sec, "%d small ones in %u sectors", n, sec);
+        boot();
+        all_there("**filled to the last sector", -1);
+        if (t != FX && t != SH) continue;
+        int c = t == FX ? fxreg_count() : shellstore_count();
+        CHECK(c == n, "%d of %d listed", c, n);
+        for (int i = 0; i < n; i += 97) {                  /* each is found, also after many others were (the cache) */
+            const uint8_t *x; uint32_t at; char id[25];
+            name(id, t, i);
+            const struct fxreg *g = t == FX ? fxreg_play(5, (int32_t)num_of(t, i), &x, &at) : 0;
+            CHECK(t == SH ? shellstore_find(num_of(t, i)) != 0 : g && !strcmp(g->id, id), "%s %d isn't found", KN[t], i);
+        }
+    }
+    printf("ok    the smallest files of each kind, and of all: %d of them, one for every sector\n", POOL_ITEMS);
+
+    /* 2c. builds 194 to 198 don't see a slot above 256: what they wrote into one is there, and it isn't; the rest is */
+    clear(0);
+    for (int i = 250; i < 330; i++) { struct op o = {IR, i, make(IR, i, 16472)}; CHECK(!doit(&o), "IR %d", i); }
+    for (int i = 260; i < 330; i += 10) {
+        const struct pool_item *v = item(IR, i);
+        const uint32_t a = ((uint32_t)v->s + 1u + (uint32_t)(i / 10) % 4u) << 12;   /* (into its middle) */
+        const int j = i / 10;
+        const uint32_t n = make(NAM, j, 3000);
+        uint32_t w[16] = {0x54534C53u, n, 0, (uint32_t)POOL_NAM << 8 | (uint32_t)j};
+        w[10] = 1000u + (uint32_t)i; w[11] = crc32_image(file, n, CRC_NO_SKIP); w[15] = crc32_image((uint8_t *)w, 60, CRC_NO_SKIP);
+        memset(fl + a, 0xFF, 4096); memcpy(fl + a, w, 64); memcpy(fl + a + 64, file, n);
+        set(IR, i, 0, 0); set(NAM, j, file, n);
+    }
+    boot();
+    all_there("**after a build 197 that wrote", -1);
+    printf("ok    a slot above 256 that builds 194 to 198 wrote into is gone, and what they wrote is there\n");
 
     /* 3. months of use */
     int full = 0, done = 0;
@@ -414,7 +459,7 @@ int main(int ac, char **av)
     for (int t = 0; t < 30; t++) {
         clear(t & 1);
         for (int k = 0; k < 900; k++) { struct op o = any(t % 2 ? 100 : 30); doit(&o); }
-        static uint8_t touched[KINDS][500];
+        static uint8_t touched[KINDS][MOST];
         memset(touched, 0, sizeof touched);
         for (int k = 0; k < 70; k++) {
             struct op o = any(100);

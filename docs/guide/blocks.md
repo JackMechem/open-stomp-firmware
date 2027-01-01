@@ -170,8 +170,8 @@ block costs nothing.
 
 ## Amp (NAM models)
 
-The Amp block plays a Neural Amp Modeler (NAM) capture from one of the 100 amp slots. You load models into the
-slots from a computer ([Your own amp models and IRs](amp-models-and-irs.md)).
+The Amp block plays a Neural Amp Modeler (NAM) capture stored on the pedal. You load models
+from a computer ([Your own amp models and IRs](amp-models-and-irs.md)).
 
 | Control | What it does |
 |---|---|
@@ -247,7 +247,7 @@ overload it. The Amp is the first one the pedal lightens or switches off if the 
 
 ## Cab (IRs)
 
-The Cab block plays an impulse response (IR) from one of the 100 IR slots.
+The Cab block plays an impulse response (IR) stored on the pedal.
 
 | Control | What it does |
 |---|---|

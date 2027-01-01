@@ -100,7 +100,7 @@ int fxh_process(int s, float *x, float *y, int n, int on, const float *k, float 
 /* ---- the main loop's side ------------------------------------------------------------------------------------ */
 
 static uint32_t pool_size(int w) { return w == RAM ? FXMODS_RAM_SIZE : (uint32_t)(__modcode_end - __modcode_start); }
-static uint32_t pool_free(int w)
+static uint32_t pool_left(int w)
 {
     uint32_t used = 0;
     for (int i = 0; i < FXH_SLOTS; i++) used += S[i].at[w].len;
@@ -136,16 +136,16 @@ static void again(struct slot *p)
     release(p);
     p->done = p->req - 1u;
 }
-static int enough(const uint32_t *need) { return need[CODE] <= pool_free(CODE) && need[RAM] <= pool_free(RAM); }
+static int enough(const uint32_t *need) { return need[CODE] <= pool_left(CODE) && need[RAM] <= pool_left(RAM); }
 
-uint32_t fxmods_code_free(void) { return pool_free(CODE); }
+uint32_t fxmods_code_free(void) { return pool_left(CODE); }
 uint32_t fxmods_code_size(void) { return pool_size(CODE); }
 COLD uint8_t *fxmods_code_spare(uint32_t len)
 {
     uint32_t at;
     return pool_fit(-1, CODE, (len + 7u) & ~7u, &at) ? 0 : __modcode_start + at;
 }
-uint32_t fxmods_ram_free(void) { return pool_free(RAM); }
+uint32_t fxmods_ram_free(void) { return pool_left(RAM); }
 
 /* load and start what a slot was asked for */
 static void carry_out(int s, uint32_t r, int kind, int32_t type)
@@ -272,7 +272,8 @@ COLD void fxmods_slot(int s, struct fxmods_info *o)
     o->state = S[s].state; o->type = S[s].type; o->why = S[s].why;
     o->code = S[s].at[CODE].len; o->ram = S[s].at[RAM].len ? S[s].m.ram_used : 0; o->ram_at = S[s].at[RAM].off; o->loads = S[s].loads;
     o->pc = S[s].m.pc; o->cfsr = S[s].m.cfsr; o->addr = S[s].m.addr;
-    o->name = S[s].reg ? S[s].reg->name : "";
+    const struct fxreg *g = S[s].reg ? fxreg_find(S[s].req_kind, S[s].req_type) : 0;   /* (reg itself: only whether there is one) */
+    o->name = g ? g->name : "";
 }
 
 COLD const char *fxmods_why(int why)

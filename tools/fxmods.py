@@ -128,6 +128,7 @@ def build_one(kind, t, arena_floats, stereo, cache):
     return f, rep
 
 
+HELP_ROOM = 2048
 LZMA = [{"id": lzma.FILTER_LZMA1, "dict_size": 1 << 20, "lc": 0, "lp": 1, "pb": 1, "nice_len": 273,
          "mode": lzma.MODE_NORMAL, "mf": lzma.MF_BT4, "depth": 1000}]      # (lc, lp, pb: fixed in drivers/fxstore.c too)
 
@@ -163,7 +164,11 @@ def main():
         head += struct.pack("<BBHII", kind, t, 0, off + len(body), len(f))
         body += f + bytes(((len(f) + 7) & ~7) - len(f))
     head += bytes(((len(head) + 7) & ~7) - len(head))
-    pack = head + body
+    # the USB command "help" (drivers/fxstore.c fxpack_help: the last HELP_ROOM bytes): it packs well, and the resource area is full
+    text = open(os.path.join(FW, "apps", "v7-ui", "help.txt"), "rb").read().rstrip(b"\n")
+    if len(text) >= HELP_ROOM:
+        osfx.die(f"help.txt: {len(text)} bytes, more than {HELP_ROOM - 1}")
+    pack = head + body + text + bytes(HELP_ROOM - len(text))
     open(os.path.join(out, "fxpack.bin"), "wb").write(pack)
     z = lz(pack)
     if unlz(z, len(pack)) != pack:

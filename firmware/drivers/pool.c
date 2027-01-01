@@ -21,6 +21,7 @@
  * 0x700, the shells' settings at 0x900: shellval.h) */
 static const struct { uint16_t a, b; } P[] = {{0x200, 0x3E0}, {0x430, 0x688}, {0x701, 0x900}, {0x920, 0xA80}, {0xEE0, 0xF58}};
 #define PARTS (int)(sizeof P / sizeof P[0])
+_Static_assert(POOL_ITEMS == 0x3E0 - 0x200 + 0x688 - 0x430 + 0x900 - 0x701 + 0xA80 - 0x920 + 0xF58 - 0xEE0, "pool.h: an item for every sector");
 /* Older firmware's places: from, to, how large each is, what is in them; slot: the first one's number */
 static const struct old { uint16_t a, b; uint8_t box, own, slot; } O[] = {
     {0x200, 0x2A0, 4, POOL_NAM, 10}, {0x2A0, 0x3E0, 8, POOL_IR, 10}, {0x430, 0x4F8, 4, POOL_NAM, 50}, {0x4F8, 0x688, 8, POOL_IR, 50},
@@ -39,7 +40,7 @@ _Static_assert(sizeof(struct rec) == 64, "pool: record");
 #else
 #define BIG __attribute__((aligned(8)))
 #endif
-static BIG struct pool_item it[POOL_ITEMS];
+static BIG struct pool_item it[POOL_ITEMS + 1];
 static BIG uint8_t map[POOL_HI - POOL_LO], plan_[POOL_HI - POOL_LO];
 static BIG uint8_t copy[4096];
 static BIG uint16_t who[POOL_HI - POOL_LO];                /* the item in each sector + 1 */
@@ -49,6 +50,8 @@ static uint32_t seq;                                       /* the highest seen *
 
 static int own_magic(int kind) { return kind == POOL_FX ? (int)M_FX : kind == POOL_SHELL ? (int)M_SHELL : (int)M_SLOT; }
 static uint32_t sectors(uint32_t bytes) { return (bytes + 4095u) >> 12; }
+/* a slot's number in a record: its low 8 bits, the kind, the rest (build 199; 194 to 198 have 8 bits, and don't see a higher one) */
+static uint32_t slot_rec(int kind, uint32_t num) { return (num & 255u) | (uint32_t)kind << 8 | num >> 8 << 16; }
 static int slot_kind(int k) { return k == POOL_NAM || k == POOL_IR || k == POOL_LIGHT; }
 
 /* ---- what is there --------------------------------------------------------------------------------------------- */
@@ -65,17 +68,19 @@ COLD static uint32_t file_crc(uint32_t a, uint32_t n)      /* of n bytes of the 
 }
 /* Older firmware has been here since: it wrote into the middle of this item, whose record it didn't see. It writes from the start of its
  * places (or a filter into a NAM place's last sector), and erases that when it deletes: only what is there is looked at, and only if that
- * isn't what a file would have there, the whole item is read */
-COLD static int spoilt(uint32_t s, uint32_t n, uint32_t size, uint32_t whole)
+ * isn't what a file would have there, the whole item is read. all: builds 194 to 198 don't see this one (slot_rec): any sector */
+COLD static int spoilt(uint32_t s, uint32_t n, uint32_t size, uint32_t whole, int all)
 {
     if (!whole) return 0;                                  /* (stored before build 196: never across a place's edge) */
     for (uint32_t k = 0; k < sizeof O / sizeof O[0]; k++)
         for (uint32_t t = s + 1u; t < s + n; t++) {
             uint32_t w[4];
-            if (t < O[k].a || t >= O[k].b) continue;
-            const uint32_t in = (t - O[k].a) % O[k].box;
+            if (!all && (t < O[k].a || t >= O[k].b)) continue;
+            const uint32_t in = all ? 0 : (t - O[k].a) % O[k].box;
             if ((in && !(O[k].own == POOL_NAM && in == 3u)) || flash_read(t << 12, w, sizeof w)) continue;
-            if ((w[0] == M_FX || w[0] == M_SHELL || w[0] == M_IMAGE || w[0] == M_LIGHT || (w[0] & w[1] & w[2] & w[3]) == ~0u) && file_crc((s << 12) + 64u, size) != whole) return 1;
+            if (w[0] != M_SLOT && w[0] != M_FX && w[0] != M_SHELL && w[0] != M_IMAGE && w[0] != M_LIGHT && (w[0] & w[1] & w[2] & w[3]) != ~0u) continue;
+            if (file_crc((s << 12) + 64u, size) != whole) return 1;
+            return 0;
         }
     return 0;
 }
@@ -105,11 +110,11 @@ __attribute__((noinline)) static int look(uint32_t s, uint32_t end, struct pool_
                                                               written. An effect's had no checksum before build 195: 0) */
     if (w[0] == M_FX && w[16] == OSFX_MAGIC && w[1] == w[18] && w[2] == w[19]) o->kind = POOL_FX;
     else if (w[0] == M_SHELL && w[16] == OSS_MAGIC && w[1] == w[18] && w[2] == w[19]) o->kind = POOL_SHELL;
-    else if (w[0] == M_SLOT && slot_kind((int)(w[3] >> 8))) { o->kind = (uint8_t)(w[3] >> 8); o->num = w[3] & 255u; }
+    else if (w[0] == M_SLOT && slot_kind((int)(w[3] >> 8 & 255u))) { o->kind = (uint8_t)(w[3] >> 8); o->num = (w[3] & 255u) | w[3] >> 16 << 8; }
     else return 0;
     if (o->size > SHELL_FILE_MAX) return 0;
     o->n = (uint8_t)sectors(o->size + 64u);
-    return s + o->n <= end && !spoilt(s, o->n, o->size, w[11]);
+    return s + o->n <= end && !spoilt(s, o->n, o->size, w[11], slot_kind(o->kind) && o->num > 255u);
 }
 
 static int kept(uint32_t s) { return s == 0x700u || (s >= 0x900u && s < 0x920u); }
@@ -122,7 +127,7 @@ COLD void pool_scan(void)
         for (uint32_t s = P[k].a; s < P[k].b;) {
             struct pool_item *o = &it[n_it];
             uint32_t n = 1, what = POOL_FREE;
-            if (n_it < POOL_ITEMS - 1 && look(s, P[k].b, o)) {
+            if (look(s, P[k].b, o)) {
                 n = o->n; what = o->kind;
                 if (o->seq > seq) seq = o->seq;
                 n_it++;
@@ -259,7 +264,7 @@ COLD static int store(uint32_t s, struct rec *r, const uint8_t *file, uint32_t f
 }
 COLD static void record(struct rec *r, int kind, uint32_t num, const char *id, uint32_t len, uint32_t crc, uint32_t q)
 {
-    *r = (struct rec){.magic = (uint32_t)own_magic(kind), .size = len, .crc = crc, .num = slot_kind(kind) ? (uint32_t)kind << 8 | num : num, .seq = q};
+    *r = (struct rec){.magic = (uint32_t)own_magic(kind), .size = len, .crc = crc, .num = slot_kind(kind) ? slot_rec(kind, num) : num, .seq = q};
     for (int i = 0; id && i < 24 && id[i]; i++) r->id[i] = id[i];
 }
 COLD static int move(const struct pool_item *p, uint32_t to)

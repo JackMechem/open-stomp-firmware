@@ -204,6 +204,7 @@ uint32_t fxmods_ram_room(int kind) { (void)kind; return 0; }
 /* v77: no module store here: the registry is empty (the Type rows list the factory types: apps/v7-ui/fxtypes.h) */
 #include "fxstore.h"
 int fxreg_build(void) { return 0; }
+const char *fxpack_help(void) { return ""; }
 int fxreg_count(void) { return 0; }
 const struct fxreg *fxreg_at(int i) { (void)i; return 0; }
 uint32_t fxreg_gen(void) { return 1; }

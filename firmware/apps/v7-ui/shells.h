@@ -26,7 +26,7 @@ static uint32_t SH_NEW;                                    /* its num */
 static uint32_t sh_run UI_OCRAM, sh_down UI_OCRAM;         /* the shell that draws (0: the original), the one that was ended */
 static int sh_wait UI_OCRAM, sh_dirty UI_OCRAM;            /* start-up: not yet; a copy to save */
 static uint32_t sh_t0 UI_OCRAM; static int sh_mark UI_OCRAM;   /* it started then, and hasn't drawn for long enough yet */
-static uint32_t sh_nums[SHELLSTORE_MAX + 2] UI_OCRAM; static int sh_nn UI_OCRAM;   /* the row Shell's choices */
+static uint32_t sh_nums[SHELLSTORE_MAX + 2] SDRAM_CC; static int sh_nn UI_OCRAM;   /* the row Shell's choices */
 static volatile float sh_val[OSS_MAX_SET] UI_OCRAM;        /* the shown shell's rows */
 static float sh_was[OSS_MAX_SET] UI_OCRAM, sh_row_was UI_OCRAM, sh_old[4] UI_OCRAM;
 static struct oss_setting sh_set[OSS_MAX_SET] SDRAM_CC;    /* ... and what they are (sh_rows) */

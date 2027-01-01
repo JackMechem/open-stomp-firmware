@@ -1,8 +1,9 @@
 # Your own amp models and IRs
 
-The pedal has 100 amp slots for NAM models and 100 cab slots for IRs. You fill them from a computer with
+The pedal keeps as many NAM models and IRs as it has room for: about 8 MB, shared with effects and shells (before build 199, 100 of
+each at most). You put them there from a computer with
 [Open Stomp Manager](https://open-stomp.dev/manager/open-stomp), over USB or Bluetooth: it imports `.nam` model files
-and WAV impulse responses, converts them for the pedal and saves them into free slots. Both Amps in a chain (and both Cabs) pick from the
+and WAV impulse responses, converts them for the pedal and saves them. Both Amps in a chain (and both Cabs) pick from the
 same slots.
 
 ## Which files work

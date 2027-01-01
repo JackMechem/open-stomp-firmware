@@ -10,12 +10,15 @@ New features come out first in betas: pre-releases like `1.1.0-beta.1`, for tryi
 
 ## [2.0.0] - in beta
 
-Not a stable release yet: these changes are in 2.0.0-beta.2 (build 198). The earlier betas, numbered 1.2.2, have some of them: see
+Not a stable release yet: these changes are in 2.0.0-beta.3 (build 199). The earlier betas, numbered 1.2.2, have some of them: see
 **Betas** below. It is 2.0.0 because the pedal stores models, IRs, effects and shells another way: older versions don't find what is saved
 with this one, so it needs Open Stomp Manager 0.14.0-beta.1 or newer, which converts a backup when you go back.
 
 ### Added
 
+- **No limit on how many models, IRs, effects and shells the pedal keeps**: you can add them until its storage is full. Before, it
+  stopped at 100 models, 100 IRs, 448 effects and 10 shells, even with room left. Presets play the same ones as before. Older
+  versions see only the first 100 models and IRs. Needs Open Stomp Manager 0.14.0-beta.2 to add more than 100. (build 199)
 - **The Experimental shell** (Settings > Appearance > Shell > Experimental; called New Interface in the betas), by
   [psicojimi](https://github.com/psicojimi): other screens for Home, the blocks and the lists. The original
   interface is the default, unchanged. See [The Experimental shell](https://open-stomp.dev/firmware/new-interface). ([#101](https://github.com/JackMechem/open-stomp-firmware/issues/101))
@@ -131,6 +134,8 @@ with this one, so it needs Open Stomp Manager 0.14.0-beta.1 or newer, which conv
 
 ### Betas
 
+- **2.0.0-beta.3** (build 199): no limit on how many models, IRs, effects and shells, only the room there is. Use it with Open Stomp
+  Manager 0.14.0-beta.2.
 - **2.0.0-beta.2** (build 198): fixes a crash when opening a list in an expression pedal's mapping. Use it with Open Stomp Manager
   0.14.0-beta.1.
 - **2.0.0-beta.1** (build 197): one storage for models, IRs, effects and shells, effect modules over Bluetooth, and the Glass style no

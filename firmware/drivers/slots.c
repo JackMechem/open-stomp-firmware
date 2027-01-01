@@ -33,16 +33,20 @@ static int parse_header(int kind, const uint8_t *h, struct slot_info *out)
     return 1;
 }
 
-int slot_info(int kind, int i, struct slot_info *out)
+int slot_info_of(const struct pool_item *p, struct slot_info *out)
 {
-    uint32_t off = slot_offset(kind, i);
     uint8_t h[SLOT_HDR_SIZE];
     out->used = 0;
-    if (!off) return i < 0 || i >= SLOT_COUNT ? -1 : 0;
-    int r = flash_read(off, h, sizeof h);
-    if (r) return r;
-    parse_header(kind, h, out);
-    return 0;
+    if (!p) return 0;
+    int r = flash_read(pool_file(p), h, sizeof h);
+    if (!r) parse_header(p->kind == POOL_IR ? SLOT_KIND_IR : SLOT_KIND_NAM, h, out);
+    return r;
+}
+static int no_slot(int i) { return i < 0 || i >= SLOT_COUNT || i == SLOT_FIRST; }
+int slot_info(int kind, int i, struct slot_info *out)
+{
+    out->used = 0;
+    return no_slot(i) ? -1 : slot_info_of(pool_get(pk(kind), (uint32_t)i), out);
 }
 
 int slot_load(int kind, int i, void *buf, uint32_t cap)
@@ -61,7 +65,7 @@ int slot_load(int kind, int i, void *buf, uint32_t cap)
 int slot_save(int kind, int i, const uint8_t *image, uint32_t len)
 {
     struct slot_info si, was;
-    if (i < 0 || i >= SLOT_COUNT || len < SLOT_HDR_SIZE || len > slot_capacity(kind)) return -1;
+    if (no_slot(i) || len < SLOT_HDR_SIZE || len > slot_capacity(kind)) return -1;
     if (!parse_header(kind, image, &si) || si.payload_len + SLOT_HDR_SIZE != len) return -2;
     if (crc32_image(image + SLOT_HDR_SIZE, si.payload_len, CRC_NO_SKIP) != si.payload_crc) return -3;
     const int same = !slot_info(kind, i, &was) && was.used && was.payload_crc == si.payload_crc;

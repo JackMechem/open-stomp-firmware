@@ -87,11 +87,13 @@ UI_COLD static char *pool_cmds(char *buf, const char *c)
         while (*r == ' ') r++;
         const int ir = word(r, "ir") != 0;
         o = put(o, ir ? "slotat ir" : "slotat nam");
-        for (uint32_t i = 0; i < SLOT_COUNT; i++) {
-            const struct pool_item *p = pool_get(ir ? POOL_IR : POOL_NAM, i), *l = ir ? 0 : pool_get(POOL_LIGHT, i);
-            uint32_t of = 0;
-            if (!p) continue;
-            if (l && (flash_read(pool_file(l) + 16u, &of, 4) || of != pk_nam.slot[i].payload_crc)) l = 0;   /* (another model's) */
+        const struct pool_item *p;
+        for (int j = 0; (p = pool_at(j)) != 0; j++) {      /* (in the order they are in) */
+            const uint32_t i = p->num;
+            if (p->kind != (ir ? POOL_IR : POOL_NAM) || p->stale || i >= SLOT_COUNT) continue;
+            const struct pool_item *l = ir ? 0 : pool_get(POOL_LIGHT, i);
+            uint32_t of = 0, mine = 0;
+            if (l && (flash_read(pool_file(l) + 16u, &of, 4) || flash_read(pool_file(p) + 16u, &mine, 4) || of != mine)) l = 0;   /* (another model's) */
             const uint32_t v[4] = {pool_file(p), p->size, l ? pool_file(l) : 0, l ? l->size : 0};
             ROOM();
             *o++ = ' '; o = fmt_u(o, i + 1u);
@@ -567,7 +569,7 @@ UI_COLD static void command(const char *c)
         uint32_t i = 0;
         const char *q = r;
         while (*q == ' ') q++;
-        const struct shellinfo *s = *q >= '0' && *q <= '9' ? (q = parse_u(q, &i), i > SHELLSTORE_LIST ? 0 : sh_at((int)i)) : 0;
+        const struct shellinfo *s = *q >= '0' && *q <= '9' ? (q = parse_u(q, &i), i > SHELLSTORE_MAX ? 0 : sh_at((int)i)) : 0;
         if (!s) { o = put(o, "err shinfo <i>"); goto done; }
         o = put(o, "shinfo i="); o = fmt_u(o, i); o = put(o, " num="); o = fmt_u(o, s->num);
         o = put(o, " factory="); o = fmt_u(o, s->num == SH_NEW); o = put(o, " off="); o = fmt_u(o, sh_off(s->num));
@@ -744,15 +746,20 @@ UI_COLD static void command(const char *c)
     if ((r = word(c, "slots"))) {                        /* slots [ir] */
         struct picker *pk = word(r + (*r == ' '), "ir") ? &pk_ir : &pk_nam;
         scan_slots(pk);
-        for (int i = 0; i < SLOT_COUNT; i++) { out_write(slot_label(pk, i)); out_write("\r\n"); }
-        o = put(o, flash_ok ? "ok slots" : "err flash not ready");
+        int top = SLOT_FIRST - 1;                          /* 1 to 100, then up to the last one used */
+        for (int i = 0; i < pk->l->n; i++) { const int x = (int)(pk->l->e[i].at & 0xFFFFu); if (x > top && x != M_USB) top = x; }
+        for (int i = 0; i <= top; i++) {
+            if (i < SLOT_FIRST || (i != M_USB && pk_available(pk, i))) { out_write(slot_label(pk, i)); out_write("\r\n"); }
+        }
+        o = put(o, flash_ok ? "ok slots used=" : "err flash not ready");   /* (build 199: how many of these lines are a slot in use) */
+        if (flash_ok) o = fmt_u(o, (uint32_t)(pk->l->n - pk->l->usb));
         goto done;
     }
     /* build 139: slotname N [ir] <name>: a NAM / IR slot renamed in place (its first 4 KB sector only: the model and a
      * NAM slot's fitted filter stay, nothing reloads) */
     if ((r = word(c, "slotname"))) {
         float fn = 0;
-        if (!parse_float(r, &fn) || fn < 1 || fn > SLOT_COUNT) { o = put(o, "err slotname 1..100 [ir] name"); goto done; }
+        if (!parse_float(r, &fn) || fn < 1 || fn > SLOT_COUNT) { o = put(o, "err slotname <n> [ir] name"); goto done; }
         const char *q = r;
         while (*q == ' ') q++;
         while (*q && *q != ' ') q++;
@@ -760,7 +767,7 @@ UI_COLD static void command(const char *c)
         const char *a = word(q, "ir");
         struct picker *pk = a ? &pk_ir : &pk_nam;
         if (a) { q = a; while (*q == ' ') q++; }
-        if (!*q) { o = put(o, "err slotname 1..100 [ir] name"); goto done; }
+        if (!*q) { o = put(o, "err slotname <n> [ir] name"); goto done; }
         if (!flash_ok) { o = put(o, "err flash not ready"); goto done; }
         audio_dsp_pause(0);
         int i = (int)fn - 1, e = slot_rename(pk->kind, i, q);
@@ -774,7 +781,7 @@ UI_COLD static void command(const char *c)
     if ((r = word(c, "save")) || (r = word(c, "delete"))) {   /* save N (the last upload) [keep] | delete N [ir] */
         int del = c[0] == 'd';
         float fn = 0;
-        if (!parse_float(r, &fn) || fn < 1 || fn > SLOT_COUNT) { o = put(o, "err slot 1..100"); goto done; }
+        if (!parse_float(r, &fn) || fn < 1 || fn > SLOT_COUNT) { o = put(o, "err slot"); goto done; }
         int i = (int)fn - 1;
         const char *q = r;
         while (*q == ' ') q++;
@@ -915,8 +922,7 @@ UI_COLD static void command(const char *c)
     if (word(c, "help")) {
         o = put(o, "params:");
         for (unsigned i = 0; i < NKEYS; i++) { ROOM(); *o++ = ' '; o = put(o, keys[i].key); }
-        out_write(buf); o = buf;                           /* (the usage text below: the whole of buf) */
-        o = put(o, " <v> | chain [gate,drive,...] | ui cw|ccw|press|back|hold|sys|savebtn|geqbtn|fsl|fsr|fsboth|fshold [n] | upload <len> <crc32> | slots [ir] | save <1-100> | delete <1-100> [ir] | presets | preset N | preset_save N [name] | preset_name N name | preset_delete N | settings | charge_usb 0|1 | themes | theme <n> | theme_color <role> <RRGGBB> | theme_copy | theme_colors | perf | perf bench [n] | fb_mem 0-3 | dly_mem 0-3 | lcd_dma 0|1 | lcd_diff 0|1 | tuner on|off|toggle | block <name|1-8> on|off|toggle | fsmap [set l|r <key> <1st> <2nd> | clear l|r] | tap | events on|off | scene 1-4|next|prev | loop a|b|undo|redo|clear|half|rev|wave | loopread <sample> <count> | loopload <samples>|done | loopwrite <sample> <bytes> <crc32> | ble at <cmd>|log|raw|rate [bps]|blast <n> | version | fbsum | fb <band> <count> | flashread <offset> <length> | flashcrc <offset> <length> | crashtest hang|fault | restest [n] [nofix|read] | normalize [1|2 learn|stop|<dB>] | datawrite <offset> <len> <crc32>");
+        *o = 0; out_write(buf); out_write(fxpack_help()); o = buf;   /* (help.txt: in the effects' pack, compressed) */
         goto done;
     }
     o = put(o, "? "); o = put(o, c);

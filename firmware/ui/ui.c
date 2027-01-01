@@ -192,8 +192,9 @@ static char *put_u(char *o, uint32_t v)
 static char *put_i(char *o, int32_t v) { if (v < 0) { *o++ = '-'; v = -v; } return put_u(o, (uint32_t)v); }
 static int iround(float f) { return f >= 0 ? (int)(f + 0.5f) : -(int)(-f + 0.5f); }
 static char *put_d1(char *o, int t) { o = put_u(o, (uint32_t)(t / 10)); *o++ = '.'; return put_u(o, (uint32_t)(t % 10)); }   /* t/10, "4.2" */
-static void two(char *o, int v)                            /* 07, 42, 100 (presets go to 100) */
+static void two(char *o, int v)                            /* 07, 42, 100 (presets go to 100; a model or IR list further) */
 {
+    if (v >= 1000) *o++ = (char)('0' + v / 1000 % 10);
     if (v >= 100) *o++ = (char)('0' + v / 100 % 10);
     o[0] = (char)('0' + v / 10 % 10); o[1] = (char)('0' + v % 10); o[2] = 0;
 }
@@ -2169,7 +2170,7 @@ static void pick_row(int i)
     uint16_t bg = lrow_bg(y, s);
     ui_label_p = p;
     const char *l = p->label ? p->label(i + iround(p->min)) : "?";
-    char num[4], buf[36];
+    char num[6], buf[36];
     if (l[0] == 'U' && l[1] == 'S' && l[2] == 'B') put(num, "U");   /* the USB upload */
     else two(num, i + 1);
     text(14, y + 6, num, s ? ACCENT : DIM, bg, F_SMALL);

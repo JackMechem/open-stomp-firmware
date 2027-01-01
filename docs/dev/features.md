@@ -78,8 +78,14 @@ less, and the newest record is simply the last one written.
 
 ### NAM and IR slots
 
-100 NAM slots (16 KB) and 100 IR slots (32 KB). Each holds a 72-byte header (name, length, CRC, loudness) then the
-payload (`drivers/slots.h`). A slot whose header isn't valid counts as empty.
+As many NAM models (up to 16 KB each) and IRs (up to 32 KB) as there is room for (build 199; before, 100 of each). Each holds a
+72-byte header (name, length, CRC, loudness) then the payload (`drivers/slots.h`), in the shared storage. One whose header isn't
+valid counts as empty.
+
+A slot's number is what presets store, 0 to 4095. 100 is no slot: it has always meant the USB upload in a preset, so it still does
+(number 101 as users count). RAM holds each slot's number and its model's hash (`struct pk_list` in `main.c`); names are read from
+the flash when they are shown. Every table is as long as the storage has sectors, so the space always runs out first.
+The effect registry works alike: 12 bytes for each effect, and the 64 used last in full (`drivers/fxstore.c`).
 
 **Why:** the header is enough to list slots without reading payloads. The CRC catches a damaged slot before it
 reaches the DSP. The loudness value lets the amp block match levels between models.
@@ -462,8 +468,9 @@ costs no code space.
 `drivers/shellstore.c`, `drivers/shell.c`, `sdk/shell/`. See also [the shell SDK](../../firmware/sdk/shell/README.md) and
 `analysis/ui-shells.md`. The SDK's interface is a draft until 2.0.0 (`OSS_ABI 0`).
 
-- **A place more than shells.** 11 places, at most 10 shells. **Why:** an update is written beside the old version, then
-  the old one is erased, so it needs a free place even when the store is full.
+- **No limit on how many** (build 199; before, 10). An update is written beside the old version, then the old one is erased, so it
+  needs room for both. The settings' values of all shells share one table of 288 (`drivers/shellval.h`), about 20 shells with every
+  setting changed; when it is full, those of shells that are gone make room, and after that a change isn't kept.
 - **The record has a CRC and a number that counts up.** **Why:** a record cut off by a power loss is no record, and when
   both versions' records are there, the higher number is the new one.
 - **The store runs at the first shell command.** **Why:** a pedal without shells behaves as before, power-on included.

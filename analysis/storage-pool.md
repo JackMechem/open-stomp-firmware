@@ -25,4 +25,10 @@ things), older firmware in between; its argument is the random order. 22 of them
 version's after it was free (erased later with an effect in it), a third copy that came back after a delete, and an effect's record cut off half-way that was
 listed under a nonsense number.
 
-Not done: more than 100 slots of a kind (the pedal's menus and the Manager count on 100). Presets and settings stay where they are.
+**No limits** (build 199): the tables have a place for every sector, 2,063, so the space runs out first, whatever is stored. A slot's number can be up
+to 4095, without 100 (the USB upload in presets). A record keeps its low 8 bits where they were and the rest above the kind, so builds 194 to 198 know
+numbers up to 255 (they list only the first 100) and take the sectors of a higher one for free. What they write into one is found out like older
+firmware's: any sector inside it that begins like an item has the whole item checked. Estimated from the emulator for a pedal with 2,063 models:
+the scan 0.1 s, the list 0.1 s, `slots` 0.3 s, nothing noticeable in a pass of the main loop.
+
+Presets and settings stay where they are.

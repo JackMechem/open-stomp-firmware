@@ -5,7 +5,7 @@ A shell draws the pedal's screens. Sounds, presets and settings are the same wit
 
 - **Original**: the interface this guide shows. It is always there and can't be deleted.
 - **[Experimental](new-interface.md)**, by psicojimi: other screens, in five styles. It comes with the firmware.
-- **The ones you installed**, up to 10. Open Stomp Manager has two more from Open Stomp: **Big Stage** (large text for the
+- **The ones you installed**, as many as there is room for (before build 199: 10). Open Stomp Manager has two more from Open Stomp: **Big Stage** (large text for the
   stage) and **Dashboard** (blocks, levels and scenes at a glance).
 
 The chosen shell's own settings are the rows below **Shell**. Each shell keeps its values, also while another one is
