@@ -4442,6 +4442,24 @@ if "command" in sym and "accept_upload" in sym:
     # effects at older firmware's places are there as they are, and more than two hundred of them in the lists
     keepfl = bytes(flash)
     for a_ in range(LO3, HI4, 0x1000): flash[a_:a_ + 0x1000] = b"\xff" * 0x1000
+    # build 201: a pedal all but full, with only small gaps left (found on a real one): what still fits is worked out quickly. Before, `room`
+    # took over 2 s there, which the hang watch took for a hang
+    def ir_at(s_, num_):
+        f_ = struct.pack("<IIIIIf", 0x4253534F, 1, 2, 16400, num_, -18.0) + (b"Full | %d" % num_).ljust(48, b"\0") + b"\1" * 16400
+        r__ = struct.pack("<4I24x2I12x", 0x54534C53, len(f_), 0, (num_ & 255) | 4 << 8 | num_ >> 8 << 16, num_ + 1, zlib.crc32(f_))
+        flash[s_ << 12:(s_ << 12) + 64] = r__ + struct.pack("<I", zlib.crc32(r__)); flash[(s_ << 12) + 64:(s_ << 12) + 64 + len(f_)] = f_
+    full_ = bytes(flash); k_ = 0
+    for lo_, hi_ in ((0x200, 0x3E0), (0x430, 0x688), (0x701, 0x900), (0x920, 0xA80), (0xEE0, 0xF58), (0x190, 0x200), (0x688, 0x700), (0xA80, 0xE40), (0xF74, 0x1000)):
+        s_ = lo_
+        for a_ in range(lo_, hi_): flash[a_ << 12:(a_ << 12) + 4] = b"\xff" * 4
+        while s_ + 5 <= hi_:
+            ir_at(s_, k_ + (k_ >= 100)); k_ += 1; s_ += 5 + (k_ % 9 == 0) * (1 + k_ % 4)
+    call("pool_scan"); n_ins = [0]
+    hk_ = mu.hook_add(UC_HOOK_BLOCK, lambda uc, a, s, d: n_ins.__setitem__(0, n_ins[0] + s))
+    rm_ = fxcmd("room"); mu.hook_del(hk_)
+    check("app (build 201): `room` on a pedal all but full, only small gaps left: under 20 million instructions (30 ms or so)",
+          k_ > 600 and " ir=16320" in rm_ and n_ins[0] / 2.6 < 20e6, f"{k_} {n_ins[0] / 2.6e6:.1f} M {rm_}")
+    flash[:] = full_; call("pool_forget")
     def put_at(a_, f):
         flash[a_:a_ + 64] = struct.pack("<4I24s6I", 0x54535846, len(f), struct.unpack_from("<I", f, 12)[0], fnv(f[80:104].split(b"\0")[0].decode()), f[80:104], *[0] * 6)
         flash[a_ + 64:a_ + 64 + len(f)] = f

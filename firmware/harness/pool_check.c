@@ -24,6 +24,7 @@ volatile uint32_t *sim_reg(uint32_t a) { (void)a; static uint32_t r; return &r; 
 
 /* ---- the flash ---- */
 static uint8_t fl[FLASH_SIZE], keep[FLASH_SIZE];
+volatile uint32_t flash_beat;
 static int ops, cut_at = -1, cut_how;                      /* power goes in operation cut_at */
 static jmp_buf off_;
 static int fails, checks;
