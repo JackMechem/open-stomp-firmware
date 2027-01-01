@@ -24,6 +24,7 @@ volatile uint32_t *sim_reg(uint32_t a) { (void)a; static uint32_t r; return &r; 
 
 /* ---- the flash ---- */
 static uint8_t fl[FLASH_SIZE], keep[FLASH_SIZE];
+volatile uint32_t flash_beat;
 static int ops, cut_at = -1, cut_how;                      /* power goes in operation cut_at */
 static jmp_buf off_;
 static int fails, checks;
@@ -42,9 +43,9 @@ static void restore(void) { copy_dirty(1); }
 int flash_read(uint32_t o, void *b, uint32_t n) { memcpy(b, fl + o, n); return 0; }
 static void allowed(uint32_t o, uint32_t n)
 {
-    static const uint32_t r[4][2] = {{0x200000, 0x3E0000}, {0x430000, 0x688000}, {0x701000, 0xA80000}, {0xEE0000, 0xF58000}};
+    static const uint32_t r[5][2] = {{0x190000, 0x3E0000}, {0x430000, 0x700000}, {0x701000, 0xE40000}, {0xEE0000, 0xF58000}, {0xF74000, 0x1000000}};
     int in = 0;
-    for (int k = 0; k < 4; k++) in |= o >= r[k][0] && o + n <= r[k][1];
+    for (int k = 0; k < 5; k++) in |= o >= r[k][0] && o + n <= r[k][1];
     CHECK(in && !(o + n > 0x900000 && o < 0x920000), "a write outside the pool: %x", o);
 }
 int flash_erase_4k(uint32_t o)
@@ -135,7 +136,7 @@ static uint32_t a_size(int k)
 }
 
 /* ---- what should be there ---- */
-#define MOST 2200                                          /* more than there are sectors */
+#define MOST 3500                                          /* more than there are sectors */
 static const int IDS[KINDS] = {MOST, MOST, MOST, MOST, MOST}, USED[KINDS] = {500, 12, 100, 100, 100};   /* USED: in months of use */
 struct want { uint8_t *f; uint32_t n; };
 static struct want W[KINDS][MOST];
@@ -246,8 +247,14 @@ static int doit(const struct op *o)
 static void clear(int junk)                                /* an empty store (junk: with the official file's old data in it) */
 {
     for (int k = 0; k < KINDS; k++) for (int i = 0; i < IDS[k]; i++) set(k, i, 0, 0);
-    for (uint32_t i = 0x200000; i < FLASH_SIZE; i++) fl[i] = junk ? (uint8_t)rnd(256) : 0xFF;
+    for (uint32_t i = 0x190000; i < FLASH_SIZE; i++) fl[i] = junk ? (uint8_t)rnd(256) : 0xFF;
     boot();
+}
+
+/* as much as build 200 added (1,332 sectors), in IRs of the largest size that nothing here changes: what follows fills the rest, as before */
+static void fill_up(void)
+{
+    for (int i = 1000; i < 1148; i++) { struct op o = {IR, i, make(IR, i, 32768)}; CHECK(!doit(&o), "filling up: IR %d", i); }
 }
 
 /* ---- firmware before build 194 ---- */
@@ -333,7 +340,7 @@ int main(int ac, char **av)
     /* 2b. no limit but the space (build 199): filled with the smallest files of each kind, then of all kinds, to the last sector */
     for (int t = 0; t < 5; t++) {
         clear(t & 1);
-        int n = 0, no = 0;
+        int n = 0, no = 0, used = 0;
         const uint32_t sec = pool_free() / 4096u;
         for (int i = 0; i < MOST && !no; i++)
             for (int k = t < 4 ? t : 0; k <= (t < 4 ? t : IR) && !no; k++) {
@@ -341,12 +348,12 @@ int main(int ac, char **av)
                     CHECK(slot_save(k == NAM ? 1 : 2, i, file, make(k, i, 1000)) == -1, "slot 101 took a file");
                     continue;
                 }
-                struct op o = {k, i, make(k, i, 600 + rnd(3000))};
+                struct op o = {k, i, make(k, i, k == SH ? 4200 + rnd(3000) : 600 + rnd(3000))};   /* (a shell: two sectors, shellstore.h) */
                 const int e = run(&o);
-                CHECK(e == 0 || (e == 1 && !pool_free()), "%s %d: %d with %u free", KN[k], i, e, pool_free());
-                if (e) no = 1; else { set(k, i, file, o.n); n++; }
+                CHECK(e == 0 || (e == 1 && pool_free() < (k == SH ? 8192u : 4096u)), "%s %d: %d with %u free", KN[k], i, e, pool_free());
+                if (e) no = 1; else { set(k, i, file, o.n); n++; used += k == SH ? 2 : 1; }
             }
-        CHECK(no && n == (int)sec, "%d small ones in %u sectors", n, sec);
+        CHECK(no && used + (int)(pool_free() / 4096u) == (int)sec && pool_free() < 8192u, "%d small ones in %u sectors", n, sec);
         boot();
         all_there("**filled to the last sector", -1);
         if (t != FX && t != SH) continue;
@@ -382,6 +389,7 @@ int main(int ac, char **av)
     int full = 0, done = 0;
     for (int round = 0; round < 5; round++) {
         clear(round & 1);
+        fill_up();
         for (int k = 0; k < 2600; k++) {
             filling = k % 1300 > 500;                      /* (full now and then) */
             struct op o = any(round < 3 ? 100 : 25);
@@ -396,6 +404,7 @@ int main(int ac, char **av)
     /* 4. power lost in the middle: in every operation of the short ones, a sample of the long ones', three ways each */
     int cuts = 0, moved = 0;
     clear(1);
+    fill_up();
     filling = 1;
     for (int k = 0; k < 2600; k++) { struct op o = any(100); doit(&o); }
     memset(dirty, 1, sizeof dirty);
@@ -404,6 +413,7 @@ int main(int ac, char **av)
         struct op o;
         if (t == 40) {                                     /* full of small ones, then every fourth of them gone: room, but in crumbs */
             clear(0);
+            fill_up();
             for (int i = 0; i < 9; i++) { o = (struct op){SH, i, make(SH, i, 70000)}; doit(&o); }
             for (int i = 0; i < 440; i++) { o = (struct op){FX, i, make(FX, i, 9000 + rnd(3000))}; if (doit(&o)) break; }
             for (int k = NAM; k <= IR; k++) for (int i = 0; i < 100; i++) { o = (struct op){k, i, make(k, i, k == IR ? 16000 : 7888)}; doit(&o); }
@@ -458,6 +468,7 @@ int main(int ac, char **av)
     int lost = 0, items = 0, back = 0, cross = 0, lights = 0;
     for (int t = 0; t < 30; t++) {
         clear(t & 1);
+        if (t % 3) fill_up();
         for (int k = 0; k < 900; k++) { struct op o = any(t % 2 ? 100 : 30); doit(&o); }
         static uint8_t touched[KINDS][MOST];
         memset(touched, 0, sizeof touched);

@@ -329,7 +329,7 @@ seen_flash = [None]
 AFRESH = ("scan_slots", "slot_label", "pk_update", "pk_rows_in", "fxreg_build", "shellstore_build", "slot_info", "slot_load", "slot_offset", "slot_save", "slot_delete", "slot_rename")
 def call(name, *args):                                     # (UI calls: then the panel check above)
     if name in AFRESH:                                     # (the tests write into the flash themselves: read again when they did)
-        now = zlib.crc32(memoryview(flash)[0x200000:0xF58000])
+        now = zlib.crc32(memoryview(flash)[0x190000:0x1000000])
         if now != seen_flash[0]: _call("pool_forget"); seen_flash[0] = now
     r = _call(name, *args)
     if name.startswith("ui_") and name != "ui_state" and panel["checks"] >= 0:
@@ -357,9 +357,9 @@ BUF, BUF2 = 0x801F0000, 0x801F8000                         # (after .sdram: noth
 _sd = elf.get_section_by_name(".sdram")
 assert _sd["sh_addr"] + _sd["sh_size"] <= BUF, "BUF is in .sdram"
 LO, HI = 0x00EE0000, 0x01000000
-LO2, HI2 = 0x00200000, 0x00690000                       # v33: slots 11-50, presets 21-100; v38: slots 51-100 (flash.h)
+LO2, HI2 = 0x00190000, 0x00700000                       # v33: slots 11-50, presets 21-100; v38: slots 51-100 (flash.h)
 LO3, HI3 = 0x00700000, 0x00900000                       # v77: installed effect modules (flash.h, fxstore.h)
-LO4, HI4 = 0x00900000, 0x00A80000                       # installed shells (flash.h, shellstore.h)
+LO4, HI4 = 0x00900000, 0x00E40000                       # installed shells (flash.h, shellstore.h); build 200: to 0xE40000, for the shared storage, and from 0x190000
 inside = lambda i: LO <= i < HI or LO2 <= i < HI2 or LO3 <= i < HI3 or LO4 <= i < HI4
 
 # 1. init
@@ -454,11 +454,11 @@ call("slot_delete", 1, 99)
 check("presets 21 and 100 are at 0x3E0000 and 0x42F000; 101 is none", call("preset_offset", 20) == 0x3E0000
       and call("preset_offset", 99) == 0x42F000 and call("preset_offset", 100) == 0 and call("preset_offset", 19) == 0xF73000)
 check("the guard refuses the update loader, its staged copy, the app and the gap", all(
-      call("flash_writable", a, 0x1000) == 0 for a in (0x20000, 0x40000, 0x7F000, 0x180000, 0x1FF000, 0x690000, 0xEDF000))
+      call("flash_writable", a, 0x1000) == 0 for a in (0x20000, 0x40000, 0x7F000, 0x100000, 0x17F000, 0x180000, 0x18F000, 0xE40000, 0xEDF000))
       and call("flash_writable", 0x200000, 0x1000) == 1 and call("flash_writable", 0x42F000, 0x1000) == 1
-      and call("flash_writable", 0x68F000, 0x1000) == 1 and call("flash_writable", 0x68F000, 0x2000) == 0
-      and call("flash_writable", 0xA7F000, 0x1000) == 1 and call("flash_writable", 0xA7F000, 0x2000) == 0
-      and call("flash_writable", 0xA80000, 0x1000) == 0 and call("flash_writable", 0xC00000, 0x1000) == 0 and call("flash_writable", 0xE40000, 0x1000) == 0)
+      and call("flash_writable", 0x6FF000, 0x1000) == 1 and call("flash_writable", 0x6FF000, 0x2000) == 0 and call("flash_writable", 0x190000, 0x1000) == 1
+      and call("flash_writable", 0xE3F000, 0x1000) == 1 and call("flash_writable", 0xE3F000, 0x2000) == 0
+      and call("flash_writable", 0xA80000, 0x1000) == 1 and call("flash_writable", 0xC00000, 0x1000) == 1)
 r = call("slot_save", 2, 9, BUF, len(img))
 check("IR kind rejects a NAM image", r < 0)
 st["ops"].clear()
@@ -583,7 +583,7 @@ if "command" in sym and "accept_upload" in sym:
     cmd("delete 5 ir")
     flash_was = bytes(flash); usb_len0 = rd(pk_nam + PK_USB_LEN)
     def slots_are(names):                                  # the NAM slots: these (number - 1 -> name) and no others
-        flash[0x200000:0xF58000] = b"\xff" * (0xF58000 - 0x200000)
+        flash[0x190000:0xF58000] = b"\xff" * (0xF58000 - 0x190000); flash[0xF74000:] = b"\xff" * (0x1000000 - 0xF74000)
         for i, n in names.items():
             im = nam2os.slot_image(nam2os.SLOT_KIND_NAM, blob2, n, loud2)
             mu.mem_write(BUF, im)
@@ -2903,7 +2903,7 @@ if "command" in sym and "accept_upload" in sym:
     before_ = bytes(flash)
     d4 = datawrite(0x204000, blk, zlib.crc32(blk) ^ 1)
     refused = [datawrite(o_, (blk * 2)[:n_]) for o_, n_ in ((0x40000, 0x1000), (0x180000, 0x1000), (0x20000, 0x1000), (0x0, 0x1000),
-                                                       (0x200800, 0x1000), (0x200000, 0x5000), (0x68F000, 0x2000))]
+                                                       (0x200800, 0x1000), (0x200000, 0x5000), (0x6FF000, 0x2000))]
     check("app (v67): 'datawrite' puts data back in both data areas (verified), skips unchanged sectors, refuses a bad "
           "CRC and anything outside the data areas; settings stop saving afterwards",
           raw0_ == "err datawrite range" and [d1, d2, d3] == ["ok"] * 3 and bytes(flash[0x200000:0x204000]) == blk and bytes(flash[0xF58000:0xF5A000]) == tail
@@ -4263,13 +4263,13 @@ if "command" in sym and "accept_upload" in sym:
         for ch in id_.encode(): h = ((h ^ ch) * 16777619) & 0xFFFFFFFF
         return 0x800000 | (h & 0x7FFFFF)
     def fxat(id_):                                         # where an installed effect's record is (build 194: any sector; 0: none)
-        return next((a_ for a_ in range(0x200000, 0xF58000, 0x1000) if flash[a_:a_ + 4] == b"FXST" and bytes(flash[a_ + 16:a_ + 40]).split(b"\0")[0] == id_.encode()), 0)
+        return next((a_ for a_ in range(0x190000, 0x1000000, 0x1000) if flash[a_:a_ + 4] == b"FXST" and bytes(flash[a_ + 16:a_ + 40]).split(b"\0")[0] == id_.encode()), 0)
     wr(sym["flash_ok"], 1)
     for a_ in range(LO3, HI3, 0x1000): flash[a_:a_ + 0x1000] = b"\xff" * 0x1000   # (the stock image's old data: as if
     call("fxreg_build")                                                             # erased... the store reads its records)
     n0 = call("fxreg_count")
     l0 = fxcmd("fxlist"); s0_ = fxcmd("fxsums").split()
-    check("app (v77): fxlist: the factory modules, an empty store", n0 == 29 and l0.startswith("fxlist n=29 store=0/2063 "), l0)
+    check("app (v77): fxlist: the factory modules, an empty store", n0 == 29 and l0.startswith("fxlist n=29 store=0/3395 "), l0)
     raw_ = open(os.path.join(os.path.dirname(os.path.abspath(sys.argv[1])), "fxpack.bin"), "rb").read()
     check("app (v77): the compressed factory pack unpacks (into SDRAM) to the pack, byte for byte",
           bytes(mu.mem_read(sym["fxpack_ram"], len(raw_))) == raw_, len(raw_))
@@ -4320,7 +4320,7 @@ if "command" in sym and "accept_upload" in sym:
     check("app (build 131): fxlist's sum= changes when the list does, and stays the same while it doesn't",
           sum_(l0) and sum_(l1) and sum_(l0) != sum_(l1) and sum_(fxcmd("fxlist")) == sum_(l1), f"{l0} | {l1}")
     check("app (v77): fxlist / fxinfo show it (installed, its number, id, name, author, version)",
-          l1.startswith("fxlist n=30 store=1/2063 ") and i29.get("where") == "installed" and i29.get("num") == str(num)
+          l1.startswith("fxlist n=30 store=1/3395 ") and i29.get("where") == "installed" and i29.get("num") == str(num)
           and i29.get("id") == "test.chorus-two" and i29.get("name") == "Chorus%20Two" and i29.get("author") == "Test"
           and i29.get("ver") == "1" and i29.get("kind") == "5", str(i29)[:200])
     bad = bytearray(m2); bad[-1] ^= 1
@@ -4442,6 +4442,24 @@ if "command" in sym and "accept_upload" in sym:
     # effects at older firmware's places are there as they are, and more than two hundred of them in the lists
     keepfl = bytes(flash)
     for a_ in range(LO3, HI4, 0x1000): flash[a_:a_ + 0x1000] = b"\xff" * 0x1000
+    # build 201: a pedal all but full, with only small gaps left (found on a real one): what still fits is worked out quickly. Before, `room`
+    # took over 2 s there, which the hang watch took for a hang
+    def ir_at(s_, num_):
+        f_ = struct.pack("<IIIIIf", 0x4253534F, 1, 2, 16400, num_, -18.0) + (b"Full | %d" % num_).ljust(48, b"\0") + b"\1" * 16400
+        r__ = struct.pack("<4I24x2I12x", 0x54534C53, len(f_), 0, (num_ & 255) | 4 << 8 | num_ >> 8 << 16, num_ + 1, zlib.crc32(f_))
+        flash[s_ << 12:(s_ << 12) + 64] = r__ + struct.pack("<I", zlib.crc32(r__)); flash[(s_ << 12) + 64:(s_ << 12) + 64 + len(f_)] = f_
+    full_ = bytes(flash); k_ = 0
+    for lo_, hi_ in ((0x200, 0x3E0), (0x430, 0x688), (0x701, 0x900), (0x920, 0xA80), (0xEE0, 0xF58), (0x190, 0x200), (0x688, 0x700), (0xA80, 0xE40), (0xF74, 0x1000)):
+        s_ = lo_
+        for a_ in range(lo_, hi_): flash[a_ << 12:(a_ << 12) + 4] = b"\xff" * 4
+        while s_ + 5 <= hi_:
+            ir_at(s_, k_ + (k_ >= 100)); k_ += 1; s_ += 5 + (k_ % 9 == 0) * (1 + k_ % 4)
+    call("pool_scan"); n_ins = [0]
+    hk_ = mu.hook_add(UC_HOOK_BLOCK, lambda uc, a, s, d: n_ins.__setitem__(0, n_ins[0] + s))
+    rm_ = fxcmd("room"); mu.hook_del(hk_)
+    check("app (build 201): `room` on a pedal all but full, only small gaps left: under 20 million instructions (30 ms or so)",
+          k_ > 600 and " ir=16320" in rm_ and n_ins[0] / 2.6 < 20e6, f"{k_} {n_ins[0] / 2.6e6:.1f} M {rm_}")
+    flash[:] = full_; call("pool_forget")
     def put_at(a_, f):
         flash[a_:a_ + 64] = struct.pack("<4I24s6I", 0x54535846, len(f), struct.unpack_from("<I", f, 12)[0], fnv(f[80:104].split(b"\0")[0].decode()), f[80:104], *[0] * 6)
         flash[a_ + 64:a_ + 64 + len(f)] = f
@@ -4450,9 +4468,9 @@ if "command" in sym and "accept_upload" in sym:
     ns_ = (len(osfx2(chorus, "a")) + 64 + 4095) // 4096
     m_ = p_.split("map=")[1] if "map=" in p_ else ""
     want_ = "r" + "." * 7 + ("e" * ns_ + "." * (8 - ns_)) * 63 + "r" * 32 + "." * 352
-    check("app (build 194): a full store of older firmware: its 63 effects are there, with room between them", l_.startswith("fxlist n=92 store=63/2063 ") and
-          f" free={4096 * m_.count('.')} big=32704" in l_ and p_.startswith("pool base=2097152 step=4096 map=") and len(m_) == 0xD58 and m_[0x500:0x880] == want_
-          and m_[0x1E0:0x230] == "x" * 80 and m_[0x880:0xCE0] == "x" * 0x460 and set(m_) <= set(".esnilrx"), f"{l_} {p_[:80]}")
+    check("app (build 194): a full store of older firmware: its 63 effects are there, with room between them", l_.startswith("fxlist n=92 store=63/3395 ") and
+          f" free={4096 * m_.count('.')} big=32704" in l_ and p_.startswith("pool base=1638400 step=4096 map=") and len(m_) == 0xE70 and m_[0x570:0x8F0] == want_
+          and m_[0x250:0x2A0] == "x" * 80 and m_[0xCB0:0xD50] == "x" * 160 and m_[0xDC8:0xDE4] == "x" * 28 and m_.count("x") == 268 and set(m_) <= set(".esnilrx"), f"{l_} {p_[:80]}")
     r_ = [fxput(osfx2(chorus, f"new.fx{i_}", f"New {i_}")) for i_ in range(3)]
     for i_ in range(150):                                  # (written straight into the gaps, to be quick)
         put_at(0x708000 + 0x8000 * (i_ // 2) + 0x1000 * ns_ * (1 + i_ % 2) if i_ < 126 else 0x920000 + 0x8000 * (i_ - 126) + 0, osfx2(chorus, f"more.fx{i_}", f"More {i_}")) if not (i_ < 126 and flash[0x708000 + 0x8000 * (i_ // 2) + 0x1000 * ns_ * (1 + i_ % 2)] != 0xFF) else None
@@ -4488,14 +4506,14 @@ if "command" in sym and "accept_upload" in sym:
         return dict(t.split("=", 1) for t in fxcmd(f"shinfo {i}").split()[1:] if "=" in t)
     hw_ = rd(sym["hw_model"]); wr(sym["hw_model"], 2); model_ = 2
     def shat(id_):                                         # where an installed shell's record is (0: none)
-        return next((a_ for a_ in range(0x200000, 0xF58000, 0x1000) if flash[a_:a_ + 4] == b"SHST" and bytes(flash[a_ + 16:a_ + 40]).split(b"\0")[0] == id_.encode()), 0)
+        return next((a_ for a_ in range(0x190000, 0x1000000, 0x1000) if flash[a_:a_ + 4] == b"SHST" and bytes(flash[a_ + 16:a_ + 40]).split(b"\0")[0] == id_.encode()), 0)
     def again():                                           # (as after a restart)
         return call("shellstore_build", model_)
     before = bytes(flash)
     for a_ in range(LO4, HI4, 0x1000): flash[a_:a_ + 0x1000] = b"\x5a" * 0x1000   # (the official file's old data there)
     again(); l0 = fxcmd("shlist")
     st["ops"].clear()
-    check("app (shells): shlist: an empty store (the factory one is always there), though its flash holds something else", l0.startswith("shlist n=1/2063 max=131008 format=1 abi=0 ") and " cur=0 big=131008" in l0, l0)
+    check("app (shells): shlist: an empty store (the factory one is always there), though its flash holds something else", l0.startswith("shlist n=1/1800 max=131008 format=1 abi=0 ") and " cur=0 big=131008" in l0, l0)
     look = dict(name="Colours", type=0, lo=0, hi=2, step=1, unit="", key=7, labels=["Pedal", "Night, Blue", "Paper"]); look["def"] = 1
     num_ = dict(name="Corners", type=2, lo=-4, hi=10, step=2, unit="px", key=9, labels=[]); num_["def"] = 4
     a1 = shell("test.night-drive", settings=(look, num_))
@@ -4573,12 +4591,12 @@ if "command" in sym and "accept_upload" in sym:
     up_ = shput(shell("test.s5", name="Shell 5", ver=9, code=800))
     vers = [shinfo(i_ + 1).get("ver") for i_ in range(14)]
     check("app (shells, build 199): 14 fit; one of them can still be updated", all(o_.startswith("ok") for o_ in outs) and
-          up_.startswith("ok") and fxcmd("shlist").startswith("shlist n=15/2063 ") and vers.count("9") == 1, f"{outs[8:]} {up_}")
+          up_.startswith("ok") and fxcmd("shlist").startswith("shlist n=15/1800 ") and vers.count("9") == 1, f"{outs[8:]} {up_}")
     big_ = shell("test.big", code=(131008 - 192) & ~7)
     d_ = [fxcmd(f"shdel {fnv(f'test.s{i_}')}") for i_ in range(14)]
     r_ = shput(big_); t_ = shput(shell("test.big2", code=((131008 - 192) & ~7) + 8))
     check("app (shells): deleted, all of them; the largest file fits, a larger one is refused", set(d_) == {"ok shdel"} and r_.startswith("ok") and
-          t_ == "err shput too big" and fxcmd("shlist").startswith("shlist n=2/2063 "), f"{set(d_)} {r_} {t_}")
+          t_ == "err shput too big" and fxcmd("shlist").startswith("shlist n=2/1800 "), f"{set(d_)} {r_} {t_}")
     # one made for another firmware's ABI is listed (so that it can be updated or deleted), not as one that runs
     at_ = call("shellstore_file", call("shellstore_at", 0))
     flash[at_ + 6:at_ + 8] = struct.pack("<H", 1)
@@ -4938,13 +4956,13 @@ if "command" in sym and "accept_upload" in sym:
 
         # the list, the commands
         i0 = shinfo(0)
-        check("app (shells): the New Interface is in the list, a factory one, with its settings", fxcmd("shlist").startswith("shlist n=1/2063 ") and
+        check("app (shells): the New Interface is in the list, a factory one, with its settings", fxcmd("shlist").startswith("shlist n=1/1800 ") and
               list(i0)[:4] == ["i", "num", "factory", "off"] and (i0["num"], i0["factory"], i0["off"], i0["state"], i0["name"]) == (str(NEW), "1", "0", "ok", "Experimental")
               and i0["author"] == "psicojimi" and i0["hidden"] == "0"
               and i0["s0"] == "Style,1,0,0,4,0,1,,Aeon;Lofi;Brutal;Soft;Glass" and i0["s2"] == "Font,3,0,0,2,0,1,,Auto;Pixel;Smooth", f"{i0}")
         r_ = [shput(mk_("test.stripes")), shput(mk_("os.new-interface")), fxcmd(f"shrestore {NEW}"), fxcmd(f"shrestore {A_}")]
         check("app (shells): one with the factory one's id is refused; shrestore: only a removed factory one", r_ == [f"ok shput num={A_} id=test.stripes", "err shput id clash",
-              "err shrestore no such shell", "err shrestore no such shell"] and fxcmd("shlist").startswith("shlist n=2/2063 ") and shinfo(1)["factory"] == "0", f"{r_}")
+              "err shrestore no such shell", "err shrestore no such shell"] and fxcmd("shlist").startswith("shlist n=2/1800 ") and shinfo(1)["factory"] == "0", f"{r_}")
         # the factory one removed, and restored
         fxcmd(f"shset {NEW} 1 3"); fxcmd(f"shsel {NEW}"); both_bg(); sum_ = lambda: fxcmd("shlist").split("sum=")[1].split()[0]; s0_ = sum_()
         r_ = [cur_() == NEW, fxcmd(f"shdel {NEW}")]; both_bg()

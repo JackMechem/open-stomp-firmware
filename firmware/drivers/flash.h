@@ -13,15 +13,21 @@
 #define FLASH_WRITABLE_LO  0x00EE0000u
 #define FLASH_WRITABLE_HI  0x01000000u
 #define FLASH_WRITABLE2_LO 0x00200000u
-#define FLASH_WRITABLE2_HI 0x00690000u
+#define FLASH_WRITABLE2_HI 0x00700000u                     /* (build 200; before: 0x00690000) */
 /* v77: installed effect modules (drivers/fxstore.h; build 194: both ranges are one pool, drivers/pool.h), in the stock app's old resources (0x00690000..0x00E9E000: unused by
  * this firmware and by the boot program; flashing the official file writes them back) */
 #define FLASH_WRITABLE3_LO 0x00700000u
 #define FLASH_WRITABLE3_HI 0x00900000u
 /* installed shells (drivers/shellstore.h), in the same old resources: also unused by the boot program, the unit config and
- * the update loader, and the same in every unit's flash as in the official file (analysis/ui-shells.md) */
+ * the update loader, and the same in every unit's flash as in the official file (analysis/ui-shells.md)
+ * Build 200: to 0x00E40000, for the shared storage. After it, to 0x00EE0000, are the owner's own IRs from the stock firmware: each
+ * unit's own, so never touched. */
 #define FLASH_WRITABLE4_LO 0x00900000u
-#define FLASH_WRITABLE4_HI 0x00A80000u
+#define FLASH_WRITABLE4_HI 0x00E40000u
+/* Build 200, for the shared storage too: old resources after the update loader's copy. (The same in all units, and written back by the
+ * official file, like the others: analysis/storage-pool.md. 0x00100000..0x00180000 is kept for this firmware to grow into) */
+#define FLASH_WRITABLE5_LO 0x00190000u
+#define FLASH_WRITABLE5_HI 0x00200000u
 int flash_writable(uint32_t off, uint32_t len);               /* the whole range inside one writable range */
 
 int flash_init(void);                                         /* stock's LUT, 60 MHz, 16 MB */

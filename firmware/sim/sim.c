@@ -74,7 +74,7 @@ const volatile char *sim_xip(uint32_t a) { return (const volatile char *)(flash 
 int flash_writable(uint32_t off, uint32_t len)
 {
     return (off >= FLASH_WRITABLE_LO && off < FLASH_WRITABLE_HI && len <= FLASH_WRITABLE_HI - off) ||
-           (off >= 0x00200000u && off < 0x00690000u && len <= 0x00690000u - off);
+           (off >= 0x00190000u && off < 0x00E40000u && len <= 0x00E40000u - off);
 }
 int flash_init(void) { return 0; }
 int flash_jedec_id(uint32_t *id) { *id = 0xEF4018u; return 0; }

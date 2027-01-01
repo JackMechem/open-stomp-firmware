@@ -79,7 +79,7 @@ UI_COLD static char *pool_cmds(char *buf, const char *c)
     }
     if (word(c, "pool")) {                                 /* what every 4 KB holds */
         const uint8_t *m = pool_map();
-        o = put(o, "pool base=2097152 step=4096 map=");
+        o = put(o, "pool base=1638400 step=4096 map=");
         for (uint32_t i = 0; i < POOL_HI - POOL_LO; i++) { *o = 0; ROOM(); *o++ = ".esnilrx"[m[i]]; }
         return o;
     }
@@ -345,7 +345,7 @@ UI_COLD static void command(const char *c)
     /* upload <len> <crc32>, then <len> raw bytes (a slot image).
      * v67: datawrite <offset> <len> <crc32>, then <len> raw bytes: puts back the pedal's data (the Manager's data
      * backup), USB only. offset and len multiples of 4 KB, len <= 16 KB, wholly inside the data areas the flash driver
-     * lets anything write (flash_writable: the tail and 0x00200000..0x00690000; never the boot program, the update
+     * lets anything write (flash_writable: flash.h's ranges; never the boot program, the update
      * loader or the app). Each 4 KB sector that differs is erased, programmed and read back. After a write over the
      * settings sector they are no longer saved until the pedal restarts, so the old ones in RAM can't overwrite what
      * was put back (a preset or a slot written this way doesn't need a restart). */

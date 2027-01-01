@@ -17,11 +17,14 @@
 #define M_IMAGE 0x4253534Fu                                /* "OSSB": a slot image (slots.h) */
 #define M_LIGHT 0x544C534Fu                                /* "OSLT": a fitted filter (dsp/nam_light.h) */
 
-/* The stretches an item can be in (sectors; between them: the presets, the pedal's settings, SORAN's old data, the effects' hidden list at
+/* The stretches an item can be in. Build 200 added four, in SORAN's old data and after the presets; they are stretches of their own although three
+ * touch older ones, so that no item crosses into what builds 194 to 199 know (sectors; between them: the presets, the pedal's settings, SORAN's old data, the effects' hidden list at
  * 0x700, the shells' settings at 0x900: shellval.h) */
-static const struct { uint16_t a, b; } P[] = {{0x200, 0x3E0}, {0x430, 0x688}, {0x701, 0x900}, {0x920, 0xA80}, {0xEE0, 0xF58}};
+static const struct { uint16_t a, b; } P[] = {{0x200, 0x3E0}, {0x430, 0x688}, {0x701, 0x900}, {0x920, 0xA80}, {0xEE0, 0xF58},
+                                                 {0x190, 0x200}, {0x688, 0x700}, {0xA80, 0xE40}, {0xF74, 0x1000}};
 #define PARTS (int)(sizeof P / sizeof P[0])
-_Static_assert(POOL_ITEMS == 0x3E0 - 0x200 + 0x688 - 0x430 + 0x900 - 0x701 + 0xA80 - 0x920 + 0xF58 - 0xEE0, "pool.h: an item for every sector");
+#define KNOWN 5                                            /* builds 194 to 199 have the first five */
+_Static_assert(POOL_ITEMS == 0x3E0 - 0x200 + 0x688 - 0x430 + 0x900 - 0x701 + 0xA80 - 0x920 + 0xF58 - 0xEE0 + 0x200 - 0x190 + 0x700 - 0x688 + 0xE40 - 0xA80 + 0x1000 - 0xF74, "pool.h: an item for every sector");
 /* Older firmware's places: from, to, how large each is, what is in them; slot: the first one's number */
 static const struct old { uint16_t a, b; uint8_t box, own, slot; } O[] = {
     {0x200, 0x2A0, 4, POOL_NAM, 10}, {0x2A0, 0x3E0, 8, POOL_IR, 10}, {0x430, 0x4F8, 4, POOL_NAM, 50}, {0x4F8, 0x688, 8, POOL_IR, 50},
@@ -44,7 +47,8 @@ static BIG struct pool_item it[POOL_ITEMS + 1];
 static BIG uint8_t map[POOL_HI - POOL_LO], plan_[POOL_HI - POOL_LO];
 static BIG uint8_t copy[4096];
 static BIG uint16_t who[POOL_HI - POOL_LO];                /* the item in each sector + 1 */
-static int n_it, scanned;
+static int n_it, scanned, room_ = -1, gap_ = -1;           /* the largest run of sectors that can be had, the largest gap (33: that or more);
+                                                              -1: not worked out since the last scan */
 static uint32_t seq;                                       /* the highest seen */
 #define BAR 0x80u                                          /* in a plan: this box is being emptied */
 
@@ -122,7 +126,7 @@ static int kept(uint32_t s) { return s == 0x700u || (s >= 0x900u && s < 0x920u);
 COLD void pool_scan(void)
 {
     for (uint32_t s = 0; s < sizeof map; s++) { map[s] = kept(s + POOL_LO) ? POOL_KEPT : POOL_NOT; who[s] = 0; }
-    n_it = 0; seq = 0; scanned = 1;
+    n_it = 0; seq = 0; scanned = 1; room_ = gap_ = -1;
     for (int k = 0; k < PARTS; k++)
         for (uint32_t s = P[k].a; s < P[k].b;) {
             struct pool_item *o = &it[n_it];
@@ -169,11 +173,12 @@ COLD int pool_has(uint32_t off, uint32_t len)
 }
 
 /* ---- where a new one goes --------------------------------------------------------------------------------------- */
-/* n sectors by the map m, in the smallest gap that holds them (so that large ones stay): the first one, 0: no gap does */
+/* n sectors by the map m, in the smallest gap that holds them (so that large ones stay), where older firmware looks too while there is
+ * one: the first one, 0: no gap does */
 COLD static uint32_t find(const uint8_t *m, uint32_t n)
 {
     uint32_t at = 0, best = ~0u;
-    for (int k = 0; k < PARTS; k++)
+    for (int k = 0; k < PARTS && !(k == KNOWN && at); k++)
         for (uint32_t s = P[k].a, run = 0; s < P[k].b; s++) {
             run = m[s - POOL_LO] ? 0 : run + 1u;
             if (s + 1u < P[k].b && !m[s + 1u - POOL_LO]) continue;             /* (the gap goes on) */
@@ -187,25 +192,35 @@ static uint32_t takes(int i) { return sectors(it[i].size + 64u); }   /* where it
 /* The same, and when no gap holds it: n sectors that can be cleared, the ones with the least in them first: which items go where (mv).
  * How many; -1: that doesn't help either */
 static BIG struct { uint16_t i, to; } mv[32];
+#define STAYS (1u << 19)
+static BIG uint32_t pre[POOL_HI - POOL_LO + 1];            /* what the items that start before a sector come to, when they have to go elsewhere */
 COLD static int plan(uint32_t n, uint32_t *at)
 {
     *at = find(map, n);
     if (*at) return 0;
     if (pool_free() < 4096u * n) return -1;
+    /* (build 200: as sums, not counted again for every window: on a pedal all but full, with only small gaps, `room` took more than 2 s, and the
+     * hang watch fired) */
+    if (gap_ < 0) for (gap_ = 33; gap_ && !find(map, (uint32_t)gap_); gap_--) { }
+    for (uint32_t s = 0; s < sizeof map; s++) {
+        uint32_t c = who[s] && (!s || who[s] != who[s - 1u]) ? takes(who[s] - 1) : 0u;
+        if (c) c = c > (uint32_t)gap_ ? STAYS : c + 2u;    /* (no gap holds it: it can't make room) */
+        pre[s + 1u] = pre[s] + c;
+    }
     uint32_t tried[24];
     for (int t = 0; t < 24; t++) {
         uint32_t ws = 0, least = ~0u;
         for (int k = 0; k < PARTS; k++)
             for (uint32_t s = P[k].a; s + n <= P[k].b; s++) {
                 const uint32_t w = who[s - POOL_LO];
-                uint32_t c = 0;
-                int no = w && it[w - 1u].s != s;           /* (from an item's start, or a free one) */
-                for (uint32_t x = s; x < s + n && !no; x++) if (who[x - POOL_LO] && (x == s || who[x - POOL_LO] != who[x - 1u - POOL_LO])) c += 2u + takes(who[x - POOL_LO] - 1);
+                const uint32_t c = pre[s + n - POOL_LO] - pre[s - POOL_LO];
+                int no = c >= least || c >= STAYS || (w && it[w - 1u].s != s);   /* (from an item's start, or a free one) */
                 for (int j = 0; j < t; j++) no |= tried[j] == s;
-                if (!no && c < least) { least = c; ws = s; }
+                if (!no) { least = c; ws = s; }
             }
         if (!ws) return -1;
         tried[t] = ws;
+        flash_beat++;                                      /* (long work, not a hang: crash.h) */
         for (uint32_t s = 0; s < sizeof map; s++) plan_[s] = map[s];
         int c = 0, ok = 1;
         for (uint32_t s = ws; s < ws + n; s++) {           /* what is in it: free after this, but not for what goes */
@@ -230,12 +245,14 @@ COLD static int plan(uint32_t n, uint32_t *at)
     return -1;
 }
 
+/* (worked out once after a change: the Manager asks every few seconds) */
 COLD uint32_t pool_room(int kind)
 {
-    uint32_t n = kind == POOL_SHELL ? 32u : kind == POOL_FX ? 8u : 9u, at;
+    const uint32_t most = kind == POOL_SHELL ? 32u : kind == POOL_FX ? 8u : 9u;
+    uint32_t at;
     pool_at(0);
-    while (n && plan(n, &at) < 0) n--;
-    return n ? 4096u * n - 64u : 0;
+    if (room_ < 0) for (room_ = 32; room_ && plan((uint32_t)room_, &at) < 0; room_--) { }
+    return room_ ? 4096u * ((uint32_t)room_ < most ? (uint32_t)room_ : most) - 64u : 0;
 }
 
 /* ---- changing it ------------------------------------------------------------------------------------------------- */

@@ -1,6 +1,6 @@
 # Your own amp models and IRs
 
-The pedal keeps as many NAM models and IRs as it has room for: about 8 MB, shared with effects and shells (before build 199, 100 of
+The pedal keeps as many NAM models and IRs as it has room for: about 13 MB, shared with effects and shells (before build 200, 8 MB; before build 199, 100 of
 each at most). You put them there from a computer with
 [Open Stomp Manager](https://open-stomp.dev/manager/open-stomp), over USB or Bluetooth: it imports `.nam` model files
 and WAV impulse responses, converts them for the pedal and saves them. Both Amps in a chain (and both Cabs) pick from the

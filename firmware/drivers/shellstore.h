@@ -12,7 +12,8 @@
 
 #define SHELLSTORE_BASE   0x00900000u
 #define SHELLSTORE_PLACE  0x20000u
-#define SHELLSTORE_MAX    POOL_ITEMS                       /* shells installed: as many as there is room for (build 199) */
+#define SHELLSTORE_MAX    1800                             /* shells listed: more than there is room for (the smallest that draws anything
+                                                              takes two sectors) */
 #define SHELL_FILE_MAX    (SHELLSTORE_PLACE - 64u)
 /* What a shell's own memory (stack, data, bss, arena) may come to: SHELL_RAM_MAX (shell.h) without the description, the
  * pixels and 128 KB for the fonts, which a later firmware may draw larger. tools/osshell.py has the same number */
