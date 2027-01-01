@@ -103,6 +103,9 @@ with this one, so it needs Open Stomp Manager 0.14.0-beta.1 or newer, which conv
 
 ### Fixed
 
+- **A crash when editing an expression pedal's mapping**: opening a list there, such as Parameter or Map, could crash the
+  pedal. The path at the top of the screen was longer than the room kept for it, since 1.2.0. Long messages are cut to fit
+  now too. ([#130](https://github.com/JackMechem/open-stomp-firmware/issues/130)) (build 198)
 - **A pedal that had crashed could get stuck on the crash screen** (1.2.2-beta.3 to beta.5): pressing the edit knob to
   continue restarted it, and the same screen came back. It goes on now. (build 186)
 - **A shell could stop by itself with a heavy preset**: its time limit also counted the time the sound takes. Only its own
