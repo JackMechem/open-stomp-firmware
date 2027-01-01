@@ -17,11 +17,14 @@
 #define M_IMAGE 0x4253534Fu                                /* "OSSB": a slot image (slots.h) */
 #define M_LIGHT 0x544C534Fu                                /* "OSLT": a fitted filter (dsp/nam_light.h) */
 
-/* The stretches an item can be in (sectors; between them: the presets, the pedal's settings, SORAN's old data, the effects' hidden list at
+/* The stretches an item can be in. Build 200 added four, in SORAN's old data and after the presets; they are stretches of their own although three
+ * touch older ones, so that no item crosses into what builds 194 to 199 know (sectors; between them: the presets, the pedal's settings, SORAN's old data, the effects' hidden list at
  * 0x700, the shells' settings at 0x900: shellval.h) */
-static const struct { uint16_t a, b; } P[] = {{0x200, 0x3E0}, {0x430, 0x688}, {0x701, 0x900}, {0x920, 0xA80}, {0xEE0, 0xF58}};
+static const struct { uint16_t a, b; } P[] = {{0x200, 0x3E0}, {0x430, 0x688}, {0x701, 0x900}, {0x920, 0xA80}, {0xEE0, 0xF58},
+                                                 {0x190, 0x200}, {0x688, 0x700}, {0xA80, 0xE40}, {0xF74, 0x1000}};
 #define PARTS (int)(sizeof P / sizeof P[0])
-_Static_assert(POOL_ITEMS == 0x3E0 - 0x200 + 0x688 - 0x430 + 0x900 - 0x701 + 0xA80 - 0x920 + 0xF58 - 0xEE0, "pool.h: an item for every sector");
+#define KNOWN 5                                            /* builds 194 to 199 have the first five */
+_Static_assert(POOL_ITEMS == 0x3E0 - 0x200 + 0x688 - 0x430 + 0x900 - 0x701 + 0xA80 - 0x920 + 0xF58 - 0xEE0 + 0x200 - 0x190 + 0x700 - 0x688 + 0xE40 - 0xA80 + 0x1000 - 0xF74, "pool.h: an item for every sector");
 /* Older firmware's places: from, to, how large each is, what is in them; slot: the first one's number */
 static const struct old { uint16_t a, b; uint8_t box, own, slot; } O[] = {
     {0x200, 0x2A0, 4, POOL_NAM, 10}, {0x2A0, 0x3E0, 8, POOL_IR, 10}, {0x430, 0x4F8, 4, POOL_NAM, 50}, {0x4F8, 0x688, 8, POOL_IR, 50},
@@ -169,11 +172,12 @@ COLD int pool_has(uint32_t off, uint32_t len)
 }
 
 /* ---- where a new one goes --------------------------------------------------------------------------------------- */
-/* n sectors by the map m, in the smallest gap that holds them (so that large ones stay): the first one, 0: no gap does */
+/* n sectors by the map m, in the smallest gap that holds them (so that large ones stay), where older firmware looks too while there is
+ * one: the first one, 0: no gap does */
 COLD static uint32_t find(const uint8_t *m, uint32_t n)
 {
     uint32_t at = 0, best = ~0u;
-    for (int k = 0; k < PARTS; k++)
+    for (int k = 0; k < PARTS && !(k == KNOWN && at); k++)
         for (uint32_t s = P[k].a, run = 0; s < P[k].b; s++) {
             run = m[s - POOL_LO] ? 0 : run + 1u;
             if (s + 1u < P[k].b && !m[s + 1u - POOL_LO]) continue;             /* (the gap goes on) */

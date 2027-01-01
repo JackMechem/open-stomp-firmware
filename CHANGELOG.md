@@ -16,6 +16,8 @@ with this one, so it needs Open Stomp Manager 0.14.0-beta.1 or newer, which conv
 
 ### Added
 
+- **Much more storage**: 13.3 MB for models, IRs, effects and shells, instead of 8. It uses what was left of SORAN's firmware, which going back to it
+  writes again. Data backups need an Open Stomp Manager that knows it. (build 200)
 - **No limit on how many models, IRs, effects and shells the pedal keeps**: you can add them until its storage is full. Before, it
   stopped at 100 models, 100 IRs, 448 effects and 10 shells, even with room left. Presets play the same ones as before. Older
   versions see only the first 100 models and IRs. Needs Open Stomp Manager 0.14.0-beta.2 to add more than 100. (build 199)

@@ -80,7 +80,10 @@ doesn't fit, look for data that can move to the resource area, or code that can 
 |---|---|---|
 | `0x60000000..0x60040000` | SORAN's boot program, its update loader (`0x60020000`) and the unit config: never written | |
 | `0x60040000..0x60100000` | The app, its second copy and the resource area: written only by an update | `tools/mkupdate.py` |
+| `0x60100000..0x60180000` | SORAN's old data: kept for the firmware's own code and menus to grow into | |
 | `0x60180000..0x60190000` | The update loader's staged copy: never written | |
+| `0x60190000..0x60200000`, `0x60688000..0x60700000`, `0x60A80000..0x60E40000`, `0x60F74000..0x61000000` | Shared storage too (build 200; before, SORAN's old data, and blank after the presets) | `drivers/pool.h` |
+| `0x60E40000..0x60EE0000` | The owner's own IRs from the stock firmware, different in each pedal: never written | `drivers/flash.h` |
 | `0x60200000..0x603E0000`, `0x60430000..0x60688000` | Shared storage (build 196): NAM models, IRs, fitted filters, effects and shells, in 4 KB sectors (older firmware: NAM and IR slots 11 to 100) | `drivers/pool.h` |
 | `0x603E0000..0x60430000` | Presets 21 to 100 | `drivers/presets.h` |
 | `0x60700000..0x60A80000` | Shared storage too (older firmware: 63 places of 32 KB for effects, then 11 of 128 KB for shells); its first sector: the hidden list | `drivers/pool.h`, `drivers/fxstore.h`, `drivers/shellstore.h` |
