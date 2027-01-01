@@ -433,7 +433,7 @@ costs no code space.
 [effect modules](../guide/effect-modules.md) and [the SDK](../../firmware/sdk/README.md).
 
 - **Every effect is a module.** Factory effects are modules packed into the resource area; installed ones are `.osfx`
-  files in flash (63 places of 32 KB). One registry (`fxreg_*`) lists both. An installed module with a factory
+  files in flash (in the storage they share with models, IRs and shells: `drivers/pool.h`). One registry (`fxreg_*`) lists both. An installed module with a factory
   module's id replaces it. **Why:** one code path for built-in and user effects, so user effects get the same
   treatment, and every pedal exercises the loader with the built-ins.
 - **Install is two writes.** The file is written first, then its 64-byte record. The record is the commit. **Why:** a
@@ -460,7 +460,7 @@ costs no code space.
 ## Shells
 
 `drivers/shellstore.c`, `drivers/shell.c`, `sdk/shell/`. See also [the shell SDK](../../firmware/sdk/shell/README.md) and
-`analysis/ui-shells.md`. The SDK's interface is a draft until 1.2.2 (`OSS_ABI 0`).
+`analysis/ui-shells.md`. The SDK's interface is a draft until 2.0.0 (`OSS_ABI 0`).
 
 - **A place more than shells.** 11 places, at most 10 shells. **Why:** an update is written beside the old version, then
   the old one is erased, so it needs a free place even when the store is full.

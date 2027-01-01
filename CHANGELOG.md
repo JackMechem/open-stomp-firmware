@@ -8,11 +8,11 @@ New features come out first in betas: pre-releases like `1.1.0-beta.1`, for tryi
 [Betas](https://open-stomp.dev/firmware/install#betas)). This page lists what each stable version brings, and under
 **Betas** what came in which beta.
 
-## [1.2.2] - in beta
+## [2.0.0] - in beta
 
-Not a stable release yet: these changes are in 1.2.2-beta.7 (build 190), except those marked build 191, which
-come in the next beta. The earlier betas have some of them: see
-**Betas** below.
+Not a stable release yet: these changes are in 2.0.0-beta.1 (build 197). The earlier betas, numbered 1.2.2, have some of them: see
+**Betas** below. It is 2.0.0 because the pedal stores models, IRs, effects and shells another way: older versions don't find what is saved
+with this one, so it needs Open Stomp Manager 0.14.0-beta.1 or newer, which converts a backup when you go back.
 
 ### Added
 
@@ -48,7 +48,7 @@ come in the next beta. The earlier betas have some of them: see
   **Experimental**, or one you installed (up to 10). It replaces the switch **Use New Interface**; what you had set stays. Each shell's own
   settings follow below the row. A shell runs closed in: if it fails, the original interface comes up with a message and the
   sound goes on. Open Stomp Manager installs and removes them, **Experimental** too. The edit knob held at power-on starts the original interface. See [Shells](https://open-stomp.dev/firmware/shells). To write a shell: the
-  [shell SDK](https://open-stomp.dev/firmware/shell-sdk). The SDK is a draft: a shell made now may have to be built again for 1.2.2.
+  [shell SDK](https://open-stomp.dev/firmware/shell-sdk). The SDK is a draft: a shell made now may have to be built again for 2.0.0.
 - **Doom** (build 190): play it on the pedal's screen, with the footswitches and the edit knob. Open Stomp Manager sends it to the pedal's memory
   (Pedal Settings > Doom, USB), and it is gone when you quit or switch the pedal off. You need your own game file, such as the free shareware
   `doom1.wad`. See [Doom](https://open-stomp.dev/firmware/doom).
@@ -87,6 +87,12 @@ come in the next beta. The earlier betas have some of them: see
 
 ### Changed
 
+- **One storage for everything you add** (build 196): NAM models, IRs, fitted filters, effects and shells share about 8 MB, and each takes only
+  the space it needs. With 20 models and 20 IRs there is room for more than 400 effects; before, 63 fit, and the slots you didn't use stayed
+  empty. What you have stays where it is, and nothing has to be moved. When there is room but no gap is large enough, the pedal moves
+  things itself. Still 100 slots of each kind. **Before you go back to an older version**, let Open Stomp Manager make a
+  backup: the older version doesn't find what was saved since and can write over it, and the Manager puts the backup back the older way. Presets and settings are not affected.
+- Power lost while an effect is deleted can no longer leave a damaged one behind, and a renamed model is stored whole before the old one goes. (build 196)
 - **Effect modules install over Bluetooth too** (build 191), so a phone can do it with Open Stomp Manager in the browser. It needed the USB
   cable before. After an install or a delete the Manager reads only the effects that changed, not the whole list again.
 - **Moving a block** past a Split leaves it where you put it, before the Split or after the rows.
@@ -122,6 +128,8 @@ come in the next beta. The earlier betas have some of them: see
 
 ### Betas
 
+- **2.0.0-beta.1** (build 197): one storage for models, IRs, effects and shells, effect modules over Bluetooth, and the Glass style no
+  longer stops. Needs Open Stomp Manager 0.14.0-beta.1.
 - **1.2.2-beta.7** (build 190): Doom, sent from Open Stomp Manager, and loading loops from WAV files works again. Use it with Open Stomp Manager
   0.13.2-beta.5.
 - **1.2.2-beta.6** (build 187): a pedal that crashed no longer gets stuck on the crash screen, a shell no longer stops by

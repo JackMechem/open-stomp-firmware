@@ -2,30 +2,15 @@
 #include "flash.h"
 #include "rt.h"
 
-#define NAM_BASE 0x00EE0000u
-#define NAM_SIZE 0x4000u
-#define IR_BASE  0x00F08000u
-#define IR_SIZE  0x8000u
-#define NAM_BASE2 0x00200000u                              /* slots 10.. (slots.h) */
-#define IR_BASE2  0x002A0000u
-#define NAM_BASE3 0x00430000u                              /* slots 50.. (v38, slots.h) */
-#define IR_BASE3  0x004F8000u
-_Static_assert(NAM_BASE2 + 40 * NAM_SIZE <= IR_BASE2, "NAM slots run into the IR slots");
-_Static_assert(IR_BASE2 + 40 * IR_SIZE <= 0x003E0000u, "IR slots run into the presets");
-_Static_assert(NAM_BASE3 + (SLOT_COUNT - 50) * NAM_SIZE <= IR_BASE3, "NAM slots 51.. run into the IR slots");
-_Static_assert(IR_BASE3 + (SLOT_COUNT - 50) * IR_SIZE <= FLASH_WRITABLE2_HI, "IR slots 51.. past the writable range");
+#include "pool.h"
 
+#define NAM_SIZE 0x4000u
+#define IR_SIZE  0x8000u
+static int pk(int kind) { return kind == SLOT_KIND_IR ? POOL_IR : POOL_NAM; }
 uint32_t slot_offset(int kind, int i)
 {
-    if (i < 0 || i >= SLOT_COUNT) return 0;
-    if (i >= 50)
-        return kind == SLOT_KIND_NAM ? NAM_BASE3 + (uint32_t)(i - 50) * NAM_SIZE :
-               kind == SLOT_KIND_IR  ? IR_BASE3 + (uint32_t)(i - 50) * IR_SIZE : 0;
-    if (i >= 10)
-        return kind == SLOT_KIND_NAM ? NAM_BASE2 + (uint32_t)(i - 10) * NAM_SIZE :
-               kind == SLOT_KIND_IR  ? IR_BASE2 + (uint32_t)(i - 10) * IR_SIZE : 0;
-    return kind == SLOT_KIND_NAM ? NAM_BASE + (uint32_t)i * NAM_SIZE :
-           kind == SLOT_KIND_IR  ? IR_BASE + (uint32_t)i * IR_SIZE : 0;
+    const struct pool_item *p = pool_get(pk(kind), (uint32_t)i);
+    return p ? pool_file(p) : 0;
 }
 
 uint32_t slot_capacity(int kind) { return kind == SLOT_KIND_NAM ? NAM_SIZE : kind == SLOT_KIND_IR ? IR_SIZE : 0; }
@@ -53,7 +38,7 @@ int slot_info(int kind, int i, struct slot_info *out)
     uint32_t off = slot_offset(kind, i);
     uint8_t h[SLOT_HDR_SIZE];
     out->used = 0;
-    if (!off) return -1;
+    if (!off) return i < 0 || i >= SLOT_COUNT ? -1 : 0;
     int r = flash_read(off, h, sizeof h);
     if (r) return r;
     parse_header(kind, h, out);
@@ -75,44 +60,41 @@ int slot_load(int kind, int i, void *buf, uint32_t cap)
 
 int slot_save(int kind, int i, const uint8_t *image, uint32_t len)
 {
-    uint32_t off = slot_offset(kind, i);
-    struct slot_info si;
-    if (!off || len < SLOT_HDR_SIZE || len > slot_capacity(kind)) return -1;
+    struct slot_info si, was;
+    if (i < 0 || i >= SLOT_COUNT || len < SLOT_HDR_SIZE || len > slot_capacity(kind)) return -1;
     if (!parse_header(kind, image, &si) || si.payload_len + SLOT_HDR_SIZE != len) return -2;
     if (crc32_image(image + SLOT_HDR_SIZE, si.payload_len, CRC_NO_SKIP) != si.payload_crc) return -3;
-    for (uint32_t s = 0; s < (len + 0xFFFu) / 0x1000u; s++) {
-        int r = flash_erase_4k(off + s * 0x1000u);
-        if (r) return r;
-    }
-    int r = flash_program(off, image, len);
-    if (r) return r;
-    return flash_same(off, image, len) ? 0 : -30;           /* read back and compare */
+    const int same = !slot_info(kind, i, &was) && was.used && was.payload_crc == si.payload_crc;
+    int e = pool_put(pk(kind), (uint32_t)i, 0, image, len, si.payload_crc);
+    if (!e && kind == SLOT_KIND_NAM && !same) e = pool_del(POOL_LIGHT, (uint32_t)i);   /* (the filter was made for the model before) */
+    return e == POOL_FULL ? SLOT_FULL : e ? -30 : 0;
 }
 
-/* build 139: rename slot i in place. Only its first 4 KB sector is rewritten (read, the name changed, erased,
- * programmed, compared): the payload past it and a NAM slot's fitted filter (its last sector) stay as they are. The
- * name: printable ASCII (others become '?'), up to 47 characters. sec: a 4 KB buffer. */
-int slot_rename(int kind, int i, const char *name, uint8_t *sec)
+/* build 139: rename slot i: printable ASCII (others become '?'), up to 47 characters. Build 195: it is stored anew, so a power cut leaves
+ * the old name or the new one (before: its first sector was rewritten in place) */
+int slot_rename(int kind, int i, const char *name)
 {
-    uint32_t off = slot_offset(kind, i);
+#ifdef __arm__
+    __attribute__((section(".tuner.pool"), aligned(8)))
+#endif
+    static uint8_t b[IR_SIZE];
+    const struct pool_item *p = pool_get(pk(kind), (uint32_t)i);
     struct slot_info si;
-    if (!off) return -1;
-    int r = flash_read(off, sec, 0x1000u);
+    if (!p) return -2;
+    const uint32_t len = p->size;
+    int r = len > sizeof b ? -2 : flash_read(pool_file(p), b, len);
     if (r) return r;
-    if (!parse_header(kind, sec, &si)) return -2;            /* empty, or not a slot image */
+    if (!parse_header(kind, b, &si)) return -2;
     int n = 0;
-    for (; n < 47 && name[n]; n++) sec[24 + n] = name[n] >= 32 && name[n] < 127 ? (uint8_t)name[n] : '?';
+    for (; n < 47 && name[n]; n++) b[24 + n] = name[n] >= 32 && name[n] < 127 ? (uint8_t)name[n] : '?';
     if (!n) return -5;
-    for (int k = n; k < 48; k++) sec[24 + k] = 0;
-    r = flash_erase_4k(off);
-    if (r) return r;
-    r = flash_program(off, sec, 0x1000u);
-    if (r) return r;
-    return flash_same(off, sec, 0x1000u) ? 0 : -30;
+    for (int k = n; k < 48; k++) b[24 + k] = 0;
+    return slot_save(kind, i, b, len);
 }
 
 int slot_delete(int kind, int i)
 {
-    uint32_t off = slot_offset(kind, i);
-    return off ? flash_erase_4k(off) : -1;
+    int e = pool_del(pk(kind), (uint32_t)i);
+    if (!e && kind == SLOT_KIND_NAM) e = pool_del(POOL_LIGHT, (uint32_t)i);
+    return e ? -30 : 0;
 }

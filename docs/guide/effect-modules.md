@@ -52,7 +52,7 @@ plays by itself.
 
 | Limit | |
 |---|---|
-| Installed effects | 63 |
+| Installed effects | up to 448, as long as there is room: models, IRs, effects and shells share about 8 MB (before build 196: 63) |
 | A module file | up to 32 KB |
 | Memory, one effect | OD/FX and Mod up to 128 KB, Reverb 512 KB, Delay about 1 MB (before build 169: 32 KB, 224 KB, about 1 MB) |
 | Memory, all of a preset's | 4 MB together (before build 169, each block had its own part) |

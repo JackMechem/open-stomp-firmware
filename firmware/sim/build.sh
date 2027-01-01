@@ -17,7 +17,7 @@ CM=third_party/CMSIS-DSP/Source/FilteringFunctions
 objs=""
 cc() { o="$OUT/obj/$(basename "$2").o"; objs="$objs $o"; $1 -c "$2" -o "$o"; }
 cc "emcc $FW $VER" sim/sim_main.c
-for f in sim/sim.c ui/ui.c ui/tuner_ui.c drivers/lcd_text.c drivers/presets.c drivers/slots.c; do cc "emcc $FW $VER" $f; done
+for f in sim/sim.c ui/ui.c ui/tuner_ui.c drivers/lcd_text.c drivers/presets.c drivers/slots.c drivers/pool.c; do cc "emcc $FW $VER" $f; done
 for f in dsp/looper.c dsp/drums.c $CM/arm_fir_interpolate_f32.c $CM/arm_fir_interpolate_init_f32.c $CM/arm_fir_decimate_f32.c \
          $CM/arm_fir_decimate_init_f32.c $CM/arm_biquad_cascade_df2T_f32.c $CM/arm_biquad_cascade_df2T_init_f32.c; do
     cc "emcc $DSP" $f

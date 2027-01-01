@@ -24,6 +24,7 @@
 #include "rt.h"
 #include "lcd.h"
 #include "ble.h"
+#include "pool.h"
 #include "audio.h"
 #include "adc.h"
 #include "volume_curve.h"
@@ -400,15 +401,17 @@ __attribute__((noipa)) static void amp_sync(void)
     }
     ir_set_len_at(1, cab_len_of(xk[DSP_CAB2][3]));
 }
-/* v73: the Light data of NAM slot i (its last 4 KB: dsp/nam_light.h), if it was made for the model there; build 139:
- * into NAM engine e */
+/* v73: the Light data of NAM slot i (dsp/nam_light.h), if it was made for the model there; build 139: into NAM engine e */
+static int light_ok(const uint8_t *b, uint32_t len)        /* a whole one */
+{
+    uint32_t n = rd32le(b + 8);
+    return rd32le(b) == 0x544C534Fu && n >= 16 && n <= len && n <= LIGHT_MAX && crc32_image(b + 16, n - 16, CRC_NO_SKIP) == rd32le(b + 12);
+}
 static void light_try(int e, int i)
 {
-    uint32_t off = slot_offset(SLOT_KIND_NAM, i);
-    if (!off || flash_read(off + LIGHT_OFF, rx_buf, LIGHT_MAX)) return;
-    uint32_t n = rd32le(rx_buf + 8);
-    if (rx_buf[0] != 'O' || n < 16 || n > LIGHT_MAX || crc32_image(rx_buf + 16, n - 16, CRC_NO_SKIP) != rd32le(rx_buf + 12)) return;
-    light_load_at(e, rx_buf, n, pk_nam.slot[i].payload_crc);
+    const struct pool_item *p = pool_get(POOL_LIGHT, (uint32_t)i);
+    if (!p || p->size > LIGHT_MAX || flash_read(pool_file(p), rx_buf, p->size) || !light_ok(rx_buf, p->size)) return;
+    light_load_at(e, rx_buf, rd32le(rx_buf + 8), pk_nam.slot[i].payload_crc);
 }
 
 /* First available entry from i stepping by dir, or -1. */
@@ -3567,6 +3570,7 @@ __attribute__((noinline)) static const char *accept_datawrite(void)
         if (flash_erase_4k(a + s) || flash_program(a + s, rx_buf + s, 4096u)) return "err datawrite flash";
         if (!flash_same(a + s, rx_buf + s, 4096u)) return "err datawrite verify";
     }
+    if (pool_has(a, up.len)) pool_forget();               /* (build 195: what is where is read again) */
     pk_nam.slot_gen++;                                    /* v73: (Light data, tools/oslink.py light: reload the model) */
     return 0;
 }
@@ -3593,6 +3597,19 @@ __attribute__((noinline)) static char *accept_fxput(char *b)
     char *o = put(b, "ok fxput num="); o = fmt_u(o, g->num);
     o = put(o, " val="); o = fmt_u(o, (uint32_t)g->val);
     o = put(o, " id="); return put_pct(o, g->id);
+}
+
+UI_COLD static char *accept_light(char *b)                 /* build 195: a fitted filter for slot up.keep; as above */
+{
+    char *o = put(b, "err lightput ");
+    const uint32_t i = (uint32_t)up.keep;
+    if (crc32_image(rx_buf, up.len, CRC_NO_SKIP) != up.crc) return put(o, "crc");
+    if (!light_ok(rx_buf, up.len)) return put(o, "not a filter");
+    if (!pk_nam.slot[i].used || rd32le(rx_buf + 16) != pk_nam.slot[i].payload_crc) return put(o, "not for this model");
+    const int e = pool_put(POOL_LIGHT, i, 0, rx_buf, up.len, up.crc);
+    if (e) return put(o, e == POOL_FULL ? "full" : "flash");
+    pk_nam.slot_gen++;                                     /* (one that plays is loaded again, with it) */
+    return put(b, "ok lightput");
 }
 
 #ifdef SHELL_COMMANDS
@@ -4016,7 +4033,7 @@ __attribute__((noipa)) static void link_poll(uint32_t ms)                       
         else if (!up.last_ms) up.last_ms = ms;
         if (up.got == up.len) {
             char b[128], *o;
-            if (up.fx) o = up.fx == 2 ? accept_shput(b) : accept_fxput(b);
+            if (up.fx) o = up.fx == 3 ? accept_light(b) : up.fx == 2 ? accept_shput(b) : accept_fxput(b);
             else if (up.lw) o = put(b, accept_loopwrite());   /* build 140 */
             else {
                 const char *err = up.dw ? accept_datawrite() : accept_upload();

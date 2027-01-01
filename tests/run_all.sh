@@ -24,7 +24,7 @@ echo "building the desktop checks..."
 make -s -C firmware/harness >"$LOGS/harness-build.log" 2>&1 || { cat "$LOGS/harness-build.log"; exit 2; }
 
 declare -A CMD
-for t in chain_check eq_check fx_check od_check ir_check light_check tuner_check cab_check looper_check drums_check sdk_check; do
+for t in pool_check chain_check eq_check fx_check od_check ir_check light_check tuner_check cab_check looper_check drums_check sdk_check; do
     CMD[$t]="(cd firmware/harness && ./build/$t)"
 done
 for t in emu_flash emu_usb emu_usb_audio emu_overload emu_mpu emu_tuner; do

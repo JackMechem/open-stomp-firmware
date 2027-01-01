@@ -10,6 +10,7 @@ is the data itself.
 """
 import lzma
 import re
+import struct
 import sys
 from pathlib import Path
 
@@ -41,9 +42,10 @@ def read_font(src, name):
 
 def main():
     src = Path(sys.argv[1]).read_text()
-    data, fonts = bytearray(), []
-    for name in FONTS:
-        glyphs, cols, metrics = read_font(src, name)
+    read = [read_font(src, name) for name in FONTS]
+    # first the glyphs (struct lcd_glyph, 8 bytes each; where a glyph's pixels start isn't kept: lcd_text.c adds it up)
+    data, fonts = bytearray(b"".join(struct.pack("<HBBbbBx", 0, *g[1:]) for glyphs, _, _ in read for g in glyphs)), []
+    for name, (glyphs, cols, metrics) in zip(FONTS, read):
         base, offs = len(data), []
         for col in cols:
             offs.append(len(data) - base)
@@ -61,13 +63,10 @@ def main():
              "#pragma once", '#include "lcd.h"', f"#define FONT_RAM {len(data)}", "#ifdef FONT_PX", "#define FONT_LZ",
              f"static const uint8_t font_z[{len(z)}] FONT_PX = {{", *rows(z), "};",
              '__attribute__((section(".sdram"), aligned(8))) static uint8_t font_ram[FONT_RAM];', "#else",
-             "#define FONT_PX", "static const uint8_t font_ram[FONT_RAM] = {", *rows(data), "};", "#endif"]
+             "#define FONT_PX", "__attribute__((aligned(8))) static uint8_t font_ram[FONT_RAM] = {", *rows(data), "};", "#endif"]
     table = ["/* (the order: lcd.h, enum font_id) */", "static const struct lcd_font font_smooth[] = {"]
-    for name, base, offs, glyphs, metrics in fonts:
-        lines += [f"static const struct lcd_glyph {name}_g[95] FONT_PX = {{"]
-        lines += [f"    {{{off}, {', '.join(map(str, g[1:]))}}}," for off, g in zip(offs, glyphs)]
-        lines += ["};"]
-        table += [f"    {{{name}_g, font_ram + {base}, {metrics}, 1}},"]
+    for i, (name, base, offs, glyphs, metrics) in enumerate(fonts):
+        table += [f"    {{(const struct lcd_glyph *)(const void *)(font_ram + {760 * i}), font_ram + {base}, {metrics}, 1}},"]
     Path(sys.argv[2]).write_text("\n".join(lines + table + ["};"]) + "\n")
 
 

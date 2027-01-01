@@ -1,6 +1,7 @@
 **Beta.** Open Stomp {VERSION} (build {BUILD}) is a pre-release of the next version, for trying new features early and
 reporting problems ([issues](https://github.com/JackMechem/open-stomp-firmware/issues)). It may have bugs. You can go
-back to the stable release at any time, the same way you install this one: your presets, NAM models and IRs stay.
+back to the stable release at any time with Open Stomp Manager {MANAGER} or newer: let it back up the pedal's data first, and it puts your NAM
+models, IRs, effects and shells back afterwards. Presets stay.
 
 Custom firmware for the SORAN Dual Stomp Lite, Dual Stomp and Tiny Stomp. One update file for every model.
 
@@ -14,7 +15,7 @@ Custom firmware for the SORAN Dual Stomp Lite, Dual Stomp and Tiny Stomp. One up
 ## Install
 
 With [Open Stomp Manager](https://github.com/JackMechem/open-stomp-manager/releases) **{MANAGER} or newer** (older
-Managers install it too, but may not show its new features): **Install** shows this beta beside the stable release;
+ones can't install it): **Install** shows this beta beside the stable release;
 **Download the Beta**, then install it as usual. To hear about new betas in the Manager's top bar, choose **Settings >
 About > Updates > Update Channel: Beta**. Command line: see
 [Installing](https://github.com/JackMechem/open-stomp-firmware#installing).

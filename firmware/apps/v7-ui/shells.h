@@ -57,13 +57,23 @@ static __attribute__((section(".tuner.shell"), aligned(8))) uint8_t sh_file[SHEL
 extern const uint8_t newui_z[];                            /* tools/uinew.py: "UINW", size, crc, the stream's size, the stream */
 #define NEW_SIZE rd32le(newui_z + 4)
 #define NEW_CRC  rd32le(newui_z + 8)
+UI_COLD static void calls_back(uint8_t *b, uint32_t n)     /* tools/uinew.py thumb(): each BL's place to go to as a distance again */
+{
+    uint16_t *h = (uint16_t *)(void *)b;
+    for (uint32_t i = 0; i + 2u <= n / 2u; i++)
+        if ((h[i] & 0xF800u) == 0xF000u && (h[i + 1] & 0xF800u) == 0xF800u) {
+            uint32_t v = ((h[i] & 0x7FFu) << 11 | (h[i + 1] & 0x7FFu)) - i;
+            h[i] = (uint16_t)(0xF000u | (v >> 11 & 0x7FFu)); h[i + 1] = (uint16_t)(0xF800u | (v & 0x7FFu));
+            i++;
+        }
+}
 static const uint8_t *new_file(void)               /* unpacked (~10 ms); 0: damaged */
 {
     if (sh_has == SH_NEW) return sh_file;
     const uint32_t n = NEW_SIZE;
     sh_has = 0;
     if (rd32le(newui_z) != 0x574E4955u || n > sizeof sh_file || unlz(newui_z + 16, rd32le(newui_z + 12), sh_file, n) != n ||
-        crc32_image(sh_file, n, CRC_NO_SKIP) != NEW_CRC) return 0;
+        (calls_back(sh_file, n), 0) || crc32_image(sh_file, n, CRC_NO_SKIP) != NEW_CRC) return 0;
     sh_has = SH_NEW;
     return sh_file;
 }

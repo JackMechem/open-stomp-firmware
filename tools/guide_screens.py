@@ -130,6 +130,8 @@ class Pedal:
         assert len(args) <= 4, name
         if name not in self.sym:
             sys.exit(f"the firmware has no {name}() any more: update tools/guide_screens.py")
+        if name in ("scan_slots", "fxreg_build", "shellstore_build") and "pool_forget" in self.sym:
+            self.call_addr(self.sym["pool_forget"])            # (build 195: slots and modules are written into the flash from here)
         return self.call_addr(self.sym[name], *args)
 
     def _usb_write(self, uc, a, size, d):                  # usb_write(s): kept, and returned from

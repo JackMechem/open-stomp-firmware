@@ -8,10 +8,13 @@ CMSIS_SRC = $(addprefix $(CMSIS)/Source/FilteringFunctions/, arm_fir_interpolate
             arm_fir_decimate_f32.c arm_fir_decimate_init_f32.c arm_biquad_cascade_df2T_f32.c arm_biquad_cascade_df2T_init_f32.c)
 OBJ = build/main.o build/os_dsp.o build/fx_host_builtin.o build/nam_a2.o build/ir_conv.o build/nam_light.o build/dcblock.o $(patsubst $(CMSIS)/Source/FilteringFunctions/%.c,build/%.o,$(CMSIS_SRC))
 
-all: build/harness build/mathtest build/ui_preview build/nam_run build/ir_check build/light_run build/light_check build/chain_check build/od_check build/eq_check build/fx_check build/tuner_check build/cab_check build/looper_check build/drums_check build/sdk_check
+all: build/harness build/mathtest build/ui_preview build/nam_run build/ir_check build/light_run build/light_check build/chain_check build/od_check build/eq_check build/fx_check build/tuner_check build/cab_check build/looper_check build/drums_check build/sdk_check build/pool_check
 build/looper_check: looper_check.c ../dsp/looper.c ../dsp/looper.h
 	@mkdir -p build
 	$(CC) -O2 -g -Wall -Wextra -Werror -I../dsp looper_check.c ../dsp/looper.c -lm -o $@
+build/pool_check: pool_check.c $(addprefix ../drivers/,pool.c slots.c fxstore.c shellstore.c shell_file.c pool.h slots.h fxstore.h shellstore.h flash.h)
+	@mkdir -p build
+	$(CC) -O2 -g -Wall -Wextra -Werror -DOS_SIM -DFXMODS_NO_COLD -I../include -I../drivers $(filter %.c,$^) -o $@
 build/drums_check: drums_check.c ../dsp/drums.c ../dsp/drums.h
 	@mkdir -p build
 	$(CC) -O2 -g -Wall -Wextra -Werror -I../dsp drums_check.c ../dsp/drums.c -lm -o $@
