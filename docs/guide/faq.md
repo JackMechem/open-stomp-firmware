@@ -114,11 +114,13 @@ presets, settings, NAM models and IRs.
 Installing Open Stomp needs Open Stomp Manager 0.11 or newer. If a release needs a newer Manager, the Manager says so
 before it installs anything. Effect modules and fitted filters need Manager 0.12 or newer. Each release also names
 the Manager it was made for: an older one still installs it, but may not show all of its features. 1.2 is made for Manager 0.13.
+2.0 needs Manager 0.14: older ones say to update the Manager first.
 
 ### How do I go back to stock, or from a beta?
 
 Back to SORAN's firmware: [Going back to stock](install.md#going-back-to-stock). From a beta to the stable release:
-install the stable release the same way ([Betas](install.md#betas)).
+install the stable release the same way. From 2.0.0 on, make the data backup the Manager offers first: it puts your models, IRs and
+effects back afterwards ([Betas](install.md#betas)).
 
 ## Presets and settings
 

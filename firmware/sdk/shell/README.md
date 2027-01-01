@@ -8,7 +8,7 @@ function per screen. The pedal says what to show, the shell paints it. No heap, 
 
 *The two example shells, Big Stage and Dashboard.*
 
-**Status: a draft**, for trying out in the 1.2.2 betas. The interface (`OSS_ABI 0`) may still change until 1.2.2 is
+**Status: a draft**, for trying out in the 2.0.0 betas. The interface (`OSS_ABI 0`) may still change until 2.0.0 is
 released. A shell built for a beta must then be built again: the pedal and Open Stomp Manager say so.
 
 For players: [Shells](https://open-stomp.dev/firmware/shells). To write sounds instead of screens:

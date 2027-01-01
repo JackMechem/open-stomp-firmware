@@ -81,8 +81,9 @@ tested on the developer's own pedals, not by a long test programme, so please re
   Manager. That channel also gets you the Manager's own betas, which a firmware beta may need to show all of its
   features.
 - On the pedal a beta shows its version without "beta" and its build number (`1.2.1 build 160`).
-- To go back, install the stable release the same way. Presets, NAM models and IRs stay; settings and effects only the
-  beta knows are ignored.
+- To go back, install the stable release the same way. From 2.0.0 on, let the Manager back up the pedal's data first when it asks:
+  older versions store NAM models, IRs, effects and shells another way, and **Put Your Things Back** converts the backup for them.
+  Presets stay; settings only the beta knows are ignored.
 
 The Manager's side of this: [Update channel](https://open-stomp.dev/manager/updates#update-channel-stable-or-beta) and
 [Betas](https://open-stomp.dev/manager/open-stomp#betas) in its guide.

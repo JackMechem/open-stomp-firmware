@@ -1,5 +1,5 @@
 /* Open Stomp shells: what the pedal and a loaded shell share (C and C++). A DRAFT: it may
- * still change until 1.2.2 is released; OSS_ABI 0 says so. Writing a shell: README.md, with the SDK.
+ * still change until 2.0.0 is released; OSS_ABI 0 says so. Writing a shell: README.md, with the SDK.
  *
  * A shell draws the pedal's screens. It gets a description of what to show (struct oss_desc: flat, no pointers) and
  * writes 320 x 240 RGB565 pixels into a buffer in its own memory; the pedal puts them on the display. It never changes

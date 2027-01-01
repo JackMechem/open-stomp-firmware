@@ -460,7 +460,7 @@ costs no code space.
 ## Shells
 
 `drivers/shellstore.c`, `drivers/shell.c`, `sdk/shell/`. See also [the shell SDK](../../firmware/sdk/shell/README.md) and
-`analysis/ui-shells.md`. The SDK's interface is a draft until 1.2.2 (`OSS_ABI 0`).
+`analysis/ui-shells.md`. The SDK's interface is a draft until 2.0.0 (`OSS_ABI 0`).
 
 - **A place more than shells.** 11 places, at most 10 shells. **Why:** an update is written beside the old version, then
   the old one is erased, so it needs a free place even when the store is full.
