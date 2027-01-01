@@ -468,7 +468,7 @@ costs no code space.
 `drivers/loader.c` (build 202). Update mode (SORAN's loader) is at flash `0x20000`, a spare copy at `0x180000`. The boot program starts the first with both
 footswitches held and doesn't check it. Nothing of ours writes to either.
 
-- **At start** the two are compared (about 20 ms). They are the same: fine, whatever the version. They differ and the spare is the one every pedal seen has
+- **At start** the two are compared (about 50 ms). They are the same: fine, whatever the version. They differ and the spare is the one every pedal seen has
   (by its CRC): damaged, and a message says so. Anything else is left alone.
 - **USB:** `loader` (`state=ok|damaged|spare|other`), `loader repair`: only when damaged. Each 4 KB that differs is erased, written and read back. Only then does
   the flash guard let the loader's 64 KB through (`flash_loader_open`).
